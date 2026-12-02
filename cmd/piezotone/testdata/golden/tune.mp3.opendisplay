@@ -1,0 +1,3 @@
+C5:300 D5:310 E5:295 R:5 E5:300 C5:190 G5:910 F5:250 E5:250 D5:240 C5:760
+--- stderr
+piezotone: moved 1 note(s) by octaves into 400 to 12000 Hz

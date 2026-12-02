@@ -1,0 +1,2 @@
+# Golden outputs and inputs must keep their bytes on Windows checkouts.
+cmd/piezotone/testdata/** -text
