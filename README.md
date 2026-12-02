@@ -13,8 +13,10 @@ opendisplay buzz -melody "$(piezotone song.mid)"
 ## What it does
 
 1. It reads the file and finds one voice:
-   - **MIDI**: it plays the track and channel with the most notes. It skips the drums on channel
-     9 (10 in General MIDI numbering). When notes overlap, the highest note sounds.
+   - **MIDI**: it plays the tune: a track named like a lead (for example "Vocal" or "Melody"),
+     else the busiest part that plays one note at a time above middle C, else the part with the
+     most notes. It skips the drums on channel 9 (10 in General MIDI numbering). When notes
+     overlap, the highest note sounds. Use `-track` and `-channel` to pick another part.
    - **Audio**: every 10 ms it sums the spectrum at the partials of each semitone (harmonic
      summation) and follows the loudest voice with a smooth path (Viterbi). This keeps the
      melody over a quieter backing chord or bass. Then it cuts the pitch track into notes:

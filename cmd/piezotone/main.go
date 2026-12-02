@@ -30,8 +30,10 @@ Formats:
   rtttl        a Nokia RTTTL ringtone, for example for Arduino or ESPHome
   midi         a standard MIDI file with one voice
 
-MIDI: piezotone plays the track and channel with the most notes (not the
-drums on channel 9). When notes overlap, the highest note plays.
+MIDI: piezotone plays the tune: a track named like a lead (Vocal, Melody),
+else the busiest part that plays one note at a time above middle C, else the
+part with the most notes. It skips the drums on channel 9. When notes
+overlap, the highest note plays.
 
 Audio: piezotone follows the loudest voice. It works for a whistle, a
 single instrument or a ringtone, also over a quieter backing chord or bass.

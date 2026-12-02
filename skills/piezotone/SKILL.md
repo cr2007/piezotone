@@ -31,8 +31,9 @@ It is pure Go with no cgo, so the same command works on Linux, macOS and Windows
 
 The input decides the result more than any flag, so check it first.
 
-- **MIDI gives the best result.** The notes are exact. piezotone takes the track and channel with
-  the most notes and skips the drums (channel 9). When notes overlap, the highest note plays, which
+- **MIDI gives the best result.** The notes are exact. piezotone takes a track named like a lead
+  (Vocal, Melody), else the busiest part that plays one note at a time above middle C, else the
+  part with the most notes. It skips the drums (channel 9). When notes overlap, the highest note plays, which
   usually keeps the melody. If the wrong part plays, pick it with `-track N` or `-channel N`.
 - **Audio (WAV, MP3, FLAC, Ogg) works when one voice is the loudest**: a whistle, a hum, one
   instrument, a ringtone or a jingle, also over a quieter backing chord or bass. piezotone follows
