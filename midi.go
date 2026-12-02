@@ -132,8 +132,8 @@ func FromMIDI(r io.Reader, o MIDIOptions) ([]Note, error) {
 	return timed(notes), nil
 }
 
-// readSMF is smf.ReadFrom, but a panic in it (found by FuzzFromMIDI, for example
-// on SMPTE time or a cut header) becomes an error.
+// readSMF is smf.ReadFrom on the file from checkTracks. A panic in smf.ReadFrom
+// (found by FuzzFromMIDI, for example on SMPTE time or a cut header) becomes an error.
 func readSMF(r io.Reader) (s *smf.SMF, err error) {
 	defer func() {
 		if p := recover(); p != nil {
@@ -144,42 +144,59 @@ func readSMF(r io.Reader) (s *smf.SMF, err error) {
 	if err != nil {
 		return nil, err
 	}
-	return smf.ReadFrom(bytes.NewReader(keepRunningStatus(b)))
+	return smf.ReadFrom(bytes.NewReader(checkTracks(b)))
 }
 
-// keepRunningStatus writes the status byte again in each channel event that
-// uses running status after a meta or sysex event. The SMF 1.0 spec says that
-// these events cancel running status, but many files (for example karaoke
-// files with lyric events) keep it, as most players do. gomidi drops such
-// events, so their notes never end. A track that it cannot walk stays as it is.
-func keepRunningStatus(b []byte) []byte {
-	var out []byte
-	i := 0
-	for i+8 <= len(b) {
-		end := i + 8 + min(int(binary.BigEndian.Uint32(b[i+4:])), len(b)-i-8)
-		trk, changed := statusAfterMeta(b[i+8 : end])
-		if string(b[i:i+4]) != "MTrk" || !changed {
-			out = append(out, b[i:end]...)
-		} else {
-			out = binary.BigEndian.AppendUint32(append(out, "MTrk"...), uint32(len(trk)))
-			out = append(out, trk...)
-		}
-		i = end
+// checkTracks reads the file the way smf.ReadFrom does: chunk by chunk, each event
+// whole, also when it passes the end of its chunk. It cuts the file before a meta
+// or sysex event that claims more bytes than the file has left. gomidi allocates
+// the claimed length before it reads (4 GB for one Lakh MIDI file, 3.9 GB for a
+// 31-byte file from FuzzFromMIDI), then reads the rest of the file into the event
+// and stops; after the cut it reads the same notes. It also writes the status byte again in each channel event that uses running
+// status after a meta or sysex event in its track. The SMF 1.0 spec says that
+// these events cancel running status, but many files (for example karaoke files
+// with lyric events) keep it, as most players do. gomidi drops such events, so
+// their notes never end.
+func checkTracks(b []byte) []byte {
+	if len(b) < 14 || string(b[:4]) != "MThd" || binary.BigEndian.Uint32(b[4:]) != 6 {
+		return b // smf.ReadFrom stops at the header
 	}
-	return append(out, b[i:]...)
+	out := slices.Clone(b[:14])
+	pos := 14
+	var status byte // the running status of gomidi, which a meta or sysex event clears
+	for pos+8 <= len(b) {
+		head, n := b[pos:pos+8], int(binary.BigEndian.Uint32(b[pos+4:]))
+		pos += 8
+		if string(head[:4]) != "MTrk" { // gomidi skips other chunks
+			end := min(pos+n, len(b))
+			out, pos = append(append(out, head...), b[pos:end]...), end
+			continue
+		}
+		trk, next, cut := walkTrack(b, pos, pos+n, &status)
+		if cut {
+			return append(binary.BigEndian.AppendUint32(append(out, "MTrk"...), uint32(len(trk))), trk...)
+		}
+		// The length grows by the status bytes written, and a chunk that the end of the file cuts
+		// short gets the length of its data: gomidi fails when the file ends inside a chunk.
+		out = binary.BigEndian.AppendUint32(append(out, "MTrk"...), uint32(min(n, len(b)-pos)+len(trk)-(next-pos)))
+		out, pos = append(out, trk...), next
+	}
+	return append(out, b[pos:]...)
 }
 
-// statusAfterMeta does keepRunningStatus for one track. changed is false when
-// the track needs no change or cannot be walked.
-func statusAfterMeta(t []byte) (out []byte, changed bool) {
-	// vlq reads a variable-length number of at most 4 bytes at t[i:].
-	vlq := func(i int) (v, next int) {
-		for k := i; k < len(t) && k < i+4; k++ {
-			if v = v<<7 | int(t[k]&0x7F); t[k] < 0x80 {
-				return v, k + 1
+// walkTrack does checkTracks for the track chunk with data b[pos:end]. It returns
+// the events read and the position after them, which can pass end. cut is true
+// when it stopped before an event that claims more bytes than the file has left.
+func walkTrack(b []byte, pos, end int, status *byte) (trk []byte, next int, cut bool) {
+	vlq := func() (v uint32, ok bool) { // gomidi reads any number of bytes into a uint32
+		for pos < len(b) {
+			c := b[pos]
+			pos++
+			if v = v<<7 | uint32(c&0x7F); c < 0x80 {
+				return v, true
 			}
 		}
-		return 0, -1
+		return 0, false
 	}
 	data := func(s byte) int { // program change (Cx) and channel pressure (Dx) have 1 data byte
 		if s>>4 == 0xC || s>>4 == 0xD {
@@ -187,43 +204,43 @@ func statusAfterMeta(t []byte) (out []byte, changed bool) {
 		}
 		return 2
 	}
-	var status byte
-	cleared := false
-	for j := 0; j < len(t); {
-		_, k := vlq(j)
-		if k < 0 || k >= len(t) {
-			return nil, false
+	var last byte // the last channel status in this track
+	for pos < end {
+		j := pos
+		if _, ok := vlq(); !ok || pos == len(b) { // the delta time
+			break
 		}
-		n, c := 0, t[k]
+		c := b[pos]
+		pos++
 		switch {
 		case c == 0xFF || c == 0xF0 || c == 0xF7:
-			at := k + 1
+			*status = 0
 			if c == 0xFF {
-				at++ // the meta type
+				pos++ // the meta type
 			}
-			ln, next := vlq(at)
-			if next < 0 {
-				return nil, false
+			n, ok := vlq()
+			if !ok {
+				break
 			}
-			n, cleared = next-k+ln, true
-		case c >= 0x80:
-			status, cleared, n = c, false, 1+data(c)
-		case status == 0:
-			return nil, false
-		default:
-			n = data(status)
-			if cleared {
-				out, changed, cleared = append(append(out, t[j:k]...), status), true, false
-				j = k
+			if int64(n) > int64(len(b)-pos) {
+				return trk, len(b), true
 			}
+			pos += int(n)
+		case c >= 0x80 && c <= 0xEF:
+			*status, last = c, c
+			pos += data(c)
+		case *status != 0: // running status: c is the first data byte
+			pos += data(*status) - 1
+		case last != 0: // running status after a meta or sysex event: write the status byte again
+			trk = append(append(trk, b[j:pos-1]...), last)
+			j, *status = pos-1, last
+			pos += data(last) - 1
+		default: // no status: gomidi skips c and the byte after it
+			pos++
 		}
-		if k+n > len(t) {
-			return nil, false
-		}
-		out = append(out, t[j:k+n]...)
-		j = k + n
+		trk = append(trk, b[j:min(pos, len(b))]...)
 	}
-	return out, changed
+	return trk, min(pos, len(b)), false
 }
 
 // leadWords mark a track name of a tune, for example "Lead Vocal" or "MELODY".

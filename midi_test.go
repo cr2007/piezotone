@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"math"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -198,6 +199,42 @@ func TestFromMIDIRunningStatusAfterMeta(t *testing.T) {
 	notes, err := FromMIDI(strings.NewReader(smf), MIDIOptions{Track: -1, Channel: -1})
 	if got := short(notes); err != nil || got != "60:500 62:500 R:2000 64:500" {
 		t.Errorf("FromMIDI = %s, %v", got, err)
+	}
+}
+
+func TestFromMIDIHugeEvent(t *testing.T) {
+	// gomidi allocates the length that a meta or sysex event claims before it reads
+	// the data: 4 GB for one Lakh MIDI file, 3.9 GB for a 31-byte file from
+	// FuzzFromMIDI. FromMIDI cuts the file before such an event and keeps the notes
+	// before it. In the last two cases gomidi skips bytes that are not events first.
+	note := "\x00\x90\x3c\x64\x60\x3c\x00" // C4 for 96 ticks (500 ms)
+	for _, bad := range []string{
+		"\x00\xff\x01\xff\xff\xff\x7f",                          // text event of 2^28 - 1 bytes
+		"\x00\xf0\xff\xff\xff\x7f",                              // sysex of 2^28 - 1 bytes
+		"\x00\xff\x01\x81\x80\x80\x80\x00",                      // 2^28 bytes in 5 length bytes; gomidi reads any number
+		"\x00\xff\x05\x01x\x00\x3c\x00\x00\xff\x01\xff\xff\x7f", // a data byte after a lyric
+		"\x00\xf4\x00\x00\xff\x01\xff\xff\x7f",                  // status F4, not allowed in a file
+	} {
+		trk := note + bad
+		b := "MThd\x00\x00\x00\x06\x00\x00\x00\x01\x00\x60MTrk\x00\x00\x00" + string(rune(len(trk))) + trk
+		var m0, m1 runtime.MemStats
+		runtime.ReadMemStats(&m0)
+		notes, err := FromMIDI(strings.NewReader(b), MIDIOptions{Track: -1, Channel: -1})
+		runtime.ReadMemStats(&m1)
+		if mb := (m1.TotalAlloc - m0.TotalAlloc) >> 20; mb > 1 || short(notes) != "60:500" {
+			t.Errorf("%q: FromMIDI = %s, %v; %d MB allocated", bad, short(notes), err, mb)
+		}
+	}
+}
+
+func TestFromMIDICutFile(t *testing.T) {
+	// 22 Lakh MIDI files end inside their last track chunk, and gomidi failed on them.
+	// The drum track is last: without its last 4 bytes the tune is the same.
+	full := testSMF(t)
+	want, _ := FromMIDI(bytes.NewReader(full), MIDIOptions{Track: -1, Channel: -1})
+	got, err := FromMIDI(bytes.NewReader(full[:len(full)-4]), MIDIOptions{Track: -1, Channel: -1})
+	if err != nil || short(got) != short(want) {
+		t.Errorf("FromMIDI = %s, %v; want %s", short(got), err, short(want))
 	}
 }
 
