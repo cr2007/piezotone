@@ -97,23 +97,21 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 		win[i] = 0.5 - 0.5*math.Cos(2*math.Pi*float64(i)/float64(size)) // Hann
 	}
 	nn := &NoNotesError{Seconds: float64(len(samples)) / float64(rate), Frames: n, Voicing: o.Voicing}
-	logSal := make([][]float64, n) // nil for a frame that is silent or unvoiced
-	buf := make([]complex128, size)
+	logSal := newGrid(n, nc)
+	voiced := make([]bool, n) // false for a frame that is silent or unvoiced
+	spec := newMagFFT(size)
+	frame := make([]float64, size)
 	mag := make([]float64, size/2)
 	sal := make([]float64, nc)
-	for i := range logSal {
+	for i := range n {
 		if rms[i] <= floor || peak == 0 {
 			continue
 		}
-		for j := range buf {
-			buf[j] = complex(float64(padded[size/2+i*hop+j])*win[j], 0)
+		for j := range frame {
+			frame[j] = float64(padded[size/2+i*hop+j]) * win[j]
 		}
-		fft(buf)
-		top := 0.0
-		for j := range mag {
-			mag[j] = cmplx.Abs(buf[j])
-			top = max(top, mag[j])
-		}
+		spec.run(frame, mag)
+		top := slices.Max(mag)
 		clear(sal)
 		for j := 1; j < len(mag)-1; j++ {
 			// A local maximum within 40 dB of the highest peak is a partial.
@@ -152,15 +150,16 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 			continue
 		}
 		nn.Voiced++
-		logSal[i] = make([]float64, nc)
+		voiced[i] = true
+		row := logSal.row(i)
 		for c, s := range sal {
-			logSal[i][c] = math.Log(s/best + 1e-6)
+			row[c] = math.Log(s/best + 1e-6)
 		}
 	}
 
 	labels := make([]int, n) // MIDI note per frame, 0 for no pitch
-	for _, run := range voicedRuns(logSal) {
-		for k, c := range viterbi(logSal[run[0]:run[1]]) {
+	for _, run := range voicedRuns(voiced) {
+		for k, c := range viterbi(logSal.sub(run[0], run[1])) {
 			labels[run[0]+k] = lo + c
 		}
 	}
@@ -217,15 +216,15 @@ func (e *NoNotesError) Error() string {
 		e.Seconds, e.PeakDB, e.RMSDB, pct, e.BestContrast, e.Voicing)
 }
 
-// voicedRuns returns the [start, end) ranges of frames that are not nil.
-func voicedRuns(frames [][]float64) [][2]int {
+// voicedRuns returns the [start, end) ranges of voiced frames.
+func voicedRuns(voiced []bool) [][2]int {
 	var runs [][2]int
-	for i := 0; i < len(frames); i++ {
-		if frames[i] == nil {
+	for i := 0; i < len(voiced); i++ {
+		if !voiced[i] {
 			continue
 		}
 		j := i
-		for j < len(frames) && frames[j] != nil {
+		for j < len(voiced) && voiced[j] {
 			j++
 		}
 		runs = append(runs, [2]int{i, j})
@@ -236,13 +235,13 @@ func voicedRuns(frames [][]float64) [][2]int {
 
 // viterbi returns the candidate per frame that maximizes the summed log
 // salience minus jumpCost per semitone of change between frames.
-func viterbi(frames [][]float64) []int {
-	nc := len(frames[0])
-	score := slices.Clone(frames[0])
+func viterbi(frames grid) []int {
+	nc := frames.cols
+	score := slices.Clone(frames.row(0))
 	next := make([]float64, nc)
-	back := make([][]int, len(frames))
-	for t := 1; t < len(frames); t++ {
-		back[t] = make([]int, nc)
+	back := make([]uint8, frames.rows*nc) // the best previous candidate; nc is at most 127
+	for t := 1; t < frames.rows; t++ {
+		row := frames.row(t)
 		for c := range nc {
 			best, arg := math.Inf(-1), 0
 			for p := range nc {
@@ -250,20 +249,49 @@ func viterbi(frames [][]float64) []int {
 					best, arg = s, p
 				}
 			}
-			next[c], back[t][c] = best+frames[t][c], arg
+			next[c], back[t*nc+c] = best+row[c], uint8(arg)
 		}
 		score, next = next, score
 	}
-	path := make([]int, len(frames))
+	path := make([]int, frames.rows)
 	path[len(path)-1] = slices.Index(score, slices.Max(score))
-	for t := len(frames) - 1; t > 0; t-- {
-		path[t-1] = back[t][path[t]]
+	for t := frames.rows - 1; t > 0; t-- {
+		path[t-1] = int(back[t*nc+path[t]])
 	}
 	return path
 }
 
-// fft is an in-place radix-2 Cooley-Tukey FFT; len(x) is a power of two.
-func fft(x []complex128) {
+// magFFT gives the magnitude spectrum of a real frame of n samples, n a power
+// of two. It packs the frame into n/2 complex values, runs one FFT of that
+// size and splits the result (Numerical Recipes, 3rd ed., section 12.3.2).
+type magFFT struct {
+	z, tw []complex128 // tw[k] = exp(-2 pi i k / n), k < n/2
+}
+
+func newMagFFT(n int) magFFT {
+	f := magFFT{make([]complex128, n/2), make([]complex128, n/2)}
+	for k := range f.tw {
+		f.tw[k] = cmplx.Exp(complex(0, -2*math.Pi*float64(k)/float64(n)))
+	}
+	return f
+}
+
+// run sets mag[k] = |X[k]| for k < n/2, where X is the DFT of x.
+func (f magFFT) run(x, mag []float64) {
+	h := len(f.z)
+	for m := range f.z {
+		f.z[m] = complex(x[2*m], x[2*m+1])
+	}
+	fft(f.z, f.tw)
+	for k := range h {
+		a, b := f.z[k], cmplx.Conj(f.z[(h-k)%h])
+		mag[k] = cmplx.Abs(0.5*(a+b) - 0.5i*f.tw[k]*(a-b))
+	}
+}
+
+// fft is an in-place radix-2 Cooley-Tukey FFT; len(x) is a power of two and
+// tw[k] = exp(-2 pi i k / (2 len(x))) for k < len(x).
+func fft(x, tw []complex128) {
 	n := len(x)
 	for i, j := 1, 0; i < n; i++ {
 		bit := n >> 1
@@ -276,13 +304,11 @@ func fft(x []complex128) {
 		}
 	}
 	for size := 2; size <= n; size <<= 1 {
-		w := cmplx.Exp(complex(0, -2*math.Pi/float64(size)))
+		step := 2 * n / size
 		for start := 0; start < n; start += size {
-			wk := complex(1, 0)
 			for k := range size / 2 {
-				a, b := x[start+k], x[start+k+size/2]*wk
+				a, b := x[start+k], x[start+k+size/2]*tw[k*step]
 				x[start+k], x[start+k+size/2] = a+b, a-b
-				wk *= w
 			}
 		}
 	}
@@ -348,7 +374,7 @@ func cmp0(v, def float64) float64 {
 
 // shortLogSpec returns log(1 + 100|X|/size) of a short Hann STFT (the largest power of two up to
 // 25 ms) centered on each frame.
-func shortLogSpec(padded []float32, size, hop, n, rate int) [][]float64 {
+func shortLogSpec(padded []float32, size, hop, n, rate int) grid {
 	ss := 1
 	for ss*2 <= rate*25/1000 {
 		ss *= 2
@@ -357,17 +383,18 @@ func shortLogSpec(padded []float32, size, hop, n, rate int) [][]float64 {
 	for i := range win {
 		win[i] = 0.5 - 0.5*math.Cos(2*math.Pi*float64(i)/float64(ss))
 	}
-	buf := make([]complex128, ss)
-	L := make([][]float64, n)
-	for i := range L {
+	spec := newMagFFT(ss)
+	frame := make([]float64, ss)
+	L := newGrid(n, ss/2)
+	for i := range n {
 		c := size + i*hop - ss/2
-		for j := range buf {
-			buf[j] = complex(float64(padded[c+j])*win[j], 0)
+		for j := range frame {
+			frame[j] = float64(padded[c+j]) * win[j]
 		}
-		fft(buf)
-		L[i] = make([]float64, ss/2)
-		for j := range L[i] {
-			L[i][j] = math.Log1p(100 * cmplx.Abs(buf[j]) / float64(ss))
+		row := L.row(i)
+		spec.run(frame, row)
+		for j := range row {
+			row[j] = math.Log1p(100 * row[j] / float64(ss))
 		}
 	}
 	return L
@@ -376,13 +403,14 @@ func shortLogSpec(padded []float32, size, hop, n, rate int) [][]float64 {
 // onsetPeaks marks attacks: frames where the broadband spectral flux (normalized to 1) is the
 // largest within 30 ms and exceeds the mean of the 200 ms around it by 0.05 (after the peak
 // picking of Bock, Krebs and Schedl, ISMIR 2012).
-func onsetPeaks(L [][]float64) []bool {
-	n := len(L)
+func onsetPeaks(L grid) []bool {
+	n := L.rows
 	f := make([]float64, n)
 	top := 0.0
 	for i := 1; i < n; i++ {
-		for j := range L[i] {
-			f[i] += math.Max(0, L[i][j]-L[i-1][j])
+		cur, prev := L.row(i), L.row(i-1)
+		for j := range cur {
+			f[i] += math.Max(0, cur[j]-prev[j])
 		}
 		top = math.Max(top, f[i])
 	}
@@ -437,15 +465,15 @@ func snapStarts(steps []step, pk []bool, minF int) []step {
 // splitRepeats starts a pitched step again where the energy at its first six partials rises,
 // more than the energy between the partials rises, by splitRise in summed log magnitude: a
 // repeated note. A drum hit lifts both, so it does not split a note.
-func splitRepeats(steps []step, L [][]float64, rate, minF int) []step {
-	ss := 2 * len(L[0])
+func splitRepeats(steps []step, L grid, rate, minF int) []step {
+	ss := 2 * L.cols
 	band := func(hz float64) [2]int {
 		return [2]int{int(hz * math.Pow(2, -0.5/12) * float64(ss) / float64(rate)), int(math.Ceil(hz * math.Pow(2, 0.5/12) * float64(ss) / float64(rate)))}
 	}
 	rise := func(b [2]int, i int) float64 {
 		x, y := 0.0, 0.0
 		for j := b[0]; j <= b[1]; j++ {
-			x, y = math.Max(x, L[i][j]), math.Max(y, L[i-2][j])
+			x, y = math.Max(x, L.v[i*L.cols+j]), math.Max(y, L.v[(i-2)*L.cols+j])
 		}
 		return math.Max(0, x-y)
 	}
@@ -474,7 +502,7 @@ func splitRepeats(steps []step, L [][]float64, rate, minF int) []step {
 			return v
 		}
 		last := f
-		for i := f + minF; i <= f+k-minF && i+1 < len(L); i++ {
+		for i := f + minF; i <= f+k-minF && i+1 < L.rows; i++ {
 			if i-last >= minF && i >= 2 && pf(i) > splitRise && pf(i) >= pf(i-1) && pf(i) >= pf(i+1) {
 				out = append(out, step{s.midi, (i - last) * hopMS})
 				last = i
@@ -538,36 +566,30 @@ func fixSpikes(steps []step) []step {
 // DAFx 2010) keeps the bins that stand out across frequency more than 3 times as much as
 // across time; the flux of that part is peak-picked as in librosa.onset.onset_detect
 // (pre_max 30 ms, pre_avg and post_avg 100 ms, delta 0.07 after normalization, wait 30 ms).
-func drumOnsets(L [][]float64) []bool {
-	n, nb := len(L), len(L[0])
+func drumOnsets(L grid) []bool {
+	n, nb := L.rows, L.cols
 	const half = 8 // median over 17 frames or bins
-	buf := make([]float64, 0, 2*half+1)
-	med := func(get func(int) float64, lo, hi int) float64 {
-		buf = buf[:0]
-		for i := lo; i <= hi; i++ {
-			buf = append(buf, get(i))
-		}
-		slices.Sort(buf)
-		return buf[len(buf)/2]
+	// log1p is monotonic, so a median of L is L of the median magnitude.
+	H := newGrid(n, nb)
+	for k := range nb {
+		slideMedian(H.v[k:], L.v[k:], nb, n, half) // across time
 	}
 	env := make([]float64, n)
-	prev := make([]float64, nb)
+	P, cur, prev := make([]float64, nb), make([]float64, nb), make([]float64, nb)
 	for t := range n {
-		cur := make([]float64, nb)
+		slideMedian(P, L.row(t), 1, nb, half) // across frequency
 		for k := range nb {
-			// log1p is monotonic, so a median of L is L of the median magnitude.
-			h := math.Expm1(med(func(i int) float64 { return L[i][k] }, max(0, t-half), min(n-1, t+half)))
-			p := math.Expm1(med(func(i int) float64 { return L[t][i] }, max(0, k-half), min(nb-1, k+half)))
+			h, p := math.Expm1(H.v[t*nb+k]), math.Expm1(P[k])
 			m := 0.0
 			if p+h > 0 {
 				m = p * p / (p*p + 9*h*h) // soft mask, margin 3, power 2
 			}
-			cur[k] = math.Log1p(math.Expm1(L[t][k]) * m)
+			cur[k] = math.Log1p(math.Expm1(L.v[t*nb+k]) * m)
 			if t > 0 {
 				env[t] += math.Max(0, cur[k]-prev[k])
 			}
 		}
-		prev = cur
+		cur, prev = prev, cur
 	}
 	lo, hi := slices.Min(env), slices.Max(env)
 	pk := make([]bool, n)
@@ -601,9 +623,9 @@ func addDrums(steps []step, pk []bool) []step {
 	t := 0
 	for _, s := range steps {
 		cur := t
-		for i, on := range pk {
+		for i := (t + hopMS - 1) / hopMS; i < len(pk) && i*hopMS < t+s.ms; i++ {
 			at := i * hopMS
-			if !on {
+			if !pk[i] {
 				continue
 			}
 			if s.midi != Rest && at > t+80 && at < t+s.ms-60 && at-strikeGapMS > cur {
@@ -627,3 +649,41 @@ func addDrums(steps []step, pk []bool) []step {
 }
 
 func iabs(x int) int { return max(x, -x) }
+
+// grid is a matrix in one slice, one row per frame.
+type grid struct {
+	v          []float64
+	rows, cols int
+}
+
+func newGrid(rows, cols int) grid  { return grid{make([]float64, rows*cols), rows, cols} }
+func (g grid) row(i int) []float64 { return g.v[i*g.cols : (i+1)*g.cols] }
+
+// sub returns rows a to b-1. It shares the values of g.
+func (g grid) sub(a, b int) grid { return grid{g.v[a*g.cols : b*g.cols], b - a, g.cols} }
+
+// slideMedian sets dst[i*stride] to the median of src[j*stride] for the j in
+// [i-half, i+half] that are in [0, count): the upper median when the count is
+// even, at the two ends. It keeps the window sorted and moves it by one value
+// for each i.
+func slideMedian(dst, src []float64, stride, count, half int) {
+	win := make([]float64, 0, 2*half+1)
+	for j := range min(half, count) {
+		win = insertSorted(win, src[j*stride])
+	}
+	for i := range count {
+		if j := i + half; j < count {
+			win = insertSorted(win, src[j*stride])
+		}
+		if j := i - half - 1; j >= 0 {
+			k, _ := slices.BinarySearch(win, src[j*stride])
+			win = slices.Delete(win, k, k+1)
+		}
+		dst[i*stride] = win[len(win)/2]
+	}
+}
+
+func insertSorted(s []float64, v float64) []float64 {
+	k, _ := slices.BinarySearch(s, v)
+	return slices.Insert(s, k, v)
+}

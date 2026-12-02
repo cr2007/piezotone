@@ -277,3 +277,44 @@ func TestFromPCMMaxHzAboveMIDI(t *testing.T) {
 		}
 	}
 }
+
+// BenchmarkFromPCM transcribes 30 s of a ringtone over a chord at 44.1 kHz.
+func BenchmarkFromPCM(b *testing.B) {
+	var melody []tone
+	for len(melody) < 100 {
+		melody = append(melody, tone{65, 200}, tone{67, 200}, tone{68, 350}, tone{-1, 150}, tone{70, 250}, tone{63, 400})
+	}
+	s := ringtone(melody, 44100)
+	for _, drums := range []bool{false, true} {
+		b.Run("drums="+strconv.FormatBool(drums), func(b *testing.B) {
+			for b.Loop() {
+				if _, err := FromPCM(s, 44100, PCMOptions{Drums: drums}); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func TestMagFFT(t *testing.T) {
+	// The real-input FFT against a plain DFT, for the smallest frame and a usual one.
+	rng := rand.New(rand.NewPCG(3, 4))
+	for _, n := range []int{2, 8, 1024} {
+		x := make([]float64, n)
+		for i := range x {
+			x[i] = rng.Float64() - 0.5
+		}
+		mag := make([]float64, n/2)
+		newMagFFT(n).run(x, mag)
+		for k := range mag {
+			var re, im float64
+			for j, v := range x {
+				s, c := math.Sincos(-2 * math.Pi * float64(j*k) / float64(n))
+				re, im = re+v*c, im+v*s
+			}
+			if want := math.Hypot(re, im); math.Abs(mag[k]-want) > 1e-9*max(1, want) {
+				t.Errorf("n %d, bin %d: %g, want %g", n, k, mag[k], want)
+			}
+		}
+	}
+}
