@@ -263,3 +263,17 @@ func TestFromPCMContrastNoPartials(t *testing.T) {
 		t.Errorf("err %v", err)
 	}
 }
+
+func TestFromPCMMaxHzAboveMIDI(t *testing.T) {
+	// MaxHz can pass MIDI 127 (12.5 kHz). A 15 kHz tone gave MIDI 130, which no MIDI file can hold.
+	notes, err := FromPCM(synth([]tone{{69 + 12*math.Log2(15000.0/440), 500}}, 44100, false), 44100, PCMOptions{MaxHz: 20000})
+	var nn *NoNotesError
+	if err != nil && !errors.As(err, &nn) {
+		t.Fatal(err)
+	}
+	for _, n := range notes {
+		if n.MIDI > 127 {
+			t.Errorf("FromPCM = %s: MIDI %d", short(notes), n.MIDI)
+		}
+	}
+}

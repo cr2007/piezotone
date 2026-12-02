@@ -10,7 +10,7 @@ import (
 
 // PCMOptions tunes FromPCM. Zero values use the defaults in brackets.
 type PCMOptions struct {
-	MinHz, MaxHz float64 // pitch search range [80, 5000]
+	MinHz, MaxHz float64 // pitch search range [80, 5000]; notes stop at MIDI 127 (12.5 kHz)
 	Voicing      float64 // a frame whose best pitch is less than this many times the mean is unvoiced [3]
 	SilenceDB    float64 // a frame this far below the loudest frame is silent [-30]
 	MinNoteMS    int     // shorter segments join the segment before them [60]
@@ -53,7 +53,7 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 		return nil, &NoNotesError{PeakDB: math.Inf(-1), RMSDB: math.Inf(-1), Voicing: o.Voicing}
 	}
 
-	lo, hi := max(1, int(math.Ceil(69+12*math.Log2(o.MinHz/440)))), int(math.Floor(69+12*math.Log2(o.MaxHz/440)))
+	lo, hi := max(1, int(math.Ceil(69+12*math.Log2(o.MinHz/440)))), min(127, int(math.Floor(69+12*math.Log2(o.MaxHz/440)))) // MIDI ends at 127
 	if lo > hi || MIDIHz(lo) >= float64(rate)/2 {
 		return nil, errors.New("piezotone: the pitch range is empty at this sample rate")
 	}
