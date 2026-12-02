@@ -131,9 +131,17 @@ Use `piezotone.FromMIDI` for MIDI files and `piezotone.IsMIDI` to tell the two a
 go test ./...
 ```
 
-The audio tests synthesize a reference melody (sine and square waves, 44.1 and 48 kHz, WAV and
-MP3) and want a note F-measure of 1.0. With ffmpeg installed, they also check FLAC, Ogg Vorbis
-and LAME MP3 files.
+- The audio tests synthesize a reference melody (sine and square waves, 44.1 and 48 kHz, WAV and
+  MP3) and want a note F-measure of 1.0. With ffmpeg installed, they also check FLAC, Ogg Vorbis
+  and LAME MP3 files.
+- `TestGolden` runs the CLI on the synthetic MIDI, WAV, MP3, FLAC and Ogg Vorbis files in
+  `cmd/piezotone/testdata/in` in each output format, and compares the output byte for byte. When
+  a change should change the output, run `go test ./cmd/piezotone -run Golden -update` and review
+  the diff. `go run testdata/gen.go` in `cmd/piezotone` writes the inputs again (it needs ffmpeg).
+- The fuzz tests cover the parsers and the output formats, for example
+  `go test -fuzz FuzzFromMIDI -fuzztime 60s .`
+- `go test -run '^$' -bench FromPCM .` times 30 s of audio: about 0.3 s, or 0.65 s with drums,
+  on one core of a 2-core laptop.
 
 ## Agent skill
 
