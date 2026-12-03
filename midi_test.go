@@ -46,7 +46,7 @@ func testSMF(t *testing.T) []byte {
 	return encodeSMF(t, 480, tempo, lead, bass, drums)
 }
 
-func encodeSMF(t *testing.T, ppq uint16, tracks ...smf.Track) []byte {
+func encodeSMF(t testing.TB, ppq uint16, tracks ...smf.Track) []byte {
 	t.Helper()
 	s := smf.New()
 	s.TimeFormat = smf.MetricTicks(ppq)
@@ -271,6 +271,25 @@ func partTrack(name string, ch uint8, n int, low uint8, chord bool) smf.Track {
 	}
 	tr.Close(0)
 	return tr
+}
+
+func BenchmarkFromMIDI(b *testing.B) {
+	var tempo smf.Track
+	for i := range 100 {
+		tempo.Add(480, smf.MetaTempo(float64(100+i)))
+	}
+	tempo.Close(0)
+	tracks := []smf.Track{tempo}
+	for ch := range uint8(10) {
+		tracks = append(tracks, partTrack("", ch, 300, 40+3*ch, ch%2 == 1))
+	}
+	file := encodeSMF(b, 480, tracks...)
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := FromMIDI(bytes.NewReader(file), MIDIOptions{Track: -1, Channel: -1}); err != nil {
+			b.Fatal(err)
+		}
+	}
 }
 
 func TestFromMIDIPicksTheTune(t *testing.T) {
