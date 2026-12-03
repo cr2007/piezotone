@@ -5,7 +5,18 @@ Rules for coding agents and people who change this repository.
 ## Writing
 
 - Write docs, comments and commit messages in ASD-STE100 Simplified Technical English. No em dashes, no emoji.
-- Cite a primary source for each algorithm or format in a code comment.
+- Cite a primary source for each algorithm or format in its ADR (`docs/adr`) or in the doc comment of an exported name.
+
+## Comments
+
+- Write no implementation comments. `TestCommentRatchet` fails when a file has more comment lines than its baseline in `comments_test.go` (now 0 for all files).
+- Allowed: the package doc, doc comments of exported names, comments of exported fields and constants, and `//go:` directives.
+- Put the reason somewhere else:
+  - the what: a name (a function, a variable, a named constant or condition);
+  - the why of a check: the test name, the subtest name or the failure message;
+  - the why of a design decision: an ADR in `docs/adr` (Nygard format: context, decision, evidence, consequences);
+  - a known hack: a GitHub issue.
+- The `/delete-comment` skill repeats the audit.
 
 ## Git
 
@@ -29,6 +40,8 @@ Rules for coding agents and people who change this repository.
 - After a change to `pitch.go`, `go test -run '^$' -bench FromPCM .` must not get slower.
 
 ## MIDI
+
+- docs/adr/0001 and 0002 give the melody pick and the guards around gomidi.
 
 - gomidi allocates the length that a meta or sysex event claims before it reads the data. `checkTracks` in `midi.go`
   cuts the file before such an event. Keep this when you change the MIDI reader.
