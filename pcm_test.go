@@ -10,31 +10,25 @@ import (
 	"time"
 )
 
-// tone is a reference note. midi can be a quarter tone; -1 is a rest.
 type tone struct {
 	midi float64
 	ms   int
 }
 
-// refNotes is the melody "A4:300 C5:250 E5:250 R:150 A5:400 G5:200 F5+:200
-// E5:300 R:200 D5:250 F5:250 B5:300 C6:350 R:100 C6:250 E7:200 G7:250 R:120
-// A5:500": 440 Hz to 3136 Hz, one quarter tone (F5+), rests of 100 ms and
-// more, and a note that repeats after a rest.
 func refNotes(t *testing.T) []tone {
 	t.Helper()
-	return []tone{{69, 300}, {72, 250}, {76, 250}, {-1, 150}, {81, 400}, {79, 200}, {77.5, 200},
-		{76, 300}, {-1, 200}, {74, 250}, {77, 250}, {83, 300}, {84, 350}, {-1, 100}, {84, 250},
-		{100, 200}, {103, 250}, {-1, 120}, {81, 500}}
+	return []tone{{69, 300}, {72, 250}, {76, 250}, {Rest, 150}, {81, 400}, {79, 200}, {77.5, 200},
+		{76, 300}, {Rest, 200}, {74, 250}, {77, 250}, {83, 300}, {84, 350}, {Rest, 100}, {84, 250},
+		{100, 200}, {103, 250}, {Rest, 120}, {81, 500}}
 }
 
-// synth renders tones as a sine or a square wave at amplitude 0.5.
 func synth(tones []tone, rate int, square bool) []float32 {
 	var out []float32
 	phase := 0.0
 	for _, n := range tones {
 		for range n.ms * rate / 1000 {
 			v := 0.0
-			if n.midi >= 0 {
+			if n.midi != Rest {
 				phase += 2 * math.Pi * 440 * math.Pow(2, (n.midi-69)/12) / float64(rate)
 				v = 0.5 * math.Sin(phase)
 				if square {
@@ -47,11 +41,6 @@ func synth(tones []tone, rate int, square bool) []float32 {
 	return out
 }
 
-// fMeasure is the note-level F-measure of mir_eval.transcription without
-// offsets: a note matches when its onset is within 50 ms and its pitch within
-// 50 cents. The reference starts with a note. shortcut: greedy matching by nearest onset, not the maximum
-// bipartite matching of mir_eval; the two agree when the notes are far apart,
-// as in these tests.
 func fMeasure(ref []tone, est []Note) (p, r, f float64) {
 	type on struct {
 		t    int
@@ -60,18 +49,18 @@ func fMeasure(ref []tone, est []Note) (p, r, f float64) {
 	var ro, eo []on
 	t := 0
 	for _, n := range ref {
-		if n.midi >= 0 {
+		if n.midi != Rest {
 			ro = append(ro, on{t, n.midi})
 		}
 		t += n.ms
 	}
-	// Count from the first note, as the output profiles do: an encoder can add silence at the start.
+	firstNoteMS := 0
 	for _, n := range est {
 		if n.MIDI != Rest {
 			if len(eo) == 0 {
-				t = int(n.Start / time.Millisecond)
+				firstNoteMS = int(n.Start / time.Millisecond)
 			}
-			eo = append(eo, on{int(n.Start/time.Millisecond) - t, float64(n.MIDI)})
+			eo = append(eo, on{int(n.Start/time.Millisecond) - firstNoteMS, float64(n.MIDI)})
 		}
 	}
 	used := make([]bool, len(eo))
@@ -114,7 +103,6 @@ func TestFromPCMSynthetic(t *testing.T) {
 	}
 }
 
-// checkTranscription runs FromPCM and wants an F-measure of 1.
 func checkTranscription(t *testing.T, ref []tone, samples []float32, rate int) {
 	t.Helper()
 	notes, err := FromPCM(samples, rate, PCMOptions{})
@@ -129,7 +117,6 @@ func checkTranscription(t *testing.T, ref []tone, samples []float32, rate int) {
 	}
 }
 
-// checkTimes fails unless each note starts where the one before it ends.
 func checkTimes(t *testing.T, notes []Note) {
 	t.Helper()
 	var end time.Duration
@@ -157,8 +144,7 @@ func TestFromPCMEmpty(t *testing.T) {
 	}
 }
 
-func TestFromPCMNoise(t *testing.T) {
-	// White noise has no stable pitch: FromPCM finds no note and says why.
+func TestFromPCMNoiseGivesNoNotesError(t *testing.T) {
 	rng := rand.New(rand.NewPCG(1, 2))
 	s := make([]float32, 2*44100)
 	for i := range s {
@@ -175,8 +161,7 @@ func TestFromPCMNoise(t *testing.T) {
 	}
 }
 
-func TestFromPCMLowVoice(t *testing.T) {
-	// A melody at 110 to 220 Hz keeps its pitch; the output profile moves it.
+func TestFromPCMLowVoiceKeepsItsPitch(t *testing.T) {
 	low := []tone{{45, 400}, {49, 400}, {57, 400}}
 	notes, err := FromPCM(synth(low, 44100, false), 44100, PCMOptions{})
 	if err != nil {
@@ -198,30 +183,28 @@ func TestMIDIHz(t *testing.T) {
 	}
 }
 
-// ringtone renders a melody whose third harmonic is stronger than its
-// fundamental, over a quieter held chord, as in a real phone ringtone.
 func ringtone(melody []tone, rate int) []float32 {
 	var out []float32
 	phase := 0.0
 	for _, n := range melody {
 		for range n.ms * rate / 1000 {
 			v := 0.0
-			if n.midi >= 0 {
+			if n.midi != Rest {
 				phase += 2 * math.Pi * 440 * math.Pow(2, (n.midi-69)/12) / float64(rate)
 				v = 0.15*math.Sin(phase) + 0.1*math.Sin(2*phase) + 0.25*math.Sin(3*phase)
 			}
 			out = append(out, float32(v))
 		}
 	}
+	const dSharp3Hz, aSharp3Hz = 155.56, 233.08
 	for i := range out {
 		t := float64(i) / float64(rate)
-		out[i] += float32(0.12*math.Sin(2*math.Pi*155.56*t) + 0.08*math.Sin(2*math.Pi*233.08*t)) // D#3 and A#3
+		out[i] += float32(0.12*math.Sin(2*math.Pi*dSharp3Hz*t) + 0.08*math.Sin(2*math.Pi*aSharp3Hz*t))
 	}
 	return out
 }
 
 func TestFromPCMRingtoneOverChord(t *testing.T) {
-	// A user report: YIN gave long rests and octave errors for a ringtone with a backing chord.
 	melody := []tone{{65, 200}, {67, 200}, {68, 350}, {70, 250}, {68, 200}, {67, 200}, {68, 350},
 		{67, 200}, {65, 350}, {63, 400}, {65, 200}, {67, 500}}
 	notes, err := FromPCM(ringtone(melody, 44100), 44100, PCMOptions{})
@@ -236,8 +219,7 @@ func TestFromPCMRingtoneOverChord(t *testing.T) {
 	}
 }
 
-func TestFromPCMNonFinite(t *testing.T) {
-	// A float WAV can hold NaN or Inf. One bad sample must not change the note.
+func TestFromPCMOneNonFiniteSample(t *testing.T) {
 	for _, bad := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
 		s := synth([]tone{{69, 1000}}, 44100, false)
 		s[100] = float32(bad)
@@ -249,14 +231,12 @@ func TestFromPCMNonFinite(t *testing.T) {
 }
 
 func TestFromPCMHugeRate(t *testing.T) {
-	// A WAV header can give up to 4.29 GHz. The FFT size grows with the rate, so FromPCM must refuse it.
 	if _, err := FromPCM(make([]float32, 100), 1<<31, PCMOptions{}); err == nil || !strings.Contains(err.Error(), "sample rate") {
 		t.Errorf("rate 2^31: %v", err)
 	}
 }
 
-func TestFromPCMContrastNoPartials(t *testing.T) {
-	// A 4 kHz tone has no partial of a pitch up to 200 Hz in its first 8: the contrast is 0, not NaN.
+func TestFromPCMContrastIsZeroWithNoPartialInRange(t *testing.T) {
 	_, err := FromPCM(synth([]tone{{69 + 12*math.Log2(4000.0/440), 500}}, 44100, false), 44100, PCMOptions{MaxHz: 200})
 	var nn *NoNotesError
 	if !errors.As(err, &nn) || nn.BestContrast != 0 {
@@ -264,8 +244,7 @@ func TestFromPCMContrastNoPartials(t *testing.T) {
 	}
 }
 
-func TestFromPCMMaxHzAboveMIDI(t *testing.T) {
-	// MaxHz can pass MIDI 127 (12.5 kHz). A 15 kHz tone gave MIDI 130, which no MIDI file can hold.
+func TestFromPCMNotesStopAtMIDI127(t *testing.T) {
 	notes, err := FromPCM(synth([]tone{{69 + 12*math.Log2(15000.0/440), 500}}, 44100, false), 44100, PCMOptions{MaxHz: 20000})
 	var nn *NoNotesError
 	if err != nil && !errors.As(err, &nn) {
@@ -278,11 +257,10 @@ func TestFromPCMMaxHzAboveMIDI(t *testing.T) {
 	}
 }
 
-// BenchmarkFromPCM transcribes 30 s of a ringtone over a chord at 44.1 kHz.
 func BenchmarkFromPCM(b *testing.B) {
 	var melody []tone
 	for len(melody) < 100 {
-		melody = append(melody, tone{65, 200}, tone{67, 200}, tone{68, 350}, tone{-1, 150}, tone{70, 250}, tone{63, 400})
+		melody = append(melody, tone{65, 200}, tone{67, 200}, tone{68, 350}, tone{Rest, 150}, tone{70, 250}, tone{63, 400})
 	}
 	s := ringtone(melody, 44100)
 	for _, drums := range []bool{false, true} {
@@ -296,8 +274,7 @@ func BenchmarkFromPCM(b *testing.B) {
 	}
 }
 
-func TestMagFFT(t *testing.T) {
-	// The real-input FFT against a plain DFT, for the smallest frame and a usual one.
+func TestMagFFTMatchesDFT(t *testing.T) {
 	rng := rand.New(rand.NewPCG(3, 4))
 	for _, n := range []int{2, 8, 1024} {
 		x := make([]float64, n)

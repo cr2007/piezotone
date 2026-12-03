@@ -1,0 +1,47 @@
+# 3. Find the melody in audio by harmonic summation and Viterbi
+
+Status: accepted, 2026-11 (commits ed61eb2, dff5047; speed 7f8ac15)
+
+## Context
+
+FromPCM must find one melody in a mix, for example a phone ringtone with a backing chord. YIN took the period of the whole mix: notes an octave low, long rests, and a melody moved up by three octaves. The pitch window of 90 ms put scooped notes about 50 ms late and merged repeated notes.
+
+## Decision
+
+Pitch, per 10 ms frame (`hopMS`):
+
+- The frame is the largest power of two up to 100 ms (4096 samples at 44.1 and 48 kHz), Hann window, centered on sample i*hop with zeros at both ends, so that short rests and the MP3 encoder delay keep their timing.
+- The FFT size grows with the rate, so the rate must be 1 Hz to 1 MHz (audio files use at most 768 kHz; a WAV header can give 4.29 GHz, and 2^31 Hz took 5 s and gigabytes for 100 samples).
+- Real-input FFT: the frame is packed into n/2 complex values, one FFT of that size, then split (Numerical Recipes, 3rd ed., section 12.3.2). The twiddle table of size n/2 serves the FFT of size n/2 with a double step.
+- Salience (Salamon and Gomez, IEEE TASLP 20(6), 2012; harmonic summation, Klapuri, ISMIR 2006): each local maximum within 40 dB of the highest peak is a partial. Parabolic interpolation on the log magnitude gives its exact frequency and amplitude. It adds to each semitone of which it can be partial h (h = 1 to `partials`), weighted by `partialDecay`^(h-1) and by cos^2 of the distance in semitones, up to one semitone.
+- A frame is silent when its RMS over 25 ms is more than `SilenceDB` below the loudest frame. It is unvoiced when the best salience is less than `Voicing` times the mean. A frame with no partial in range has contrast 0, not 0/0.
+- Viterbi over each run of voiced frames: the path with the largest summed log salience minus `jumpCostPerSemitone` per semitone of change. The back pointers are uint8: there are at most 127 candidates.
+- A median of 5 frames removes one-frame glitches. A segment shorter than `MinNoteMS` joins the segment before it. A short note at the start joins the next segment; a short rest at the start stays. The last segment gets the tail of the audio that the frames do not cover.
+- Notes stop at MIDI 127 and output semitones only. Quarter tones lower the error in cents but sound wrong.
+
+Note starts, from a short spectrum (the largest power of two up to 25 ms, 23 ms at 44.1 kHz), log(1 + 100|X|/size):
+
+- Attacks: frames where the spectral flux (normalized to 1) is the largest within 30 ms and is more than the mean of the 200 ms around it by 0.05 (peak picking after Bock, Krebs and Schedl, ISMIR 2012).
+- `splitRepeats`: a note starts again where the rise at its first 6 partials, minus the rise between them, sums to more than `splitRise`. A drum hit lifts both, so it does not split a note.
+- `absorbScoops`: a pitched note of `scoopMS` or less joins the next note when that note is pitched, at least twice as long and within 2 semitones (the attack state of the pYIN note model in Tony, Mauch et al., TENOR 2015).
+- `snapStarts`: a note start moves back to the nearest attack up to `snapBackMS` before it, when the note before stays at least `MinNoteMS` long (a rest at least one frame). Scoops and slow attacks make a note late, never early, so a start never moves later.
+- `fixSpikes`: a note 12 or more semitones above both pitched neighbors, and exactly 12, 19 or 24 above one of them, gets the pitch of that neighbor. It is the 2nd, 3rd or 4th partial of the neighbor taken as a note.
+
+Drums (`PCMOptions.Drums`):
+
+- A harmonic and percussive split by median filtering (Fitzgerald, DAFx 2010) over 17 frames or 17 bins, with a soft mask of margin 3 and power 2. The medians run on the log spectrum: log1p is monotonic, so the median of the log is the log of the median.
+- The flux of the percussive part is peak-picked as in `librosa.onset.onset_detect`: pre_max 30 ms, pre_avg and post_avg 100 ms, delta 0.07 after normalization, wait 30 ms.
+- A hit inside a held note, more than 80 ms after its start and 60 ms before its end, strikes the note again after `drumStrikeGapMS` of silence. A hit in a rest becomes a `drumTickMS` tick at `TickMIDI`. Short drum blips follow Shiru, "PC Speaker To Eleven" (2019). A blind test preferred this for a ringtone with sparse drums.
+
+## Evidence
+
+- Benchmark (7 songs rendered from MIDI, mir_eval note F-measure): 0.62 to 0.75 with the lead on top, 0.31 to 0.38 in dense mixes (dff5047).
+- Each rule off, one at a time (2026-12-03): without `fixSpikes` the real ringtone gets a 680 ms note 19 semitones too high; without the median a 280 ms rest in the ringtone goes; without `absorbScoops` vocadito drops by 0.03; without `splitRepeats` the benchmark drops by 0.01.
+- Rejected (2026-12-02, vocadito tuning half): no start snap (benchmark 0.75 to 0.63), snap 40 ms (0.64), scoop join 120 ms, a pitch median of 9.
+- Speed (7f8ac15): 30 s at 44.1 kHz in 0.28 s, 0.64 s with drums.
+- Tests: `pcm_test.go`, `onset_test.go`, `BenchmarkFromPCM`, the golden tests.
+
+## Consequences
+
+- It does not work for music in which no one voice is clearly the loudest.
+- A change to a rule needs the local `melody-check` skill (benchmark and a real file) and, for a change people hear, a blind listening test.

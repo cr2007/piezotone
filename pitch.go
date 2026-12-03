@@ -21,16 +21,16 @@ type PCMOptions struct {
 const TickMIDI = 96
 
 const (
-	hopMS     = 10   // one pitch estimate per 10 ms
-	harmonics = 8    // partials summed per candidate pitch
-	decay     = 0.8  // weight of partial h is decay^(h-1)
-	jumpCost  = 0.15 // log-salience cost per semitone of pitch change between frames
+	hopMS               = 10
+	partials            = 8
+	partialDecay        = 0.8
+	jumpCostPerSemitone = 0.15
 
-	snapBackMS  = 80  // a note start moves back to an attack up to this far
-	splitRise   = 2.0 // summed log-magnitude rise at a note's partials that starts it again
-	strikeGapMS = 25  // drums: the silence before a note is struck again
-	tickMS      = 15  // drums: the length of a tick in a rest
-	scoopMS     = 80  // a shorter note that slides into the next note joins it
+	snapBackMS      = 80
+	splitRise       = 2.0
+	drumStrikeGapMS = 25
+	drumTickMS      = 15
+	scoopMS         = 80
 )
 
 // FromPCM finds the main melody of mono samples and cuts it into notes. For
@@ -40,8 +40,9 @@ const (
 // over a quieter backing chord or bass. It does not work for music in which
 // no one voice is clearly the loudest. When it finds no pitched note, the
 // error is a *NoNotesError. A sample that is NaN or infinite counts as 0.
+// docs/adr/0003 gives the steps, their sources and the evidence.
 func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
-	if rate <= 0 || rate > 1_000_000 { // the FFT size grows with the rate; audio files use at most 768 kHz
+	if rate <= 0 || rate > 1_000_000 {
 		return nil, fmt.Errorf("piezotone: sample rate %d Hz is not in 1 Hz to 1 MHz", rate)
 	}
 	o.MinHz = cmp0(o.MinHz, 80)
@@ -53,58 +54,37 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 		return nil, &NoNotesError{PeakDB: math.Inf(-1), RMSDB: math.Inf(-1), Voicing: o.Voicing}
 	}
 
-	lo, hi := max(1, int(math.Ceil(69+12*math.Log2(o.MinHz/440)))), min(127, int(math.Floor(69+12*math.Log2(o.MaxHz/440)))) // MIDI ends at 127
+	lo, hi := max(1, int(math.Ceil(69+12*math.Log2(o.MinHz/440)))), min(127, int(math.Floor(69+12*math.Log2(o.MaxHz/440))))
 	if lo > hi || MIDIHz(lo) >= float64(rate)/2 {
 		return nil, errors.New("piezotone: the pitch range is empty at this sample rate")
 	}
-	size := 1 // the largest power of two up to 100 ms: 4096 at 44.1 and 48 kHz
-	for size*2 <= rate/10 {
-		size *= 2
-	}
+	size := largestPow2UpTo(rate / 10)
 	hop := rate * hopMS / 1000
-	// Frame i is centered on sample i*hop; zeros pad both ends.
 	n := (len(samples) + hop - 1) / hop
 	padded := make([]float32, size+len(samples)+size)
 	copy(padded[size:], samples)
 	for i, v := range padded[size : size+len(samples)] {
-		if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) { // a float WAV can hold them
+		if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
 			padded[size+i] = 0
 		}
 	}
 
-	// Frame energy over 25 ms at the frame center, to find silence and short rests.
-	ew := rate * 25 / 1000
-	rms := make([]float64, n)
-	peak := 0.0
-	for i := range rms {
-		c := size + i*hop
-		e := 0.0
-		for _, v := range padded[c-ew/2 : c+ew/2] {
-			e += float64(v) * float64(v)
-		}
-		rms[i] = math.Sqrt(e / float64(ew))
-		peak = max(peak, rms[i])
-	}
+	rms := frameRMS(padded, size, hop, n, rate*25/1000)
+	peak := slices.Max(rms)
 	floor := peak * math.Pow(10, o.SilenceDB/20)
 
-	// Salience of each candidate semitone in each frame (Salamon and Gomez,
-	// IEEE TASLP 20(6), 2012): each spectral peak adds to the candidates of
-	// which it can be partial h, weighted by decay^(h-1) and by cos^2 of the
-	// distance in semitones, up to one semitone.
 	nc := hi - lo + 1
-	win := make([]float64, size)
-	for i := range win {
-		win[i] = 0.5 - 0.5*math.Cos(2*math.Pi*float64(i)/float64(size)) // Hann
-	}
+	win := hann(size)
 	nn := &NoNotesError{Seconds: float64(len(samples)) / float64(rate), Frames: n, Voicing: o.Voicing}
 	logSal := newGrid(n, nc)
-	voiced := make([]bool, n) // false for a frame that is silent or unvoiced
+	voiced := make([]bool, n)
 	spec := newMagFFT(size)
 	frame := make([]float64, size)
 	mag := make([]float64, size/2)
 	sal := make([]float64, nc)
 	for i := range n {
-		if rms[i] <= floor || peak == 0 {
+		silent := rms[i] <= floor || peak == 0
+		if silent {
 			continue
 		}
 		for j := range frame {
@@ -114,34 +94,21 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 		top := slices.Max(mag)
 		clear(sal)
 		for j := 1; j < len(mag)-1; j++ {
-			// A local maximum within 40 dB of the highest peak is a partial.
-			if mag[j] <= mag[j-1] || mag[j] < mag[j+1] || mag[j] < top/100 {
+			isPeak := mag[j] > mag[j-1] && mag[j] >= mag[j+1]
+			within40dB := mag[j] >= top/100
+			if !isPeak || !within40dB {
 				continue
 			}
-			// Parabolic interpolation on the log magnitude.
-			a, b, c := math.Log(mag[j-1]+1e-12), math.Log(mag[j]+1e-12), math.Log(mag[j+1]+1e-12)
-			d := 0.0
-			if den := a - 2*b + c; den < 0 {
-				d = 0.5 * (a - c) / den
-			}
-			pitch := 69 + 12*math.Log2((float64(j)+d)*float64(rate)/float64(size)/440)
-			amp, w := math.Exp(b-0.25*(a-c)*d), 1.0
-			for h := 1; h <= harmonics; h++ {
-				f0 := pitch - 12*math.Log2(float64(h))
-				for k := int(math.Floor(f0)); k <= int(math.Ceil(f0)); k++ {
-					if dist := math.Abs(f0 - float64(k)); k >= lo && k <= hi && dist < 1 {
-						cw := math.Cos(math.Pi / 2 * dist)
-						sal[k-lo] += w * cw * cw * amp
-					}
-				}
-				w *= decay
-			}
+			offset, logAmp := parabolicPeak(math.Log(mag[j-1]+1e-12), math.Log(mag[j]+1e-12), math.Log(mag[j+1]+1e-12))
+			pitch := 69 + 12*math.Log2((float64(j)+offset)*float64(rate)/float64(size)/440)
+			addPartial(sal, lo, pitch, math.Exp(logAmp))
 		}
 		best, sum := 0.0, 0.0
 		for _, v := range sal {
 			best, sum = max(best, v), sum+v
 		}
-		if best == 0 { // no partial in the pitch range; the contrast would be 0/0
+		noPartialInRange := best == 0
+		if noPartialInRange {
 			continue
 		}
 		contrast := best / (sum / float64(nc))
@@ -157,25 +124,18 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 		}
 	}
 
-	labels := make([]int, n) // MIDI note per frame, 0 for no pitch
+	midiPerFrame := make([]int, n)
+	for i := range midiPerFrame {
+		midiPerFrame[i] = Rest
+	}
 	for _, run := range voicedRuns(voiced) {
 		for k, c := range viterbi(logSal.sub(run[0], run[1])) {
-			labels[run[0]+k] = lo + c
+			midiPerFrame[run[0]+k] = lo + c
 		}
 	}
-	segs := segment(median(labels, 5), max(1, o.MinNoteMS/hopMS), len(samples)*1000/rate)
-	var steps []step
-	for _, s := range segs {
-		m := Rest
-		if s.midi > 0 {
-			m = s.midi
-		}
-		steps = append(steps, step{m, s.ms})
-	}
-	// Note starts and repeats come from a short (23 ms) spectrum: the 90 ms window of the
-	// pitch analysis puts a scooped note about 50 ms late and merges repeated notes.
-	L := shortLogSpec(padded, size, hop, n, rate)
 	minF := max(1, o.MinNoteMS/hopMS)
+	steps := segment(median(midiPerFrame, 5), minF, len(samples)*1000/rate)
+	L := shortLogSpec(padded, size, hop, n, rate)
 	onsets := onsetPeaks(L)
 	steps = splitRepeats(steps, L, rate, minF)
 	steps = absorbScoops(steps)
@@ -216,7 +176,6 @@ func (e *NoNotesError) Error() string {
 		e.Seconds, e.PeakDB, e.RMSDB, pct, e.BestContrast, e.Voicing)
 }
 
-// voicedRuns returns the [start, end) ranges of voiced frames.
 func voicedRuns(voiced []bool) [][2]int {
 	var runs [][2]int
 	for i := 0; i < len(voiced); i++ {
@@ -233,39 +192,34 @@ func voicedRuns(voiced []bool) [][2]int {
 	return runs
 }
 
-// viterbi returns the candidate per frame that maximizes the summed log
-// salience minus jumpCost per semitone of change between frames.
 func viterbi(frames grid) []int {
 	nc := frames.cols
 	score := slices.Clone(frames.row(0))
 	next := make([]float64, nc)
-	back := make([]uint8, frames.rows*nc) // the best previous candidate; nc is at most 127
+	bestPrev := make([]uint8, frames.rows*nc)
 	for t := 1; t < frames.rows; t++ {
 		row := frames.row(t)
 		for c := range nc {
 			best, arg := math.Inf(-1), 0
 			for p := range nc {
-				if s := score[p] - jumpCost*math.Abs(float64(c-p)); s > best {
+				if s := score[p] - jumpCostPerSemitone*math.Abs(float64(c-p)); s > best {
 					best, arg = s, p
 				}
 			}
-			next[c], back[t*nc+c] = best+row[c], uint8(arg)
+			next[c], bestPrev[t*nc+c] = best+row[c], uint8(arg)
 		}
 		score, next = next, score
 	}
 	path := make([]int, frames.rows)
 	path[len(path)-1] = slices.Index(score, slices.Max(score))
 	for t := frames.rows - 1; t > 0; t-- {
-		path[t-1] = int(back[t*nc+path[t]])
+		path[t-1] = int(bestPrev[t*nc+path[t]])
 	}
 	return path
 }
 
-// magFFT gives the magnitude spectrum of a real frame of n samples, n a power
-// of two. It packs the frame into n/2 complex values, runs one FFT of that
-// size and splits the result (Numerical Recipes, 3rd ed., section 12.3.2).
 type magFFT struct {
-	z, tw []complex128 // tw[k] = exp(-2 pi i k / n), k < n/2
+	z, tw []complex128
 }
 
 func newMagFFT(n int) magFFT {
@@ -276,7 +230,6 @@ func newMagFFT(n int) magFFT {
 	return f
 }
 
-// run sets mag[k] = |X[k]| for k < n/2, where X is the DFT of x.
 func (f magFFT) run(x, mag []float64) {
 	h := len(f.z)
 	for m := range f.z {
@@ -289,9 +242,7 @@ func (f magFFT) run(x, mag []float64) {
 	}
 }
 
-// fft is an in-place radix-2 Cooley-Tukey FFT; len(x) is a power of two and
-// tw[k] = exp(-2 pi i k / (2 len(x))) for k < len(x).
-func fft(x, tw []complex128) {
+func fft(x, twOfDoubleSize []complex128) {
 	n := len(x)
 	for i, j := 1, 0; i < n; i++ {
 		bit := n >> 1
@@ -307,14 +258,13 @@ func fft(x, tw []complex128) {
 		step := 2 * n / size
 		for start := 0; start < n; start += size {
 			for k := range size / 2 {
-				a, b := x[start+k], x[start+k+size/2]*tw[k*step]
+				a, b := x[start+k], x[start+k+size/2]*twOfDoubleSize[k*step]
 				x[start+k], x[start+k+size/2] = a+b, a-b
 			}
 		}
 	}
 }
 
-// median filters labels with an odd window, to remove one-frame glitches.
 func median(labels []int, win int) []int {
 	out := make([]int, len(labels))
 	buf := make([]int, 0, win)
@@ -326,8 +276,6 @@ func median(labels []int, win int) []int {
 	return out
 }
 
-// segment turns frame labels into steps; label 0 is a rest. A segment shorter than minFrames
-// joins the segment before it. totalMS is the length of the audio.
 func segment(labels []int, minFrames, totalMS int) []step {
 	type seg struct{ label, frames int }
 	var segs []seg
@@ -341,10 +289,12 @@ func segment(labels []int, minFrames, totalMS int) []step {
 	}
 	var out []seg
 	for i, s := range segs {
+		short := s.frames < minFrames
+		shortNoteAtStart := short && s.label != Rest && i+1 < len(segs)
 		switch {
-		case s.frames < minFrames && len(out) > 0:
+		case short && len(out) > 0:
 			out[len(out)-1].frames += s.frames
-		case s.frames < minFrames && i+1 < len(segs) && s.label != 0: // a short rest at the start stays
+		case shortNoteAtStart:
 			segs[i+1].frames += s.frames
 		case len(out) > 0 && out[len(out)-1].label == s.label:
 			out[len(out)-1].frames += s.frames
@@ -359,8 +309,8 @@ func segment(labels []int, minFrames, totalMS int) []step {
 		notes = append(notes, step{s.label, ms})
 		used += ms
 	}
-	if len(notes) > 0 && totalMS > used { // frames do not cover the tail of the audio
-		notes[len(notes)-1].ms += totalMS - used
+	if tailMS := totalMS - used; len(notes) > 0 && tailMS > 0 {
+		notes[len(notes)-1].ms += tailMS
 	}
 	return notes
 }
@@ -372,17 +322,9 @@ func cmp0(v, def float64) float64 {
 	return v
 }
 
-// shortLogSpec returns log(1 + 100|X|/size) of a short Hann STFT (the largest power of two up to
-// 25 ms) centered on each frame.
 func shortLogSpec(padded []float32, size, hop, n, rate int) grid {
-	ss := 1
-	for ss*2 <= rate*25/1000 {
-		ss *= 2
-	}
-	win := make([]float64, ss)
-	for i := range win {
-		win[i] = 0.5 - 0.5*math.Cos(2*math.Pi*float64(i)/float64(ss))
-	}
+	ss := largestPow2UpTo(rate * 25 / 1000)
+	win := hann(ss)
 	spec := newMagFFT(ss)
 	frame := make([]float64, ss)
 	L := newGrid(n, ss/2)
@@ -400,9 +342,6 @@ func shortLogSpec(padded []float32, size, hop, n, rate int) grid {
 	return L
 }
 
-// onsetPeaks marks attacks: frames where the broadband spectral flux (normalized to 1) is the
-// largest within 30 ms and exceeds the mean of the 200 ms around it by 0.05 (after the peak
-// picking of Bock, Krebs and Schedl, ISMIR 2012).
 func onsetPeaks(L grid) []bool {
 	n := L.rows
 	f := make([]float64, n)
@@ -418,23 +357,21 @@ func onsetPeaks(L grid) []bool {
 	if top == 0 {
 		return pk
 	}
+	const maxFrames, meanFrames, minRise = 3, 10, 0.05
 	for i := range f {
 		m, c, ok := 0.0, 0, true
-		for j := max(0, i-10); j <= min(n-1, i+10); j++ {
+		for j := max(0, i-meanFrames); j <= min(n-1, i+meanFrames); j++ {
 			m += f[j]
 			c++
-			if j >= i-3 && j <= i+3 && f[j] > f[i] {
+			if j >= i-maxFrames && j <= i+maxFrames && f[j] > f[i] {
 				ok = false
 			}
 		}
-		pk[i] = ok && f[i]/top > m/float64(c)/top+0.05
+		pk[i] = ok && f[i]/top > m/float64(c)/top+minRise
 	}
 	return pk
 }
 
-// snapStarts moves the start of each pitched step back to the nearest attack up to snapBackMS
-// before it, when the step before stays at least minF frames long (a rest at least one frame).
-// Scoops and slow attacks make a note late, never early, so a start never moves later.
 func snapStarts(steps []step, pk []bool, minF int) []step {
 	f := 0
 	for k := range steps {
@@ -462,9 +399,6 @@ func snapStarts(steps []step, pk []bool, minF int) []step {
 	return steps
 }
 
-// splitRepeats starts a pitched step again where the energy at its first six partials rises,
-// more than the energy between the partials rises, by splitRise in summed log magnitude: a
-// repeated note. A drum hit lifts both, so it does not split a note.
 func splitRepeats(steps []step, L grid, rate, minF int) []step {
 	ss := 2 * L.cols
 	band := func(hz float64) [2]int {
@@ -487,7 +421,8 @@ func splitRepeats(steps []step, L grid, rate, minF int) []step {
 			continue
 		}
 		var parts, mids [][2]int
-		for h := 1; h <= 6; h++ {
+		const repeatPartials = 6
+		for h := 1; h <= repeatPartials; h++ {
 			p, m := band(MIDIHz(s.midi)*float64(h)), band(MIDIHz(s.midi)*(float64(h)+0.5))
 			if m[1] >= ss/2 {
 				break
@@ -514,9 +449,6 @@ func splitRepeats(steps []step, L grid, rate, minF int) []step {
 	return out
 }
 
-// absorbScoops joins a pitched step of scoopMS or less to the next step when that step is
-// pitched, at least twice as long and within 2 semitones: the slide into a sung note is part of
-// it (the attack state of the pYIN note model, Mauch et al. 2015).
 func absorbScoops(steps []step) []step {
 	var out []step
 	for k := 0; k < len(steps); k++ {
@@ -532,9 +464,6 @@ func absorbScoops(steps []step) []step {
 	return out
 }
 
-// fixSpikes gives a note the pitch of a pitched neighbor when the note lies 12 or more
-// semitones above both neighbors and exactly 12, 19 or 24 above one of them: the 2nd, 3rd or
-// 4th partial of that neighbor taken as a note.
 func fixSpikes(steps []step) []step {
 	nb := func(i, d int) int {
 		for j := i + d; j >= 0 && j < len(steps); j += d {
@@ -553,7 +482,7 @@ func fixSpikes(steps []step) []step {
 			if p == Rest || (q != Rest && s.midi-q < 12) {
 				continue
 			}
-			if x := s.midi - p; x == 12 || x == 19 || x == 24 {
+			if interval := s.midi - p; interval == 12 || interval == 19 || interval == 24 {
 				steps[i].midi = p
 				break
 			}
@@ -562,27 +491,22 @@ func fixSpikes(steps []step) []step {
 	return steps
 }
 
-// drumOnsets finds drum hits. A harmonic/percussive split by median filtering (Fitzgerald,
-// DAFx 2010) keeps the bins that stand out across frequency more than 3 times as much as
-// across time; the flux of that part is peak-picked as in librosa.onset.onset_detect
-// (pre_max 30 ms, pre_avg and post_avg 100 ms, delta 0.07 after normalization, wait 30 ms).
 func drumOnsets(L grid) []bool {
 	n, nb := L.rows, L.cols
-	const half = 8 // median over 17 frames or bins
-	// log1p is monotonic, so a median of L is L of the median magnitude.
-	H := newGrid(n, nb)
+	const medianHalf, margin = 8, 3
+	harmonicPart := newGrid(n, nb)
 	for k := range nb {
-		slideMedian(H.v[k:], L.v[k:], nb, n, half) // across time
+		slideMedian(harmonicPart.v[k:], L.v[k:], nb, n, medianHalf)
 	}
 	env := make([]float64, n)
-	P, cur, prev := make([]float64, nb), make([]float64, nb), make([]float64, nb)
+	percussivePart, cur, prev := make([]float64, nb), make([]float64, nb), make([]float64, nb)
 	for t := range n {
-		slideMedian(P, L.row(t), 1, nb, half) // across frequency
+		slideMedian(percussivePart, L.row(t), 1, nb, medianHalf)
 		for k := range nb {
-			h, p := math.Expm1(H.v[t*nb+k]), math.Expm1(P[k])
+			h, p := math.Expm1(harmonicPart.v[t*nb+k]), math.Expm1(percussivePart[k])
 			m := 0.0
 			if p+h > 0 {
-				m = p * p / (p*p + 9*h*h) // soft mask, margin 3, power 2
+				m = p * p / (p*p + margin*margin*h*h)
 			}
 			cur[k] = math.Log1p(math.Expm1(L.v[t*nb+k]) * m)
 			if t > 0 {
@@ -596,28 +520,25 @@ func drumOnsets(L grid) []bool {
 	if hi <= lo {
 		return pk
 	}
-	last := -100
+	const preMaxFrames, avgFrames, delta, waitFrames = 3, 10, 0.07, 3
+	last := -waitFrames
 	for t := range n {
 		e := (env[t] - lo) / (hi - lo)
 		m, c, ok := 0.0, 0, true
-		for j := max(0, t-10); j <= min(n-1, t+10); j++ {
+		for j := max(0, t-avgFrames); j <= min(n-1, t+avgFrames); j++ {
 			m += (env[j] - lo) / (hi - lo)
 			c++
-			if j >= t-3 && j <= t && env[j] > env[t] {
+			if j >= t-preMaxFrames && j <= t && env[j] > env[t] {
 				ok = false
 			}
 		}
-		if ok && e >= m/float64(c)+0.07 && t-last >= 3 {
+		if ok && e >= m/float64(c)+delta && t-last >= waitFrames {
 			pk[t], last = true, t
 		}
 	}
 	return pk
 }
 
-// addDrums turns attacks into rhythm: an attack inside a held note (80 ms after its start and
-// 60 ms before its end) strikes the note again after strikeGapMS of silence; an attack in a
-// rest becomes a tickMS tick at TickMIDI. Short drum blips follow Shiru, "PC Speaker To
-// Eleven" (2019); a blind test preferred this for a ringtone with sparse drums.
 func addDrums(steps []step, pk []bool) []step {
 	var out []step
 	t := 0
@@ -628,16 +549,18 @@ func addDrums(steps []step, pk []bool) []step {
 			if !pk[i] {
 				continue
 			}
-			if s.midi != Rest && at > t+80 && at < t+s.ms-60 && at-strikeGapMS > cur {
-				out = append(out, step{s.midi, at - strikeGapMS - cur}, step{Rest, strikeGapMS})
+			const strikeAfterStartMS, strikeBeforeEndMS = 80, 60
+			insideHeldNote := s.midi != Rest && at > t+strikeAfterStartMS && at < t+s.ms-strikeBeforeEndMS
+			if insideHeldNote && at-drumStrikeGapMS > cur {
+				out = append(out, step{s.midi, at - drumStrikeGapMS - cur}, step{Rest, drumStrikeGapMS})
 				cur = at
 			}
-			if s.midi == Rest && at >= cur && at+tickMS < t+s.ms {
+			if s.midi == Rest && at >= cur && at+drumTickMS < t+s.ms {
 				if at > cur {
 					out = append(out, step{Rest, at - cur})
 				}
-				out = append(out, step{TickMIDI, tickMS})
-				cur = at + tickMS
+				out = append(out, step{TickMIDI, drumTickMS})
+				cur = at + drumTickMS
 			}
 		}
 		if t+s.ms > cur {
@@ -650,7 +573,6 @@ func addDrums(steps []step, pk []bool) []step {
 
 func iabs(x int) int { return max(x, -x) }
 
-// grid is a matrix in one slice, one row per frame.
 type grid struct {
 	v          []float64
 	rows, cols int
@@ -659,13 +581,8 @@ type grid struct {
 func newGrid(rows, cols int) grid  { return grid{make([]float64, rows*cols), rows, cols} }
 func (g grid) row(i int) []float64 { return g.v[i*g.cols : (i+1)*g.cols] }
 
-// sub returns rows a to b-1. It shares the values of g.
 func (g grid) sub(a, b int) grid { return grid{g.v[a*g.cols : b*g.cols], b - a, g.cols} }
 
-// slideMedian sets dst[i*stride] to the median of src[j*stride] for the j in
-// [i-half, i+half] that are in [0, count): the upper median when the count is
-// even, at the two ends. It keeps the window sorted and moves it by one value
-// for each i.
 func slideMedian(dst, src []float64, stride, count, half int) {
 	win := make([]float64, 0, 2*half+1)
 	for j := range min(half, count) {
@@ -686,4 +603,55 @@ func slideMedian(dst, src []float64, stride, count, half int) {
 func insertSorted(s []float64, v float64) []float64 {
 	k, _ := slices.BinarySearch(s, v)
 	return slices.Insert(s, k, v)
+}
+
+func largestPow2UpTo(limit int) int {
+	p := 1
+	for p*2 <= limit {
+		p *= 2
+	}
+	return p
+}
+
+func hann(n int) []float64 {
+	w := make([]float64, n)
+	for i := range w {
+		w[i] = 0.5 - 0.5*math.Cos(2*math.Pi*float64(i)/float64(n))
+	}
+	return w
+}
+
+func frameRMS(padded []float32, size, hop, n, width int) []float64 {
+	rms := make([]float64, n)
+	for i := range rms {
+		c := size + i*hop
+		e := 0.0
+		for _, v := range padded[c-width/2 : c+width/2] {
+			e += float64(v) * float64(v)
+		}
+		rms[i] = math.Sqrt(e / float64(width))
+	}
+	return rms
+}
+
+func parabolicPeak(a, b, c float64) (offset, logAmp float64) {
+	if den := a - 2*b + c; den < 0 {
+		offset = 0.5 * (a - c) / den
+	}
+	return offset, b - 0.25*(a-c)*offset
+}
+
+func addPartial(sal []float64, lo int, pitch, amp float64) {
+	w := 1.0
+	for h := 1; h <= partials; h++ {
+		f0 := pitch - 12*math.Log2(float64(h))
+		for k := int(math.Floor(f0)); k <= int(math.Ceil(f0)); k++ {
+			inRange := k >= lo && k < lo+len(sal)
+			if dist := math.Abs(f0 - float64(k)); inRange && dist < 1 {
+				cw := math.Cos(math.Pi / 2 * dist)
+				sal[k-lo] += w * cw * cw * amp
+			}
+		}
+		w *= partialDecay
+	}
 }
