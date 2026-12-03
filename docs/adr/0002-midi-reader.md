@@ -1,6 +1,6 @@
 # 2. Read MIDI with gomidi behind guards
 
-Status: accepted, 2026-12-03. Issue: replace the guards with a reader that needs none (see the `perf/midi-reader` experiment).
+Status: accepted, 2026-12-03. Issue #1: replace the guards with a reader that needs none.
 
 ## Context
 

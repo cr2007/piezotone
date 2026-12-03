@@ -21,4 +21,4 @@ RTTTL (Nokia Ring Tone Text Transfer Language) has no single standard. Players d
 
 ## Consequences
 
-- The octave rule differs from opendisplay.Fit (docs/adr/0005), which moved to the duration-weighted median because one short low note could move a whole tune. See the issue for the same change here.
+- The octave rule differs from opendisplay.Fit (docs/adr/0005), which moved to the duration-weighted median because one short low note could move a whole tune. Issue #3 asks for the same change here.

@@ -25,5 +25,5 @@ The module must stay cgo-free and read the files people have: WAV, MP3, FLAC and
 
 ## Consequences
 
-- The ID3v1 cut is a workaround for go-mp3. Remove it when go-mp3 keeps the last frame.
+- The ID3v1 cut is a workaround for go-mp3 (tphakala/go-mp3#113). Remove it when go-mp3 keeps the last frame.
 - An MP3 with an Info frame from an encoder other than LAME, Lavf or Lavc keeps its delay.
