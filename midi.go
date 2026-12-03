@@ -43,6 +43,46 @@ func FromMIDI(r io.Reader, o MIDIOptions) ([]Note, error) {
 	if _, ok := s.TimeFormat.(smf.MetricTicks); !ok {
 		return nil, errors.New("piezotone: MIDI files with SMPTE time are not supported")
 	}
+	spans, names, err := noteSpans(s)
+	if err != nil {
+		return nil, err
+	}
+	if o.Track < 0 && o.Channel < 0 {
+		o.Track, o.Channel = pick(spans, names)
+	}
+	var sel []span
+	for _, sp := range spans {
+		inTrack := o.Track < 0 || sp.track == o.Track
+		inChannel := o.Channel < 0 || sp.ch == o.Channel
+		if inTrack && inChannel && sp.offTick > sp.onTick {
+			sel = append(sel, sp)
+		}
+	}
+	if len(sel) == 0 {
+		return nil, fmt.Errorf("piezotone: no notes in MIDI track %d, channel %d (-1 is any)", o.Track, o.Channel)
+	}
+
+	var times []int64
+	for _, sp := range sel {
+		times = append(times, sp.onTick, sp.offTick)
+	}
+	slices.Sort(times)
+	times = slices.Compact(times)
+	ms := make([]int, len(times))
+	for i, tick := range times {
+		ms[i] = int(math.Round(float64(s.TimeAt(tick)) / 1000))
+		if ms[i] < 0 || ms[i] > maxMIDIMS || i > 0 && ms[i] < ms[i-1] {
+			return nil, errors.New("piezotone: the MIDI tempo events give times that are negative, go back or pass 24 h")
+		}
+	}
+	notes := skyline(sel, times, ms)
+	if len(notes) == 0 {
+		return nil, errors.New("piezotone: all MIDI notes are shorter than 1 ms")
+	}
+	return timed(notes), nil
+}
+
+func noteSpans(s *smf.SMF) ([]span, map[int]string, error) {
 	var spans []span
 	names := map[int]string{}
 	for ti, tr := range s.Tracks {
@@ -50,7 +90,7 @@ func FromMIDI(r io.Reader, o MIDIOptions) ([]Note, error) {
 		open := map[noteKey]int{}
 		for _, ev := range tr {
 			if abs += int64(ev.Delta); abs > math.MaxUint32 {
-				return nil, fmt.Errorf("piezotone: MIDI track %d is longer than 2^32 ticks", ti)
+				return nil, nil, fmt.Errorf("piezotone: MIDI track %d is longer than 2^32 ticks", ti)
 			}
 			var ch, key, vel uint8
 			var name string
@@ -74,33 +114,10 @@ func FromMIDI(r io.Reader, o MIDIOptions) ([]Note, error) {
 			spans[unended].offTick = abs
 		}
 	}
+	return spans, names, nil
+}
 
-	if o.Track < 0 && o.Channel < 0 {
-		o.Track, o.Channel = pick(spans, names)
-	}
-	var sel []span
-	for _, sp := range spans {
-		if (o.Track < 0 || sp.track == o.Track) && (o.Channel < 0 || sp.ch == o.Channel) && sp.offTick > sp.onTick {
-			sel = append(sel, sp)
-		}
-	}
-	if len(sel) == 0 {
-		return nil, fmt.Errorf("piezotone: no notes in MIDI track %d, channel %d (-1 is any)", o.Track, o.Channel)
-	}
-
-	var times []int64
-	for _, sp := range sel {
-		times = append(times, sp.onTick, sp.offTick)
-	}
-	slices.Sort(times)
-	times = slices.Compact(times)
-	ms := make([]int, len(times))
-	for i, tick := range times {
-		ms[i] = int(math.Round(float64(s.TimeAt(tick)) / 1000))
-		if ms[i] < 0 || ms[i] > maxMIDIMS || i > 0 && ms[i] < ms[i-1] {
-			return nil, errors.New("piezotone: the MIDI tempo events give times that are negative, go back or pass 24 h")
-		}
-	}
+func skyline(sel []span, times []int64, ms []int) []step {
 	var notes []step
 	last := -1
 	for i, t := range times[:len(times)-1] {
@@ -127,10 +144,7 @@ func FromMIDI(r io.Reader, o MIDIOptions) ([]Note, error) {
 		}
 		last = top
 	}
-	if len(notes) == 0 {
-		return nil, errors.New("piezotone: all MIDI notes are shorter than 1 ms")
-	}
-	return timed(notes), nil
+	return notes
 }
 
 func readSMF(r io.Reader) (s *smf.SMF, err error) {
