@@ -26,7 +26,7 @@ func main() {
 	for _, c := range [][]string{
 		{"-c:a", "libmp3lame", "-b:a", "64k", "testdata/in/tune.mp3"},
 		{"-c:a", "flac", "testdata/in/tune.flac"},
-		{"-ac", "2", "-c:a", "vorbis", "-strict", "-2", "testdata/in/tune.ogg"}, // the built-in encoder needs 2 channels
+		{"-ac", "2", "-c:a", "vorbis", "-strict", "-2", "testdata/in/tune.ogg"},
 	} {
 		args := append([]string{"-y", "-loglevel", "error", "-i", "testdata/in/tune.wav", "-map_metadata", "-1", "-bitexact"}, c...)
 		if out, err := exec.Command("ffmpeg", args...).CombinedOutput(); err != nil {
@@ -41,35 +41,28 @@ func write(name string, b []byte) {
 	}
 }
 
-// song is a type 1 file at 480 ticks per quarter note:
-//   - track 0: 100 BPM, then 140 BPM from tick 7680;
-//   - track 1, channel 1: held chords, more notes than the tune;
-//   - track 2, channel 0: the tune, with no name. It has a two-note chord, a rest,
-//     a repeated note, a note longer than one buzzer step, and note offs that use
-//     running status after a lyric event, as in karaoke files;
-//   - track 3, channel 9: drums, the most notes.
 func song() []byte {
-	var tempo, pads, drums smf.Track
+	var tempo, chordsWithMoreNotesThanTheTune, drumsWithTheMostNotes smf.Track
 	tempo.Add(0, smf.MetaTempo(100))
 	tempo.Add(7680, smf.MetaTempo(140))
 	tempo.Close(0)
 	for range 16 {
 		for _, k := range []uint8{48, 52, 55} {
-			pads.Add(0, midi.NoteOn(1, k, 70))
+			chordsWithMoreNotesThanTheTune.Add(0, midi.NoteOn(1, k, 70))
 		}
-		pads.Add(960, midi.NoteOff(1, 48))
-		pads.Add(0, midi.NoteOff(1, 52))
-		pads.Add(0, midi.NoteOff(1, 55))
+		chordsWithMoreNotesThanTheTune.Add(960, midi.NoteOff(1, 48))
+		chordsWithMoreNotesThanTheTune.Add(0, midi.NoteOff(1, 52))
+		chordsWithMoreNotesThanTheTune.Add(0, midi.NoteOff(1, 55))
 	}
-	pads.Close(0)
+	chordsWithMoreNotesThanTheTune.Close(0)
 	for range 64 {
-		drums.Add(0, midi.NoteOn(9, 36, 100))
-		drums.Add(240, midi.NoteOff(9, 36))
+		drumsWithTheMostNotes.Add(0, midi.NoteOn(9, 36, 100))
+		drumsWithTheMostNotes.Add(240, midi.NoteOff(9, 36))
 	}
-	drums.Close(0)
+	drumsWithTheMostNotes.Close(0)
 	s := smf.New()
 	s.TimeFormat = smf.MetricTicks(480)
-	for _, tr := range []smf.Track{tempo, pads} {
+	for _, tr := range []smf.Track{tempo, chordsWithMoreNotesThanTheTune} {
 		if err := s.Add(tr); err != nil {
 			log.Fatal(err)
 		}
@@ -79,21 +72,23 @@ func song() []byte {
 		log.Fatal(err)
 	}
 	head := b.Bytes()
-	binary.BigEndian.PutUint16(head[10:], 4) // 4 tracks: the raw tune and the drums follow
+	const trackCountOffset, tempoChordsTuneDrums = 10, 4
+	binary.BigEndian.PutUint16(head[trackCountOffset:], tempoChordsTuneDrums)
 	var dr bytes.Buffer
 	d := smf.New()
 	d.TimeFormat = smf.MetricTicks(480)
-	if err := d.Add(drums); err != nil {
+	if err := d.Add(drumsWithTheMostNotes); err != nil {
 		log.Fatal(err)
 	}
 	if _, err := d.WriteTo(&dr); err != nil {
 		log.Fatal(err)
 	}
-	return append(append(head, tuneTrack()...), dr.Bytes()[14:]...) // the drum track chunk without its header
+	const smfHeaderLen = 14
+	drumChunk := dr.Bytes()[smfHeaderLen:]
+	return append(append(head, unnamedTuneWithRunningStatusAfterLyrics()...), drumChunk...)
 }
 
-// tuneTrack is the MTrk chunk of the tune, written byte by byte for the running status.
-func tuneTrack() []byte {
+func unnamedTuneWithRunningStatusAfterLyrics() []byte {
 	var t []byte
 	ev := func(delta uint32, b ...byte) {
 		var v []byte
@@ -102,53 +97,59 @@ func tuneTrack() []byte {
 		}
 		t = append(append(t, v...), b...)
 	}
+	const b4, c5, d5, e5, f5, g5 = 71, 72, 74, 76, 77, 79
+	const noteOnCh0, quarter, eighth = 0x90, 480, 240
+	on := func(delta uint32, key byte) { ev(delta, key, 100) }
+	off := func(delta uint32, key byte) { ev(delta, key, 0) }
 	for range 2 {
-		ev(0, 0x90, 72, 100) // C5
+		ev(0, noteOnCh0, c5, 100)
 		ev(0, 0xFF, 0x05, 1, 'a')
-		ev(480, 72, 0) // note off by running status after the lyric
-		ev(0, 0x90, 74, 100)
-		ev(480, 74, 0)
-		ev(0, 76, 100) // E5, and G5 over it for a quarter: the higher note sounds
-		ev(240, 79, 100)
-		ev(240, 79, 0)
-		ev(240, 76, 0)
-		ev(480, 76, 100) // after a rest: E5 twice
-		ev(480, 76, 0)
-		ev(0, 76, 100)
-		ev(480, 76, 0)
-		ev(0, 77, 100)
-		ev(240, 77, 0)
-		ev(0, 74, 100)
-		ev(240, 74, 0)
-		ev(0, 72, 100) // C5 for 4 quarters: 2.4 s, longer than one buzzer step
-		ev(1920, 72, 0)
-		ev(0, 71, 100)
-		ev(480, 71, 0)
+		off(quarter, c5)
+		ev(0, noteOnCh0, d5, 100)
+		off(quarter, d5)
+		on(0, e5)
+		on(eighth, g5)
+		off(eighth, g5)
+		off(eighth, e5)
+		restThenSameNoteTwice := quarter
+		on(uint32(restThenSameNoteTwice), e5)
+		off(quarter, e5)
+		on(0, e5)
+		off(quarter, e5)
+		on(0, f5)
+		off(eighth, f5)
+		on(0, d5)
+		off(eighth, d5)
+		longerThanOneBuzzerStep := 4 * quarter
+		on(0, c5)
+		off(uint32(longerThanOneBuzzerStep), c5)
+		on(0, b4)
+		off(quarter, b4)
 	}
 	ev(0, 0xFF, 0x2F, 0)
 	return append(binary.BigEndian.AppendUint32([]byte("MTrk"), uint32(len(t))), t...)
 }
 
-// tune is 3.8 s of 16-bit mono WAV at 16 kHz: a melody whose third harmonic is
-// stronger than its fundamental, over a quieter held chord, as in a phone
-// ringtone. It has a repeated note, a rest and two noise clicks in its long note.
 func tune() []byte {
 	const rate = 16000
 	type tone struct {
-		midi float64 // -1 is a rest
+		midi float64
 		ms   int
 	}
-	melody := []tone{{72, 300}, {74, 300}, {76, 300}, {76, 300}, {-1, 200}, {79, 900}, {77, 250}, {76, 250}, {74, 250}, {72, 750}}
+	const rest = -1
+	melody := []tone{{72, 300}, {74, 300}, {76, 300}, {76, 300}, {rest, 200}, {79, 900}, {77, 250}, {76, 250}, {74, 250}, {72, 750}}
 	var s []float64
 	phase := 0.0
 	for _, n := range melody {
 		ns := n.ms * rate / 1000
 		for i := range ns {
 			v := 0.0
-			if n.midi >= 0 {
+			if n.midi != rest {
 				phase += 2 * math.Pi * 440 * math.Pow(2, (n.midi-69)/12) / rate
-				env := min(1, float64(i)/(0.005*rate), float64(ns-i)/(0.015*rate)) // attack 5 ms, release 15 ms
-				v = env * (0.15*math.Sin(phase) + 0.1*math.Sin(2*phase) + 0.25*math.Sin(3*phase))
+				const attackS, releaseS = 0.005, 0.015
+				env := min(1, float64(i)/(attackS*rate), float64(ns-i)/(releaseS*rate))
+				thirdHarmonicAboveFundamental := 0.15*math.Sin(phase) + 0.1*math.Sin(2*phase) + 0.25*math.Sin(3*phase)
+				v = env * thirdHarmonicAboveFundamental
 			}
 			s = append(s, v)
 		}
@@ -156,8 +157,9 @@ func tune() []byte {
 	seed := uint32(1)
 	for i := range s {
 		t := float64(i) / rate
-		s[i] += 0.1*math.Sin(2*math.Pi*130.81*t) + 0.07*math.Sin(2*math.Pi*196*t) // C3 and G3
-		for _, at := range []float64{1.6, 1.9} {                                  // in the G5 from 1.4 s to 2.3 s
+		const c3Hz, g3Hz = 130.81, 196
+		s[i] += 0.1*math.Sin(2*math.Pi*c3Hz*t) + 0.07*math.Sin(2*math.Pi*g3Hz*t)
+		for _, at := range []float64{1.6, 1.9} {
 			if d := t - at; d >= 0 && d < 0.02 {
 				seed = seed*1664525 + 1013904223
 				s[i] += 0.4 * math.Exp(-d/0.005) * (float64(seed>>8)/(1<<24)*2 - 1)

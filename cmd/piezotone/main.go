@@ -111,7 +111,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	case "opendisplay":
 		var steps []opendisplay.Step
 		fo := opendisplay.FitOptions{MaxNotes: *maxNotes}
-		if *maxNotes == 0 { // opendisplay buzz sends a long melody as several frames
+		if keepAllForChainedFrames := *maxNotes == 0; keepAllForChainedFrames {
 			fo = opendisplay.FitOptions{MaxNotes: math.MaxInt, MaxMS: math.MaxInt}
 		}
 		steps, warns = opendisplay.Fit(notes, fo)

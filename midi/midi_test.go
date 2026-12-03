@@ -15,7 +15,7 @@ func TestWriteRoundTrip(t *testing.T) {
 		{MIDI: 69, Duration: 250 * ms},
 		{MIDI: piezotone.Rest, Start: 250 * ms, Duration: 100 * ms},
 		{MIDI: 72, Start: 350 * ms, Duration: 400 * ms},
-		{MIDI: 72, Start: 750 * ms, Duration: 5 * ms}, // a repeated note stays two notes
+		{MIDI: 72, Start: 750 * ms, Duration: 5 * ms},
 	}
 	var b bytes.Buffer
 	if err := Write(&b, in); err != nil {
@@ -26,6 +26,6 @@ func TestWriteRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !slices.Equal(got, in) {
-		t.Errorf("read back %v, want %v", got, in)
+		t.Errorf("read back %v, want %v: a repeated note must stay two notes", got, in)
 	}
 }

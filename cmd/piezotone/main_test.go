@@ -12,13 +12,11 @@ import (
 	"gitlab.com/gomidi/midi/v2/smf"
 )
 
-// songFile writes three low notes at 120 BPM: A2, B2, C#3.
 func songFile(t *testing.T) string {
 	t.Helper()
 	return midiFile(t, []uint8{45, 47, 49}, 240)
 }
 
-// midiFile writes keys one after the other, each ticks long at 120 BPM and 480 ticks per quarter.
 func midiFile(t *testing.T, keys []uint8, ticks uint32) string {
 	t.Helper()
 	var tr smf.Track
@@ -41,8 +39,7 @@ func midiFile(t *testing.T, keys []uint8, ticks uint32) string {
 	return file
 }
 
-func TestRunOpenDisplay(t *testing.T) {
-	// The buzzer needs 400 Hz or more: piezotone moves the notes up two octaves.
+func TestRunOpenDisplayMovesLowNotesUpTwoOctaves(t *testing.T) {
 	file := songFile(t)
 	var out, errOut bytes.Buffer
 	if err := run([]string{"-max-notes", "2", file}, &out, &errOut); err != nil {
@@ -84,7 +81,6 @@ func TestRunErrors(t *testing.T) {
 }
 
 func TestRunNoCutByDefault(t *testing.T) {
-	// opendisplay buzz plays several frames, so the default output keeps all 130 notes (65 s).
 	var keys []uint8
 	for i := range 130 {
 		keys = append(keys, uint8(60+i%12))
@@ -95,6 +91,6 @@ func TestRunNoCutByDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	if n := len(strings.Fields(out.String())); n != 130 {
-		t.Errorf("%d steps, want all 130", n)
+		t.Errorf("%d steps, want all 130: opendisplay buzz plays several frames", n)
 	}
 }

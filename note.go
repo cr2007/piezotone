@@ -26,10 +26,8 @@ func MIDIHz(m int) float64 { return 440 * math.Pow(2, float64(m-69)/12) }
 // HzMIDI is the nearest MIDI note number to hz.
 func HzMIDI(hz float64) int { return int(math.Round(69 + 12*math.Log2(hz/440))) }
 
-// step is one note in whole milliseconds, before the start times are set.
 type step struct{ midi, ms int }
 
-// timed sets the start times.
 func timed(steps []step) []Note {
 	out := make([]Note, len(steps))
 	var t time.Duration

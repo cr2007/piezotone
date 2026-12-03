@@ -10,10 +10,6 @@ import (
 
 var update = flag.Bool("update", false, "write the outputs of TestGolden to testdata/golden")
 
-// TestGolden runs the CLI on each file in testdata/in (written by testdata/gen.go)
-// in each output format, and compares stdout and stderr with testdata/golden. When
-// a change should change the output, check it with the melody-check skill, then
-// run "go test ./cmd/piezotone -run Golden -update" and review the diff.
 func TestGolden(t *testing.T) {
 	inputs, err := filepath.Glob("testdata/in/*")
 	if err != nil || len(inputs) == 0 {
@@ -21,8 +17,8 @@ func TestGolden(t *testing.T) {
 	}
 	cases := map[string][]string{"opendisplay": nil, "rtttl": {"-format", "rtttl"}, "midi": {"-format", "midi"}}
 	for _, in := range inputs {
-		if filepath.Ext(in) == ".wav" {
-			cases["drums"] = []string{"-drums"} // only once: the other audio files hold the same tune
+		if isWAV := filepath.Ext(in) == ".wav"; isWAV {
+			cases["drums"] = []string{"-drums"}
 		} else {
 			delete(cases, "drums")
 		}

@@ -10,16 +10,7 @@ import (
 	"testing"
 )
 
-var commentBaseline = map[string]int{
-	"cmd/piezotone/golden_test.go":  5,
-	"cmd/piezotone/main.go":         1,
-	"cmd/piezotone/main_test.go":    4,
-	"cmd/piezotone/testdata/gen.go": 23,
-	"midi/fuzz_test.go":             3,
-	"midi/midi.go":                  1,
-	"midi/midi_test.go":             1,
-	"note.go":                       2,
-}
+var commentBaseline = map[string]int{}
 
 func TestCommentRatchet(t *testing.T) {
 	got := map[string]int{}

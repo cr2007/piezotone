@@ -15,18 +15,18 @@ import (
 func Write(w io.Writer, notes []piezotone.Note) error {
 	var tr smf.Track
 	tr.Add(0, smf.MetaTempo(60))
-	var gap uint32 // ticks of rest before the next note
+	var restTicks uint32
 	for _, n := range notes {
 		ms := uint32(n.Duration.Milliseconds())
 		if n.MIDI == piezotone.Rest || n.MIDI < 0 || n.MIDI > 127 {
-			gap += ms
+			restTicks += ms
 			continue
 		}
-		tr.Add(gap, gm.NoteOn(0, uint8(n.MIDI), 100))
+		tr.Add(restTicks, gm.NoteOn(0, uint8(n.MIDI), 100))
 		tr.Add(ms, gm.NoteOff(0, uint8(n.MIDI)))
-		gap = 0
+		restTicks = 0
 	}
-	tr.Close(gap)
+	tr.Close(restTicks)
 	s := smf.New()
 	s.TimeFormat = smf.MetricTicks(1000)
 	if err := s.Add(tr); err != nil {
