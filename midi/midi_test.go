@@ -9,6 +9,17 @@ import (
 	"github.com/cr2007/piezotone"
 )
 
+func TestWriteKeepsMIDI0And127(t *testing.T) {
+	in := []piezotone.Note{{MIDI: 0, Duration: 100 * time.Millisecond}, {MIDI: 127, Start: 100 * time.Millisecond, Duration: 100 * time.Millisecond}}
+	var b bytes.Buffer
+	if err := Write(&b, in); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := piezotone.FromMIDI(&b, piezotone.MIDIOptions{Track: -1, Channel: -1}); err != nil || !slices.Equal(got, in) {
+		t.Errorf("read back %v, %v; want %v", got, err, in)
+	}
+}
+
 func TestWriteRoundTrip(t *testing.T) {
 	ms := time.Millisecond
 	in := []piezotone.Note{

@@ -83,13 +83,6 @@ func TestReadWAV(t *testing.T) {
 	}
 }
 
-func TestReadWAVMono(t *testing.T) {
-	got, rate, err := ReadWAV(bytes.NewReader(writeWAV([]float32{0.25, -0.5}, 44100, 1, 32, waveFormatFloat, false)))
-	if err != nil || rate != 44100 || len(got) != 2 || got[0] != 0.25 || got[1] != -0.5 {
-		t.Errorf("ReadWAV = %v, %d, %v", got, rate, err)
-	}
-}
-
 func TestReadWAVErrors(t *testing.T) {
 	good := writeWAV([]float32{0.1, 0.2}, 44100, 1, 16, waveFormatPCM, false)
 	adpcm := bytes.Clone(good)

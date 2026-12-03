@@ -136,6 +136,10 @@ func TestFit(t *testing.T) {
 		{"repeated note gets a gap", []Step{n(120, 100), n(120, 100)}, FitOptions{}, []Step{n(120, 95), r(5), n(120, 100)}, 0},
 		{"cut at max notes", []Step{n(120, 100), r(100), n(122, 100), n(124, 100)}, FitOptions{MaxNotes: 2}, []Step{n(120, 100)}, 1},
 		{"cut at max time", []Step{n(120, 1000), n(122, 1000)}, FitOptions{MaxMS: 1500}, []Step{n(120, 1000), n(122, 500)}, 1},
+		{"cut exactly at max time gives no 0 ms step", []Step{n(120, 100), n(122, 100), n(124, 100)}, FitOptions{MaxMS: 200}, []Step{n(120, 100), n(122, 100)}, 1},
+		{"a 5 ms note before the same note gets no gap", []Step{n(120, 5), n(120, 100)}, FitOptions{}, []Step{n(120, 5), n(120, 100)}, 0},
+		{"a median at the lowest index stays", []Step{n(MinIndex, 200)}, FitOptions{}, []Step{n(MinIndex, 200)}, 0},
+		{"a median at the highest index stays", []Step{n(MaxIndex, 200)}, FitOptions{}, []Step{n(MaxIndex, 200)}, 0},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

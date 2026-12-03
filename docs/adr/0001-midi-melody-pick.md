@@ -26,7 +26,7 @@ The features follow Rizo et al., "A Pattern Recognition Approach for Melody Trac
 - Lakh MIDI, 1200 songs with a named lead: rule 2 alone finds the lead in 59%, rule 3 (the old pick) in 3%.
 - POP909 (Wang et al., ISMIR 2020), 909 songs with the track names removed: the pick plays the hand-made MELODY track in 93.9% (93.2% on the tuning half, 94.7% on the test half). The old rule: 0.1%.
 - Rejected: a limit of 95% one note at a time. The Lakh score drops from 58.7% to 56.9%.
-- Test: `TestFromMIDIPicksTheTune`.
+- Tests: `TestFromMIDIPicksTheTune`, `TestFromMIDIPickTieGoesToTheLowerTrack`.
 
 ## Consequences
 

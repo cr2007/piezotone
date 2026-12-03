@@ -31,7 +31,7 @@ FromMIDI uses `smf.ReadFrom` of gitlab.com/gomidi/midi/v2. FuzzFromMIDI and the 
 - Lakh, old against new build on all files: 17,230 files give the same notes, 26 failed before and now play (22 cut files, 4 gigabyte allocations), none got worse.
 - On the 120 running-status files, 87 of the 88 that mido can read match mido and pretty_midi. The last one differs because pretty_midi reads tempo events from track 0 only.
 - Commits 92da2e4, dae3da1, abcf427, 58f651c, 7b00e85, a037535.
-- Tests: `TestFromMIDIHugeEvent`, `TestFromMIDICutFile`, `TestFromMIDIRunningStatusAfterMeta`, `TestFromMIDIBadHeaders`, `TestFromMIDITooLong`, `TestFromMIDIBadTempo`, `TestFromMIDIZeroLengthNote`, `TestFromMIDIOnlyTooShort`, `TestFromMIDINoNoteOff`, `FuzzFromMIDI`.
+- Tests: `TestFromMIDIHugeEvent`, `TestFromMIDIFileEndsInsideLastTrack`, `TestFromMIDIRunningStatusAfterMeta`, `TestFromMIDIBadHeaders`, `TestFromMIDIPast2To32Ticks`, `TestFromMIDITempoWithNoData`, `TestFromMIDIGraceNoteUnder1ms`, `TestFromMIDIAllNotesUnder1ms`, `TestFromMIDINoteWithNoNoteOff`, `TestFromMIDISameKeyStartingLaterOnAnotherChannelStrikesAgain`, `TestFromMIDILowerNoteStartingLaterDoesNotSound`, `FuzzFromMIDI`.
 
 ## Consequences
 

@@ -293,6 +293,43 @@ func TestFromMIDIPicksTheTune(t *testing.T) {
 	}
 }
 
+func TestFromMIDISameKeyStartingLaterOnAnotherChannelStrikesAgain(t *testing.T) {
+	var tr smf.Track
+	tr.Add(0, midi.NoteOn(0, 72, 100))
+	tr.Add(480, midi.NoteOn(1, 72, 100))
+	tr.Add(480, midi.NoteOff(0, 72))
+	tr.Add(480, midi.NoteOff(1, 72))
+	tr.Close(0)
+	notes, err := FromMIDI(bytes.NewReader(encodeSMF(t, 480, tr)), MIDIOptions{Track: 0, Channel: -1})
+	if got := short(notes); err != nil || got != "72:500 72:1000" {
+		t.Errorf("FromMIDI = %s, %v; want 72:500 72:1000", got, err)
+	}
+}
+
+func TestFromMIDILowerNoteStartingLaterDoesNotSound(t *testing.T) {
+	var tr smf.Track
+	tr.Add(0, midi.NoteOn(0, 79, 100))
+	tr.Add(480, midi.NoteOn(1, 72, 100))
+	tr.Add(480, midi.NoteOff(1, 72))
+	tr.Add(480, midi.NoteOff(0, 79))
+	tr.Close(0)
+	notes, err := FromMIDI(bytes.NewReader(encodeSMF(t, 480, tr)), MIDIOptions{Track: 0, Channel: -1})
+	if got := short(notes); err != nil || got != "79:1500" {
+		t.Errorf("FromMIDI = %s, %v; want 79:1500", got, err)
+	}
+}
+
+func TestFromMIDIPickTieGoesToTheLowerTrack(t *testing.T) {
+	first := partTrack("", 0, 10, 72, false)
+	second := partTrack("", 1, 10, 60, false)
+	for range 20 {
+		notes, err := FromMIDI(bytes.NewReader(encodeSMF(t, 480, first, second)), MIDIOptions{Track: -1, Channel: -1})
+		if err != nil || notes[0].MIDI != 72 {
+			t.Fatalf("FromMIDI = %s, %v; want track 0 (72 first) at equal note counts", short(notes[:min(3, len(notes))]), err)
+		}
+	}
+}
+
 func TestFromMIDINoteWithNoNoteOff(t *testing.T) {
 	var tr smf.Track
 	tr.Add(0, midi.NoteOn(0, 72, 100))
