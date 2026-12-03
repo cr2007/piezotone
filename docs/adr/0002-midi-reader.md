@@ -1,0 +1,39 @@
+# 2. Read MIDI with gomidi behind guards
+
+Status: accepted, 2026-12-03. Issue: replace the guards with a reader that needs none (see the `perf/midi-reader` experiment).
+
+## Context
+
+FromMIDI uses `smf.ReadFrom` of gitlab.com/gomidi/midi/v2. FuzzFromMIDI and the 17,243 Lakh MIDI clean_midi files found these faults:
+
+1. It allocates the length that a meta or sysex event claims before it reads the data: 3.9 GB for a 31-byte fuzz input, more than 3 GB for 4 Lakh files.
+2. It fails when the file ends inside a track chunk (22 Lakh files).
+3. It drops a channel event that uses running status after a meta or sysex event. The SMF 1.0 spec says that such events cancel running status, but many files keep it, for example karaoke files with lyric events, and most players accept it. 120 Lakh files do this. Their notes did not end until the end of the track.
+4. It panics on some headers, for example SMPTE time with no tracks, or a cut division.
+5. `smf.TimeAt` wraps after 2^32 ticks, so later notes got negative lengths.
+6. A tempo event with no data gives an infinite tempo, and `smf.TimeAt` then gives times near -2^63 ns.
+
+## Decision
+
+- `checkTracks` reads the file the way gomidi does: chunk by chunk, each event whole (also past the end of its chunk), and a variable-length number of any length into a uint32. It:
+  - cuts the file before an event that claims more bytes than the file has left; gomidi then reads the same notes;
+  - gives a track chunk that the end of the file cuts short the length of its data;
+  - writes the status byte again in a channel event that uses running status after a meta or sysex event of its track.
+- `readSMF` turns a panic in `smf.ReadFrom` into an error.
+- FromMIDI refuses a track longer than 2^32 ticks, and event times that are negative, go back or pass 24 h.
+- SMPTE time is not supported: 1 of the 17,243 Lakh files uses it.
+- A note on with velocity 0 is a note off. A note with no note off ends at the end of its track.
+- When notes overlap, the highest note sounds; at equal keys, the later start (the skyline rule, Uitdenbogerd and Zobel, ACM Multimedia 1998).
+- Event times are rounded to whole ms. A part that rounds to 0 ms is dropped, so that a grace note does not cut the note around it in two. A file with only such notes gives an error.
+
+## Evidence
+
+- Lakh, old against new build on all files: 17,230 files give the same notes, 26 failed before and now play (22 cut files, 4 gigabyte allocations), none got worse.
+- On the 120 running-status files, 87 of the 88 that mido can read match mido and pretty_midi. The last one differs because pretty_midi reads tempo events from track 0 only.
+- Commits 92da2e4, dae3da1, abcf427, 58f651c, 7b00e85, a037535.
+- Tests: `TestFromMIDIHugeEvent`, `TestFromMIDICutFile`, `TestFromMIDIRunningStatusAfterMeta`, `TestFromMIDIBadHeaders`, `TestFromMIDITooLong`, `TestFromMIDIBadTempo`, `TestFromMIDIZeroLengthNote`, `TestFromMIDIOnlyTooShort`, `TestFromMIDINoNoteOff`, `FuzzFromMIDI`.
+
+## Consequences
+
+- `checkTracks` copies part of the gomidi parser and must change when gomidi changes.
+- MIDI references have faults too: mido drops the ticks after an unknown meta event (type 0x79), and pretty_midi reads tempo from track 0 only. Check the bytes before you call a difference a piezotone bug.
