@@ -11,19 +11,17 @@ import (
 )
 
 var commentBaseline = map[string]int{
-	"cmd/piezotone/golden_test.go":    5,
-	"cmd/piezotone/main.go":           1,
-	"cmd/piezotone/main_test.go":      4,
-	"cmd/piezotone/testdata/gen.go":   23,
-	"midi/fuzz_test.go":               3,
-	"midi/midi.go":                    1,
-	"midi/midi_test.go":               1,
-	"note.go":                         2,
-	"opendisplay/opendisplay.go":      12,
-	"opendisplay/opendisplay_test.go": 11,
-	"rtttl/fuzz_test.go":              1,
-	"rtttl/rtttl.go":                  9,
-	"rtttl/rtttl_test.go":             7,
+	"cmd/piezotone/golden_test.go":  5,
+	"cmd/piezotone/main.go":         1,
+	"cmd/piezotone/main_test.go":    4,
+	"cmd/piezotone/testdata/gen.go": 23,
+	"midi/fuzz_test.go":             3,
+	"midi/midi.go":                  1,
+	"midi/midi_test.go":             1,
+	"note.go":                       2,
+	"rtttl/fuzz_test.go":            1,
+	"rtttl/rtttl.go":                9,
+	"rtttl/rtttl_test.go":           7,
 }
 
 func TestCommentRatchet(t *testing.T) {
@@ -96,7 +94,7 @@ func markAPIDocs(f *ast.File, api map[*ast.CommentGroup]bool) {
 					}
 				case *ast.ValueSpec:
 					if s.Names[0].IsExported() {
-						api[d.Doc], api[s.Doc] = true, true
+						api[d.Doc], api[s.Doc], api[s.Comment] = true, true, true
 					}
 				}
 			}

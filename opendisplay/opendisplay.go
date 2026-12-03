@@ -41,6 +41,8 @@ func HzIndex(hz float64) int { return int(math.Round(24 * math.Log2(hz/13.75))) 
 // MIDIIndex is the firmware index of a MIDI note number: MIDI 69 (A4) is index 120.
 func MIDIIndex(m int) int { return 2*m - 18 }
 
+const c0Index = 6
+
 var noteNames = [12]string{"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"}
 
 // Melody writes notes as NAME:MS tokens, for example "A4:200 R:50 G4+:5".
@@ -57,10 +59,10 @@ func noteName(n Step) string {
 	switch {
 	case n.Rest:
 		return "R"
-	case n.Index < 6: // below C0: the parser also takes a raw index
+	case n.Index < c0Index:
 		return strconv.Itoa(n.Index)
 	}
-	r := n.Index - 6 // index 6 is C0
+	r := n.Index - c0Index
 	s := noteNames[r%24/2] + strconv.Itoa(r/24)
 	if r%2 == 1 {
 		s += "+"
@@ -98,35 +100,41 @@ func fit(notes []Step, o FitOptions) ([]Step, []string) {
 	if o.MaxMS <= 0 {
 		o.MaxMS = MaxPlayMS
 	}
-	var warns []string
+	inRange, warns := shiftIntoRange(notes)
+	gridded, gridWarns := onGrid(inRange)
+	steps, cutWarns := splitAndCut(trimRests(gridded), o)
+	return trimRests(steps), slices.Concat(warns, gridWarns, cutWarns)
+}
 
-	// Pitch: the smallest octave shift that puts the duration-weighted median note in range,
-	// then fold what is still out. A few wrong low notes then cannot move the whole tune up.
-	best := 0
-	if med, ok := medianIndex(notes); ok {
-		for med+24*best < MinIndex {
-			best++
+const indexesPerOctave = 24
+
+func shiftIntoRange(notes []Step) ([]Step, []string) {
+	var warns []string
+	octaves := 0
+	if med, ok := weightedMedianIndex(notes); ok {
+		for med+indexesPerOctave*octaves < MinIndex {
+			octaves++
 		}
-		for med+24*best > MaxIndex {
-			best--
+		for med+indexesPerOctave*octaves > MaxIndex {
+			octaves--
 		}
 	}
-	if best != 0 {
+	if octaves != 0 {
 		dir := "up"
-		if best < 0 {
+		if octaves < 0 {
 			dir = "down"
 		}
-		warns = append(warns, fmt.Sprintf("moved the melody %s by %d octave(s) into 400 to 12000 Hz", dir, abs(best)))
+		warns = append(warns, fmt.Sprintf("moved the melody %s by %d octave(s) into 400 to 12000 Hz", dir, abs(octaves)))
 	}
 	folded := 0
 	var out []Step
 	for _, n := range notes {
 		if !n.Rest {
-			n.Index += 24 * best
+			n.Index += indexesPerOctave * octaves
 			shifted := n.Index
-			for ; n.Index < MinIndex; n.Index += 24 {
+			for ; n.Index < MinIndex; n.Index += indexesPerOctave {
 			}
-			for ; n.Index > MaxIndex; n.Index -= 24 {
+			for ; n.Index > MaxIndex; n.Index -= indexesPerOctave {
 			}
 			if n.Index != shifted {
 				folded++
@@ -137,22 +145,32 @@ func fit(notes []Step, o FitOptions) ([]Step, []string) {
 	if folded > 0 {
 		warns = append(warns, fmt.Sprintf("moved %d note(s) by octaves into 400 to 12000 Hz", folded))
 	}
+	return out, warns
+}
 
-	// Time: round each boundary to the grid, so that errors do not add up.
+func onGrid(notes []Step) ([]Step, []string) {
+	var warns []string
 	t, end, short := 0, 0, 0
 	var q []Step
-	for _, n := range out {
+	for _, n := range notes {
 		t += n.MS
-		e := int(math.Round(float64(t)/UnitMS)) * UnitMS
-		n.MS, end = e-end, e
+		boundary := int(math.Round(float64(t)/UnitMS)) * UnitMS
+		n.MS, end = boundary-end, boundary
+		var prev Step
+		hasPrev := len(q) > 0
+		if hasPrev {
+			prev = q[len(q)-1]
+		}
+		restAfterRest := hasPrev && n.Rest && prev.Rest
+		sameNoteAgain := hasPrev && !n.Rest && !prev.Rest && prev.Index == n.Index && prev.MS > UnitMS
 		switch {
 		case n.MS == 0:
 			if !n.Rest {
 				short++
 			}
-		case len(q) > 0 && n.Rest && q[len(q)-1].Rest:
+		case restAfterRest:
 			q[len(q)-1].MS += n.MS
-		case len(q) > 0 && !n.Rest && !q[len(q)-1].Rest && q[len(q)-1].Index == n.Index && q[len(q)-1].MS > UnitMS:
+		case sameNoteAgain:
 			q[len(q)-1].MS -= UnitMS
 			q = append(q, Step{Rest: true, MS: UnitMS}, n)
 		default:
@@ -162,12 +180,13 @@ func fit(notes []Step, o FitOptions) ([]Step, []string) {
 	if short > 0 {
 		warns = append(warns, fmt.Sprintf("dropped %d note(s) shorter than %d ms", short, UnitMS))
 	}
-	q = trimRests(q)
+	return q, warns
+}
 
-	// Split long notes, then cut at the limits.
+func splitAndCut(notes []Step, o FitOptions) ([]Step, []string) {
 	var res []Step
 	total, cutNotes, cutMS := 0, 0, 0
-	for _, n := range q {
+	for _, n := range notes {
 		for n.MS > 0 {
 			piece := n
 			piece.MS = min(n.MS, MaxNoteMS)
@@ -185,11 +204,11 @@ func fit(notes []Step, o FitOptions) ([]Step, []string) {
 			res = append(res, piece)
 		}
 	}
-	if cutMS > 0 {
-		warns = append(warns, fmt.Sprintf("dropped the last %.1f s (%d note(s)): one play holds at most %d notes and %d s",
-			float64(cutMS)/1000, cutNotes, o.MaxNotes, o.MaxMS/1000))
+	if cutMS == 0 {
+		return res, nil
 	}
-	return trimRests(res), warns
+	return res, []string{fmt.Sprintf("dropped the last %.1f s (%d note(s)): one play holds at most %d notes and %d s",
+		float64(cutMS)/1000, cutNotes, o.MaxNotes, o.MaxMS/1000)}
 }
 
 func trimRests(n []Step) []Step {
@@ -204,8 +223,7 @@ func trimRests(n []Step) []Step {
 
 func abs(x int) int { return max(x, -x) }
 
-// medianIndex is the duration-weighted median index of the pitched steps.
-func medianIndex(notes []Step) (int, bool) {
+func weightedMedianIndex(notes []Step) (int, bool) {
 	var ps []Step
 	total := 0
 	for _, n := range notes {

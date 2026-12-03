@@ -11,9 +11,6 @@ import (
 	"github.com/cr2007/piezotone"
 )
 
-// parseMelody reads NAME:MS tokens with the note name rules of
-// payload.NoteToIndex in go-opendisplay: a letter, an optional "#" or "b",
-// an octave, and an optional "+" for a quarter tone above. Index 6 is C0.
 func parseMelody(m string) ([]Step, error) {
 	semis := map[byte]int{'C': 0, 'D': 2, 'E': 4, 'F': 5, 'G': 7, 'A': 9, 'B': 11}
 	var out []Step
@@ -52,8 +49,6 @@ func parseMelody(m string) ([]Step, error) {
 	return out, nil
 }
 
-// checkPlayable fails unless m parses, fits the buzzer limits and holds the
-// same steps as notes.
 func checkPlayable(t *testing.T, m string, notes []Step) {
 	t.Helper()
 	steps, err := parseMelody(m)
@@ -94,7 +89,6 @@ func TestMIDIIndex(t *testing.T) {
 }
 
 func TestFitNotes(t *testing.T) {
-	// The lead of the core MIDI test: G5 C5 D5 R E5 E5. The two E5 get a gap.
 	var notes []piezotone.Note
 	var start time.Duration
 	for _, s := range [][2]int{{79, 250}, {72, 250}, {74, 250}, {piezotone.Rest, 250}, {76, 500}, {76, 250}} {
@@ -104,12 +98,11 @@ func TestFitNotes(t *testing.T) {
 	}
 	got, warns := Fit(notes, FitOptions{})
 	if m := Melody(got); m != "G5:250 C5:250 D5:250 R:250 E5:495 R:5 E5:250" || len(warns) != 0 {
-		t.Errorf("Melody = %q, warnings %q", m, warns)
+		t.Errorf("MIDI lead: the two E5 must get a 5 ms gap. Melody = %q, warnings %q", m, warns)
 	}
-	// Bass at C3 and G2 moves up three octaves, as in go-opendisplay.
 	got, warns = Fit([]piezotone.Note{{MIDI: 48, Duration: 500 * time.Millisecond}, {MIDI: 43, Start: 500 * time.Millisecond, Duration: 500 * time.Millisecond}}, FitOptions{})
 	if m := Melody(got); m != "C6:500 G5:500" || len(warns) != 1 {
-		t.Errorf("Melody = %q, warnings %q", m, warns)
+		t.Errorf("bass at C3 and G2 must move up three octaves. Melody = %q, warnings %q", m, warns)
 	}
 }
 
@@ -135,11 +128,8 @@ func TestFit(t *testing.T) {
 		{"trim rests at the ends", []Step{r(300), n(120, 200), r(100)}, FitOptions{}, []Step{n(120, 200)}, 0},
 		{"melody moves up one octave", []Step{n(96, 100), n(100, 100), n(140, 100)}, FitOptions{}, []Step{n(120, 100), n(124, 100), n(164, 100)}, 1},
 		{"one note folds", []Step{n(120, 100), n(124, 100), n(240, 100)}, FitOptions{}, []Step{n(120, 100), n(124, 100), n(216, 100)}, 1},
-		// The shift puts the duration-weighted median note in range; one short low note folds
-		// instead of moving the whole melody up two more octaves.
-		{"a short low note folds", []Step{n(112, 400), n(114, 400), n(116, 400), n(68, 100)}, FitOptions{}, []Step{n(136, 400), n(138, 400), n(140, 395), r(5), n(140, 100)}, 2},
-		// Boundaries 0, 12, 13, 31 round to 10, 15, 30 on the grid.
-		{"quantize to 5 ms", []Step{n(120, 12), n(122, 1), n(124, 18)}, FitOptions{}, []Step{n(120, 10), n(122, 5), n(124, 15)}, 0},
+		{"a short low note folds and does not move the melody", []Step{n(112, 400), n(114, 400), n(116, 400), n(68, 100)}, FitOptions{}, []Step{n(136, 400), n(138, 400), n(140, 395), r(5), n(140, 100)}, 2},
+		{"boundaries 12, 13, 31 round to 10, 15, 30", []Step{n(120, 12), n(122, 1), n(124, 18)}, FitOptions{}, []Step{n(120, 10), n(122, 5), n(124, 15)}, 0},
 		{"drop a note shorter than the grid", []Step{n(120, 11), n(122, 1), n(124, 18)}, FitOptions{}, []Step{n(120, 10), n(124, 20)}, 1},
 		{"merge rests", []Step{n(120, 100), r(50), r(50), n(122, 100)}, FitOptions{}, []Step{n(120, 100), r(100), n(122, 100)}, 0},
 		{"split a long note", []Step{n(120, 3000)}, FitOptions{}, []Step{n(120, 1275), n(120, 1275), n(120, 450)}, 0},
@@ -162,7 +152,6 @@ func TestFit(t *testing.T) {
 }
 
 func TestFitLimits(t *testing.T) {
-	// 300 notes of 150 ms: 45 s, too long and too many.
 	var in []Step
 	for i := range 300 {
 		in = append(in, Step{Index: 60 + i%200, MS: 150})
