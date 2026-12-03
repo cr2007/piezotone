@@ -10,16 +10,17 @@ import (
 	"github.com/cr2007/piezotone"
 )
 
-// fuzzNotes reads 3 bytes per note: the MIDI number (128 is a rest) and the length in ms.
 func fuzzNotes(b []byte) []piezotone.Note {
+	const restByte, bytesPerNote = 128, 3
 	var out []piezotone.Note
 	var t time.Duration
-	for ; len(b) >= 3; b = b[3:] {
-		m := int(b[0] % 129)
-		if m == 128 {
+	for ; len(b) >= bytesPerNote; b = b[bytesPerNote:] {
+		m := int(b[0] % (restByte + 1))
+		if m == restByte {
 			m = piezotone.Rest
 		}
-		d := time.Duration(int(b[1])<<8|int(b[2])) * time.Millisecond
+		msBigEndian := int(b[1])<<8 | int(b[2])
+		d := time.Duration(msBigEndian) * time.Millisecond
 		out = append(out, piezotone.Note{MIDI: m, Start: t, Duration: d})
 		t += d
 	}

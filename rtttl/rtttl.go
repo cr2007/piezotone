@@ -36,7 +36,7 @@ type Options struct {
 }
 
 type token struct {
-	midi, dur int // midi is piezotone.Rest for a pause; dur is 1 to 32
+	midi, dur int
 	dot       bool
 }
 
@@ -62,20 +62,7 @@ func Encode(notes []piezotone.Note, o Options) (string, []string) {
 		}
 	}
 
-	// One octave shift for the melody keeps its shape; then fold what is still out.
-	lo, hi := 12*(MinOctave+1), 12*(MaxOctave+2)-1
-	shift, bestIn := 0, -1
-	for _, k := range []int{0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5} {
-		in := 0
-		for _, n := range notes {
-			if m := n.MIDI + 12*k; n.MIDI != piezotone.Rest && m >= lo && m <= hi {
-				in++
-			}
-		}
-		if in > bestIn {
-			shift, bestIn = k, in
-		}
-	}
+	shift := bestOctaveShift(notes)
 	if shift != 0 {
 		warns = append(warns, fmt.Sprintf("moved the melody by %+d octave(s) into octaves %d to %d", shift, MinOctave, MaxOctave))
 	}
@@ -86,9 +73,9 @@ func Encode(notes []piezotone.Note, o Options) (string, []string) {
 		if m != piezotone.Rest {
 			m += 12 * shift
 			f := m
-			for ; f/12-1 < MinOctave; f += 12 {
+			for ; octave(f) < MinOctave; f += 12 {
 			}
-			for ; f/12-1 > MaxOctave; f -= 12 {
+			for ; octave(f) > MaxOctave; f -= 12 {
 			}
 			if f != m {
 				folded++
@@ -103,15 +90,7 @@ func Encode(notes []piezotone.Note, o Options) (string, []string) {
 		warns = append(warns, fmt.Sprintf("moved %d note(s) by octaves into octaves %d to %d", folded, MinOctave, MaxOctave))
 	}
 
-	// The defaults are the most common duration and octave.
-	durs, octs := map[int]int{}, map[int]int{}
-	for _, t := range toks {
-		durs[t.dur]++
-		if t.midi != piezotone.Rest {
-			octs[t.midi/12-1]++
-		}
-	}
-	d, oct := mostCommon(durs, 4), mostCommon(octs, 6)
+	d, oct := mostCommonLengthAndOctave(toks)
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s:d=%d,o=%d,b=%d:", name, d, oct, bpm)
@@ -126,7 +105,7 @@ func Encode(notes []piezotone.Note, o Options) (string, []string) {
 			b.WriteByte('p')
 		} else {
 			b.WriteString(names[t.midi%12])
-			if o := t.midi/12 - 1; o != oct {
+			if o := octave(t.midi); o != oct {
 				b.WriteString(strconv.Itoa(o))
 			}
 		}
@@ -142,10 +121,6 @@ type length struct {
 	dot bool
 }
 
-// lengths splits a duration into the nearest RTTTL lengths. Each piece is at
-// least a 32nd note. RTTTL has no tie, so a note longer than a dotted whole
-// note plays again for each piece (TestEncodeLongNote). A slower tempo gives
-// fewer pieces; tempoError adds a cost for each piece.
 func lengths(d time.Duration, bpm int) []length {
 	whole := 4 * float64(time.Minute) / float64(bpm)
 	var out []length
@@ -163,22 +138,22 @@ func lengths(d time.Duration, bpm int) []length {
 			}
 		}
 		out = append(out, best)
-		if left <= whole*1.5 {
+		dottedWhole := whole * 1.5
+		if left <= dottedWhole {
 			return out
 		}
-		left -= whole * 1.5
+		left -= dottedWhole
 	}
 }
 
-// tempoError is the total time error of the notes at bpm. Each split costs
-// 100 ms, so that a fast tempo does not win by cutting long notes.
 func tempoError(notes []piezotone.Note, bpm int) float64 {
 	whole := 4 * float64(time.Minute) / float64(bpm)
 	e := 0.0
 	for _, n := range notes {
 		got := 0.0
 		ls := lengths(n.Duration, bpm)
-		e += float64(len(ls)-1) * float64(100*time.Millisecond)
+		const costPerExtraPiece = 100 * time.Millisecond
+		e += float64(len(ls)-1) * float64(costPerExtraPiece)
 		for _, l := range ls {
 			v := whole / float64(l.dur)
 			if l.dot {
@@ -189,6 +164,37 @@ func tempoError(notes []piezotone.Note, bpm int) float64 {
 		e += math.Abs(got - float64(n.Duration))
 	}
 	return e
+}
+
+func octave(midi int) int { return midi/12 - 1 }
+
+func bestOctaveShift(notes []piezotone.Note) int {
+	shift, bestIn := 0, -1
+	smallestFirst := []int{0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5}
+	for _, k := range smallestFirst {
+		in := 0
+		for _, n := range notes {
+			m := n.MIDI + 12*k
+			if n.MIDI != piezotone.Rest && octave(m) >= MinOctave && octave(m) <= MaxOctave {
+				in++
+			}
+		}
+		if in > bestIn {
+			shift, bestIn = k, in
+		}
+	}
+	return shift
+}
+
+func mostCommonLengthAndOctave(toks []token) (dur, oct int) {
+	durs, octs := map[int]int{}, map[int]int{}
+	for _, t := range toks {
+		durs[t.dur]++
+		if t.midi != piezotone.Rest {
+			octs[octave(t.midi)]++
+		}
+	}
+	return mostCommon(durs, 4), mostCommon(octs, 6)
 }
 
 func mostCommon(count map[int]int, def int) int {

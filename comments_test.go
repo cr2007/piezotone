@@ -19,9 +19,6 @@ var commentBaseline = map[string]int{
 	"midi/midi.go":                  1,
 	"midi/midi_test.go":             1,
 	"note.go":                       2,
-	"rtttl/fuzz_test.go":            1,
-	"rtttl/rtttl.go":                9,
-	"rtttl/rtttl_test.go":           7,
 }
 
 func TestCommentRatchet(t *testing.T) {
