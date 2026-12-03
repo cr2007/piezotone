@@ -81,7 +81,7 @@ piezotone finds the input format from the first bytes of the file, not from the 
 
 | Input | Decoder | License |
 |-------|---------|---------|
-| MIDI (SMF type 0 and 1) | [gitlab.com/gomidi/midi/v2](https://gitlab.com/gomidi/midi) | MIT |
+| MIDI (SMF type 0 and 1) | own reader, standard library only (the `midi` output uses [gitlab.com/gomidi/midi/v2](https://gitlab.com/gomidi/midi), MIT) | this repository |
 | WAV (integer PCM 8 to 32 bit, float 32 and 64 bit) | own reader, standard library only | this repository |
 | MP3 (MPEG-1/2 Layer III) | [github.com/tphakala/go-mp3](https://github.com/tphakala/go-mp3) | MIT |
 | FLAC | [github.com/mewkiz/flac](https://github.com/mewkiz/flac) | Unlicense |

@@ -44,8 +44,8 @@ Rules for coding agents and people who change this repository.
 
 - docs/adr/0001 and 0002 give the melody pick and the guards around gomidi.
 
-- gomidi allocates the length that a meta or sysex event claims before it reads the data. `checkTracks` in `midi.go`
-  cuts the file before such an event. Keep this when you change the MIDI reader.
+- `readSMF` in `midi.go` reads MIDI files by the rules of gomidi v2.3.24 `smf.ReadFrom`, after `checkTracks` repairs
+  the file. After a change to the MIDI reader, run `FuzzReadSMF` for 60 s: it compares the two readers.
 - MIDI references have faults: mido drops the ticks after an unknown meta event (type 0x79); pretty_midi reads tempo
   from track 0 only. At equal ticks, the later tempo event wins. Check the bytes before you call a difference a piezotone bug.
 - FromMIDI starts a melody at its first note.

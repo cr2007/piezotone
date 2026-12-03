@@ -1,10 +1,10 @@
-# 2. Read MIDI with gomidi behind guards
+# 2. Read MIDI with an own reader that follows gomidi
 
-Status: accepted, 2026-12-03. Issue #1: replace the guards with a reader that needs none.
+Status: accepted, 2026-12-03. The own reader replaced `smf.ReadFrom` the same day. Issue #1: remove `checkTracks` too.
 
 ## Context
 
-FromMIDI uses `smf.ReadFrom` of gitlab.com/gomidi/midi/v2. FuzzFromMIDI and the 17,243 Lakh MIDI clean_midi files found these faults:
+FromMIDI used `smf.ReadFrom` of gitlab.com/gomidi/midi/v2 v2.3.24. FuzzFromMIDI and the 17,243 Lakh MIDI clean_midi files found these faults:
 
 1. It allocates the length that a meta or sysex event claims before it reads the data: 3.9 GB for a 31-byte fuzz input, more than 3 GB for 4 Lakh files.
 2. It fails when the file ends inside a track chunk (22 Lakh files).
@@ -19,7 +19,14 @@ FromMIDI uses `smf.ReadFrom` of gitlab.com/gomidi/midi/v2. FuzzFromMIDI and the 
   - cuts the file before an event that claims more bytes than the file has left; gomidi then reads the same notes;
   - gives a track chunk that the end of the file cuts short the length of its data;
   - writes the status byte again in a channel event that uses running status after a meta or sysex event of its track.
-- `readSMF` turns a panic in `smf.ReadFrom` into an error.
+- `readSMF` reads the file from `checkTracks` with no gomidi and no allocation for each event. It follows Standard MIDI Files 1.0 (MIDI Manufacturers Association, 1996) and keeps these gomidi rules, so that the notes and errors stay the same:
+  - running status goes on across tracks; a status byte F1 to FE is a data byte under running status;
+  - with no status, a data byte and the byte after it are skipped;
+  - a track ignores the events after its end-of-track event, but its tempo events still count, from tick 0;
+  - the end of the file is an error only inside a track chunk; an event can pass the end of its chunk, and the next chunk starts after it;
+  - a header with 1 byte of its division gets a zero byte; a division of 0 is 960 ticks per quarter note;
+  - tempo events sort with `sort.Sort` (not stable), and the tempo of an event with too little data is read with zeros after the data;
+  - tick times wrap to 32 bits, as `MetricTicks.Duration` does.
 - FromMIDI refuses a track longer than 2^32 ticks, and event times that are negative, go back or pass 24 h.
 - SMPTE time is not supported: 1 of the 17,243 Lakh files uses it.
 - A note on with velocity 0 is a note off. A note with no note off ends at the end of its track.
@@ -28,6 +35,8 @@ FromMIDI uses `smf.ReadFrom` of gitlab.com/gomidi/midi/v2. FuzzFromMIDI and the 
 
 ## Evidence
 
+- Own reader against gomidi (2026-12-03): `FuzzReadSMF` gives the same bytes to both and compares the errors, notes, track names and note times. 240 s, about 590,000 runs, no difference after one fix. All 17,228 Lakh files that play give the same notes. FromMIDI per Lakh file: 11.9 ms to 2.0 ms; allocations -99.8%.
+
 - Lakh, old against new build on all files: 17,230 files give the same notes, 26 failed before and now play (22 cut files, 4 gigabyte allocations), none got worse.
 - On the 120 running-status files, 87 of the 88 that mido can read match mido and pretty_midi. The last one differs because pretty_midi reads tempo events from track 0 only.
 - Commits 92da2e4, dae3da1, abcf427, 58f651c, 7b00e85, a037535.
@@ -35,5 +44,6 @@ FromMIDI uses `smf.ReadFrom` of gitlab.com/gomidi/midi/v2. FuzzFromMIDI and the 
 
 ## Consequences
 
-- `checkTracks` copies part of the gomidi parser and must change when gomidi changes.
+- `readSMF` copies the gomidi rules on purpose. `FuzzReadSMF` keeps gomidi in the tests as the reference.
+- `checkTracks` still repairs the file before `readSMF` (issue #1).
 - MIDI references have faults too: mido drops the ticks after an unknown meta event (type 0x79), and pretty_midi reads tempo from track 0 only. Check the bytes before you call a difference a piezotone bug.
