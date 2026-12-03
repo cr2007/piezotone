@@ -110,6 +110,8 @@ go install github.com/cr2007/piezotone/cmd/piezotone@latest
 
 Warnings, for example "moved the melody up by 2 octave(s)", go to stderr.
 
+`-format midi` writes binary data. Use `-o FILE` for it. Use `$(piezotone ...)` only with the text formats (`opendisplay`, `rtttl`).
+
 ## Library
 
 ```go

@@ -38,6 +38,7 @@ Rules for coding agents and people who change this repository.
   `go test ./cmd/piezotone -run Golden -update` and review the diff. Never update the files to hide a failure.
 - After a change to a parser, run its fuzz test for 60 s with a memory limit. A fuzz input can make a parser allocate gigabytes.
 - After a change to `pitch.go`, `go test -run '^$' -bench FromPCM .` must not get slower.
+- Remove a test only when it kills no mutant that no other test kills, and no spec or past bug needs it. Keep error-path tests: gremlins has no mutant that deletes a statement, so they kill no mutant.
 
 ## MIDI
 
