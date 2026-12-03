@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// checkMelody fails unless notes have no gaps, positive lengths and MIDI
-// numbers in 0 to 127 or Rest.
 func checkMelody(t *testing.T, notes []Note) {
 	t.Helper()
 	var end int64
@@ -40,9 +38,9 @@ func FuzzDecode(f *testing.F) {
 	for i := range tone {
 		tone[i] = float32(math.Sin(2 * math.Pi * 440 * float64(i) / 44100))
 	}
-	f.Add(writeWAV(tone, 44100, 1, 16, 1, false))
-	f.Add(writeWAV(tone, 8000, 2, 24, 1, true))
-	f.Add(writeWAV(tone, 22050, 1, 32, 3, false))
+	f.Add(writeWAV(tone, 44100, 1, 16, waveFormatPCM, false))
+	f.Add(writeWAV(tone, 8000, 2, 24, waveFormatPCM, true))
+	f.Add(writeWAV(tone, 22050, 1, 32, waveFormatFloat, false))
 	f.Add(encodeMP3(&testing.T{}, tone, 44100))
 	f.Add([]byte("fLaC"))
 	f.Add([]byte("OggS"))
@@ -54,8 +52,9 @@ func FuzzDecode(f *testing.F) {
 		if rate <= 0 {
 			t.Fatalf("rate %d with no error", rate)
 		}
-		if len(s) > 1<<13 {
-			return // keep each run fast
+		const maxSamplesForAFastRun = 1 << 13
+		if len(s) > maxSamplesForAFastRun {
+			return
 		}
 		notes, err := FromPCM(s, rate, PCMOptions{Drums: len(b)%2 == 0})
 		if err == nil {
@@ -65,7 +64,8 @@ func FuzzDecode(f *testing.F) {
 }
 
 func FuzzLameTag(f *testing.F) {
-	tag := append(make([]byte, 21), "Info\x00\x00\x00\x0f"...) // mono MPEG-1: the tag starts at byte 21
+	const monoMPEG1TagOffset = 21
+	tag := append(make([]byte, monoMPEG1TagOffset), "Info\x00\x00\x00\x0f"...)
 	tag = append(append(tag, make([]byte, 112)...), "Lavc63.24\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x24\x04\xa4"...)
 	f.Add(tag)
 	f.Fuzz(func(t *testing.T, frame []byte) {

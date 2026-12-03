@@ -10,7 +10,6 @@ import (
 	mp3 "github.com/tphakala/go-mp3"
 )
 
-// encodeMP3 encodes mono samples with the go-mp3 encoder at 128 kb/s.
 func encodeMP3(t *testing.T, s []float32, rate int) []byte {
 	t.Helper()
 	e, err := mp3.NewEncoder(mp3.EncoderConfig{SampleRate: rate, Channels: 1})
@@ -40,8 +39,6 @@ func TestDecodeMP3(t *testing.T) {
 	}
 }
 
-// TestDecodeFFmpeg checks the FLAC, Ogg Vorbis and MP3 decoders on files
-// from other encoders. It needs ffmpeg with libmp3lame.
 func TestDecodeFFmpeg(t *testing.T) {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		t.Skip("ffmpeg is not installed")
@@ -49,13 +46,12 @@ func TestDecodeFFmpeg(t *testing.T) {
 	ref := refNotes(t)
 	dir := t.TempDir()
 	wav := filepath.Join(dir, "in.wav")
-	// Stereo 24-bit input, so that the FLAC decoder must undo channel decorrelation.
 	s := synth(ref, 44100, false)
-	st := make([]float32, 0, 2*len(s))
+	stereoForFLACDecorrelation := make([]float32, 0, 2*len(s))
 	for _, v := range s {
-		st = append(st, v, v)
+		stereoForFLACDecorrelation = append(stereoForFLACDecorrelation, v, v)
 	}
-	if err := os.WriteFile(wav, writeWAV(st, 44100, 2, 24, 1, false), 0o600); err != nil {
+	if err := os.WriteFile(wav, writeWAV(stereoForFLACDecorrelation, 44100, 2, 24, waveFormatPCM, false), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {
@@ -63,7 +59,7 @@ func TestDecodeFFmpeg(t *testing.T) {
 		extra            []string
 	}{
 		{"flac", "flac", "flac", nil}, {"ogg", "ogg", "vorbis", nil}, {"mp3", "mp3", "libmp3lame", nil},
-		{"mp3 ID3v1", "mp3", "libmp3lame", []string{"-write_id3v1", "1", "-metadata", "title=x"}}, // a tag after the last frame
+		{"mp3 with an ID3v1 tag after the last frame", "mp3", "libmp3lame", []string{"-write_id3v1", "1", "-metadata", "title=x"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			out := filepath.Join(dir, "out."+c.ext)
@@ -83,9 +79,8 @@ func TestDecodeFFmpeg(t *testing.T) {
 				t.Fatalf("Decode: %d Hz, %v", rate, err)
 			}
 			checkTranscription(t, ref, samples, rate)
-			// The LAME tag gives the MP3 encoder delay and padding, so all three are gapless.
 			if len(samples) != len(s) {
-				t.Errorf("%d samples, want %d", len(samples), len(s))
+				t.Errorf("%d samples, want %d: the decoder must cut the encoder delay and padding", len(samples), len(s))
 			}
 		})
 	}

@@ -38,10 +38,9 @@ func Decode(b []byte) ([]float32, int, error) {
 }
 
 func decodeMP3(b []byte) ([]float32, int, error) {
-	// An ID3v1 tag is the last 128 bytes and starts with "TAG" (id3.org/ID3v1).
-	// go-mp3 skips the last frame when the tag follows it.
-	if len(b) >= 128 && string(b[len(b)-128:len(b)-125]) == "TAG" {
-		b = b[:len(b)-128]
+	const id3v1Size = 128
+	if hasID3v1 := len(b) >= id3v1Size && string(b[len(b)-id3v1Size:len(b)-id3v1Size+3]) == "TAG"; hasID3v1 {
+		b = b[:len(b)-id3v1Size]
 	}
 	d := mp3.NewDecoder()
 	pcm := make([]float32, 1152*2)
@@ -63,9 +62,9 @@ func decodeMP3(b []byte) ([]float32, int, error) {
 		first := rate == 0
 		rate = info.SampleRate
 		if first {
-			var tag bool
-			if skip, pad, tag = lameTag(frame); tag {
-				continue // the tag frame holds no audio
+			var isTagFrame bool
+			if skip, pad, isTagFrame = lameTag(frame); isTagFrame {
+				continue
 			}
 		}
 		out = append(out, mono(pcm[:n*info.Channels], info.Channels)...)
@@ -77,21 +76,19 @@ func decodeMP3(b []byte) ([]float32, int, error) {
 	return out[:len(out)-min(pad, len(out))], rate, nil
 }
 
-// lameTag reads the Xing or Info frame at the start of an MP3. When it has a
-// LAME tag, skip and pad are the samples to cut at the start and the end, as
-// in ffmpeg: the encoder delay plus the 529-sample decoder delay, and the
-// padding minus it. Source: the LAME Mp3 Info Tag rev 1 specification,
-// http://gabriel.mp3-tech.org/mp3infotag.html
 func lameTag(frame []byte) (skip, pad int, ok bool) {
-	i := bytes.Index(frame[:min(len(frame), 4+2+32+4)], []byte("Xing")) // after the header, CRC and side info
+	const header, crc, maxSideInfo, idLen = 4, 2, 32, 4
+	search := frame[:min(len(frame), header+crc+maxSideInfo+idLen)]
+	i := bytes.Index(search, []byte("Xing"))
 	if i < 0 {
-		i = bytes.Index(frame[:min(len(frame), 4+2+32+4)], []byte("Info"))
+		i = bytes.Index(search, []byte("Info"))
 	}
 	if i < 0 || len(frame) < i+8 {
 		return 0, 0, false
 	}
 	flags, off := binary.BigEndian.Uint32(frame[i+4:]), i+8
-	for bit, size := range []int{4, 4, 100, 4} { // frames, bytes, TOC, quality
+	const framesField, bytesField, tocField, qualityField = 4, 4, 100, 4
+	for bit, size := range []int{framesField, bytesField, tocField, qualityField} {
 		if flags&(1<<bit) != 0 {
 			off += size
 		}
@@ -104,7 +101,8 @@ func lameTag(frame []byte) (skip, pad int, ok bool) {
 	}
 	x := frame[off+21:]
 	delay, padding := int(x[0])<<4|int(x[1])>>4, int(x[1]&0x0F)<<8|int(x[2])
-	return delay + 529, max(0, padding-529), true
+	const decoderDelay = 529
+	return delay + decoderDelay, max(0, padding-decoderDelay), true
 }
 
 func decodeFLAC(b []byte) ([]float32, int, error) {

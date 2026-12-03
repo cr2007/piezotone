@@ -15,9 +15,6 @@ var commentBaseline = map[string]int{
 	"cmd/piezotone/main.go":           1,
 	"cmd/piezotone/main_test.go":      4,
 	"cmd/piezotone/testdata/gen.go":   23,
-	"decode.go":                       10,
-	"decode_test.go":                  6,
-	"fuzz_test.go":                    4,
 	"midi/fuzz_test.go":               3,
 	"midi/midi.go":                    1,
 	"midi/midi_test.go":               1,
@@ -27,8 +24,6 @@ var commentBaseline = map[string]int{
 	"rtttl/fuzz_test.go":              1,
 	"rtttl/rtttl.go":                  9,
 	"rtttl/rtttl_test.go":             7,
-	"wav.go":                          3,
-	"wav_test.go":                     6,
 }
 
 func TestCommentRatchet(t *testing.T) {

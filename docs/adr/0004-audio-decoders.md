@@ -1,0 +1,29 @@
+# 4. Decode audio with pure Go decoders and match ffmpeg
+
+Status: accepted, 2026-11 (commits 4bb47e7, e2f29c3, f6b8b3d)
+
+## Context
+
+The module must stay cgo-free and read the files people have: WAV, MP3, FLAC and Ogg Vorbis. Note times must match the audio that people hear, so the samples must start where ffmpeg starts them.
+
+## Decision
+
+- Decode finds the format from the first bytes, not from the file name.
+- WAV (`ReadWAV`, own reader): integer PCM of 8, 16, 24 or 32 bits and float of 32 or 64 bits. For WAVE_FORMAT_EXTENSIBLE (0xFFFE), the format is the first 2 bytes of the subformat GUID. Chunks of odd size have a pad byte. A data chunk shorter than its size is read as it is: some writers leave the size wrong.
+- MP3 (github.com/tphakala/go-mp3):
+  - go-mp3 skips the last frame when a 128-byte ID3v1 tag (id3.org/ID3v1) follows it. Decode cuts the tag first.
+  - The first frame can be a Xing or Info frame. It holds no audio, so Decode skips it. When it has a LAME tag, Decode cuts the encoder delay plus the 529-sample decoder delay at the start, and the padding minus 529 at the end, as ffmpeg does. Source: the LAME Mp3 Info Tag rev 1 specification, http://gabriel.mp3-tech.org/mp3infotag.html. The tag is after the header (4 bytes), the CRC (2) and the side info (up to 32); the frames, bytes, TOC and quality fields (4, 4, 100 and 4 bytes) are there when their flag bits are set.
+- FLAC (github.com/mewkiz/flac): 4 to 32 bits per sample; channels are summed in int64 before the scale.
+- Ogg Vorbis (github.com/jfreymuth/oggvorbis).
+- All decoders mix the channels down to mono by the mean. Integer PCM is in [-1, 1]; float WAV and lossy data can go past it (the MP3 decoder gives values such as -1.0009).
+
+## Evidence
+
+- Before e2f29c3, the Info frame decoded as 1152 samples of silence, and MP3 notes started about 51 ms late at 44.1 kHz. After it, 9 MP3 variants and 2 real files match ffmpeg with no offset.
+- `decdiff.py` of the local `reference-check` skill: 30 ffmpeg encodings, all sample-exact.
+- Tests: `TestDecodeFFmpeg` (needs ffmpeg), `wav_test.go`, `FuzzDecode`, the golden tests for each format.
+
+## Consequences
+
+- The ID3v1 cut is a workaround for go-mp3. Remove it when go-mp3 keeps the last frame.
+- An MP3 with an Info frame from an encoder other than LAME, Lavf or Lavc keeps its delay.

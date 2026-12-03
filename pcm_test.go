@@ -93,7 +93,7 @@ func TestFromPCMSynthetic(t *testing.T) {
 		for _, square := range []bool{false, true} {
 			wave := map[bool]string{false: "sine", true: "square"}[square]
 			t.Run(wave+"/"+strconv.Itoa(rate), func(t *testing.T) {
-				samples, gotRate, err := Decode(writeWAV(synth(ref, rate, square), rate, 1, 16, 1, false))
+				samples, gotRate, err := Decode(writeWAV(synth(ref, rate, square), rate, 1, 16, waveFormatPCM, false))
 				if err != nil || gotRate != rate {
 					t.Fatalf("Decode: %d Hz, %v", gotRate, err)
 				}
