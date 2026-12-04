@@ -63,18 +63,27 @@ func fMeasure(ref []tone, est []Note) (p, r, f float64) {
 			eo = append(eo, on{int(n.Start/time.Millisecond) - firstNoteMS, float64(n.MIDI)})
 		}
 	}
-	used := make([]bool, len(eo))
-	match := 0
-	for _, a := range ro {
-		best := -1
+	refOfEst := make([]int, len(eo))
+	for j := range refOfEst {
+		refOfEst[j] = -1
+	}
+	var augment func(i int, seen []bool) bool
+	augment = func(i int, seen []bool) bool {
 		for j, b := range eo {
-			d := abs(a.t - b.t)
-			if !used[j] && d <= 50 && math.Abs(a.midi-b.midi) <= 0.5 && (best < 0 || d < abs(a.t-eo[best].t)) {
-				best = j
+			if seen[j] || abs(ro[i].t-b.t) > 50 || math.Abs(ro[i].midi-b.midi) > 0.5 {
+				continue
+			}
+			seen[j] = true
+			if refOfEst[j] < 0 || augment(refOfEst[j], seen) {
+				refOfEst[j] = i
+				return true
 			}
 		}
-		if best >= 0 {
-			used[best] = true
+		return false
+	}
+	match := 0
+	for i := range ro {
+		if augment(i, make([]bool, len(eo))) {
 			match++
 		}
 	}
@@ -293,5 +302,16 @@ func TestMagFFTMatchesDFT(t *testing.T) {
 				t.Errorf("n %d, bin %d: %g, want %g", n, k, mag[k], want)
 			}
 		}
+	}
+}
+
+func TestFMeasureFindsTheMaximumMatchingAsMirEval(t *testing.T) {
+	ref := []tone{{Rest, 40}, {69, 60}, {69, 100}}
+	est := []Note{
+		{MIDI: 69, Start: 0, Duration: 60 * time.Millisecond},
+		{MIDI: 69, Start: 60 * time.Millisecond, Duration: 100 * time.Millisecond},
+	}
+	if p, r, f := fMeasure(ref, est); f != 1 {
+		t.Errorf("onsets 40 and 100 ms against 0 and 60 ms: P %.2f R %.2f F %.2f, want F 1 (each pair is within 50 ms)", p, r, f)
 	}
 }
