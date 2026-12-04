@@ -9,7 +9,7 @@ RTTTL (Nokia Ring Tone Text Transfer Language) has no single standard. Players d
 ## Decision
 
 - Follow the RTTTL specification at https://www.mobilefish.com/tutorials/rtttl/rtttl_quickguide_specification.html: the three sections, the durations 1 to 32, the octaves 4 to 7 (octave 4: A is 440 Hz), the allowed tempos, the dot after the octave, and a name of at most 10 characters. A beat is a quarter note, as in common RTTTL players. The package doc names the source.
-- Pitch: move the melody by the one octave shift that puts the most notes in octaves 4 to 7, the smallest shift first at a tie, so that the melody keeps its shape. Then fold each note that is still out by octaves.
+- Pitch: move the melody by the fewest whole octaves that put its duration-weighted median note in octaves 4 to 7, as opendisplay.Fit does (docs/adr/0005). Then fold each note that is still out by octaves. The first rule took the shift that put the most notes in range, so a few short low notes could move a whole tune up (issue #3).
 - Length: each note gets the nearest RTTTL length, at least a 32nd note. RTTTL has no tie, so a note longer than a dotted whole note plays again for each piece. This is a limit of the format.
 - Tempo: with BPM 0, take the allowed tempo with the smallest total time error. Each extra piece costs 100 ms, so that a fast tempo does not win by cutting long notes.
 - The default duration and octave in the header are the most common ones.
@@ -17,8 +17,10 @@ RTTTL (Nokia Ring Tone Text Transfer Language) has no single standard. Players d
 ## Evidence
 
 - `TestEncodeSpecExample` writes the JingleBell example of the specification byte for byte, also when it must find the tempo itself.
+- `TestEncodeShortLowNotesDoNotMoveALongMainNote`: a 4 s C5 stays in octave 5 when 300 ms of C2, D2 and E2 follow it. With the first rule it played as C7.
+- The golden tune (octave 5 with one C3) now stays in octave 5, and only the C3 folds up. The first rule moved the whole tune to octave 6.
 - Tests: `rtttl_test.go`, `FuzzEncode`, the golden tests.
 
 ## Consequences
 
-- The octave rule differs from opendisplay.Fit (docs/adr/0005), which moved to the duration-weighted median because one short low note could move a whole tune. Issue #3 asks for the same change here.
+- RTTTL and opendisplay use the same octave rule. Their ranges differ, so the two outputs can still differ in octave.

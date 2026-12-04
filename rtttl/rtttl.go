@@ -12,6 +12,7 @@ package rtttl
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -40,8 +41,9 @@ type token struct {
 	dot       bool
 }
 
-// Encode writes notes as RTTTL. It moves the melody by whole octaves so that
-// most notes are in octaves 4 to 7, and folds the other notes into range. The warnings tell what it changed.
+// Encode writes notes as RTTTL. It moves the melody by the fewest whole octaves
+// that put its duration-weighted median note in octaves 4 to 7, and folds the
+// other notes into range. The warnings tell what it changed.
 func Encode(notes []piezotone.Note, o Options) (string, []string) {
 	var warns []string
 	name := strings.ReplaceAll(o.Name, ":", "")
@@ -169,21 +171,35 @@ func tempoError(notes []piezotone.Note, bpm int) float64 {
 func octave(midi int) int { return midi/12 - 1 }
 
 func bestOctaveShift(notes []piezotone.Note) int {
-	shift, bestIn := 0, -1
-	smallestFirst := []int{0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5}
-	for _, k := range smallestFirst {
-		in := 0
-		for _, n := range notes {
-			m := n.MIDI + 12*k
-			if n.MIDI != piezotone.Rest && octave(m) >= MinOctave && octave(m) <= MaxOctave {
-				in++
-			}
-		}
-		if in > bestIn {
-			shift, bestIn = k, in
-		}
+	med, ok := weightedMedianMIDI(notes)
+	if !ok {
+		return 0
+	}
+	shift := 0
+	for ; octave(med+12*shift) < MinOctave; shift++ {
+	}
+	for ; octave(med+12*shift) > MaxOctave; shift-- {
 	}
 	return shift
+}
+
+func weightedMedianMIDI(notes []piezotone.Note) (int, bool) {
+	var pitched []piezotone.Note
+	var total time.Duration
+	for _, n := range notes {
+		if n.MIDI != piezotone.Rest {
+			pitched = append(pitched, n)
+			total += n.Duration
+		}
+	}
+	slices.SortStableFunc(pitched, func(a, b piezotone.Note) int { return a.MIDI - b.MIDI })
+	var acc time.Duration
+	for _, n := range pitched {
+		if acc += n.Duration; 2*acc >= total {
+			return n.MIDI, true
+		}
+	}
+	return 0, false
 }
 
 func mostCommonLengthAndOctave(toks []token) (dur, oct int) {

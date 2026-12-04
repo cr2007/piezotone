@@ -1,6 +1,7 @@
 package rtttl
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -46,5 +47,19 @@ func TestEncodeLongNotePlaysAgainForEachPiece(t *testing.T) {
 	notes := []piezotone.Note{{MIDI: 81, Duration: 7 * time.Second}}
 	if got, _ := Encode(notes, Options{BPM: 112}); got != "piezotone:d=1,o=5,b=112:a.,a.,4a" {
 		t.Errorf("Encode = %q, want two dotted whole notes and a quarter: RTTTL has no tie", got)
+	}
+}
+
+func TestEncodeShortLowNotesDoNotMoveALongMainNote(t *testing.T) {
+	ms := time.Millisecond
+	notes := []piezotone.Note{
+		{MIDI: 72, Duration: 4000 * ms},
+		{MIDI: 36, Start: 4000 * ms, Duration: 100 * ms},
+		{MIDI: 38, Start: 4100 * ms, Duration: 100 * ms},
+		{MIDI: 40, Start: 4200 * ms, Duration: 100 * ms},
+	}
+	got, warns := Encode(notes, Options{BPM: 112})
+	if strings.Contains(got, "c7") || len(warns) != 1 || !strings.HasPrefix(warns[0], "moved 3 note(s)") {
+		t.Errorf("4 s C5 then 300 ms of C2 D2 E2 = %s %q; want the C5 in octave 5 and only the 3 low notes folded up", got, warns)
 	}
 }
