@@ -39,7 +39,7 @@ func FromMIDI(r io.Reader, o MIDIOptions) ([]Note, error) {
 	if err != nil {
 		return nil, fmt.Errorf("piezotone: read MIDI: %w", err)
 	}
-	s, err := readSMF(checkTracks(b))
+	s, err := readSMF(b)
 	if err != nil {
 		return nil, fmt.Errorf("piezotone: read MIDI: %w", err)
 	}
@@ -155,8 +155,10 @@ func readSMF(b []byte) (*song, error) {
 		pos        = min(14, len(b))
 		end        = pos
 		isTrack    bool
+		trackCut   bool
 		tr         int16 = -1
 		status     byte
+		trStatus   byte
 		abs, trAbs int64
 		closed     bool
 		first      int
@@ -190,6 +192,8 @@ func readSMF(b []byte) (*song, error) {
 			if pos == len(b) {
 				return stop()
 			}
+			headerComplete := len(b)-pos >= 4
+			trackCut = false
 			pos += copy(h[4:], b[pos:])
 			n := int(binary.BigEndian.Uint32(h[4:]))
 			if string(h[:4]) != "MTrk" {
@@ -203,14 +207,21 @@ func readSMF(b []byte) (*song, error) {
 			isTrack = true
 			s.endTrack(first, trAbs)
 			tr++
-			trAbs, closed, first, open = 0, false, len(s.spans), [16][128]int32{}
+			trAbs, closed, first, open, trStatus = 0, false, len(s.spans), [16][128]int32{}, 0
 			end = pos + n
+			if headerComplete && n >= len(b)-pos {
+				end, trackCut = len(b), true
+			}
 			continue
 		}
 
 		delta, ok := vlq()
-		if !ok {
+		if !ok && !trackCut {
 			return nil, errMIDIEnd
+		}
+		if !ok {
+			isTrack = false
+			return stop()
 		}
 		if pos == len(b) {
 			return stop()
@@ -233,13 +244,17 @@ func readSMF(b []byte) (*song, error) {
 			if n, ok = vlq(); !ok {
 				return nil, errMIDIEnd
 			}
+			if claimsMoreThanTheFile := int64(n) > int64(len(b)-pos); claimsMoreThanTheFile {
+				isTrack = false
+				return stop()
+			}
 			if n > 0 && pos == len(b) {
 				return stop()
 			}
 			data = b[pos : pos+min(int(n), len(b)-pos)]
 			pos += len(data)
 		case c >= 0x80 && c <= 0xEF:
-			status = c
+			status, trStatus = c, c
 			if pos == len(b) {
 				return stop()
 			}
@@ -247,6 +262,8 @@ func readSMF(b []byte) (*song, error) {
 			pos++
 		case status != 0:
 			st, d1 = status, c
+		case trStatus != 0:
+			status, st, d1 = trStatus, trStatus, c
 		default:
 			pos = min(pos+1, len(b))
 		}
@@ -362,88 +379,6 @@ func tempoBPM(n uint32, data []byte) float64 {
 	var u [3]byte
 	copy(u[copy(u[:], q[i+1:]):], data)
 	return 6e7 / float64(uint32(u[0])<<16|uint32(u[1])<<8|uint32(u[2]))
-}
-
-func checkTracks(b []byte) []byte {
-	if len(b) < 14 || string(b[:4]) != "MThd" || binary.BigEndian.Uint32(b[4:]) != 6 {
-		return b
-	}
-	out := slices.Clone(b[:14])
-	pos := 14
-	var gomidiStatus byte
-	for pos+8 <= len(b) {
-		head, n := b[pos:pos+8], int(binary.BigEndian.Uint32(b[pos+4:]))
-		pos += 8
-		if string(head[:4]) != "MTrk" {
-			end := min(pos+n, len(b))
-			out, pos = append(append(out, head...), b[pos:end]...), end
-			continue
-		}
-		trk, next, cut := walkTrack(b, pos, pos+n, &gomidiStatus)
-		if cut {
-			return append(binary.BigEndian.AppendUint32(append(out, "MTrk"...), uint32(len(trk))), trk...)
-		}
-		out = binary.BigEndian.AppendUint32(append(out, "MTrk"...), uint32(min(n, len(b)-pos)+len(trk)-(next-pos)))
-		out, pos = append(out, trk...), next
-	}
-	return append(out, b[pos:]...)
-}
-
-func walkTrack(b []byte, pos, end int, status *byte) (trk []byte, next int, cut bool) {
-	vlq := func() (v uint32, ok bool) {
-		for pos < len(b) {
-			c := b[pos]
-			pos++
-			if v = v<<7 | uint32(c&0x7F); c < 0x80 {
-				return v, true
-			}
-		}
-		return 0, false
-	}
-	dataBytes := func(s byte) int {
-		programChange, channelPressure := s>>4 == 0xC, s>>4 == 0xD
-		if programChange || channelPressure {
-			return 1
-		}
-		return 2
-	}
-	var trackStatus byte
-	for pos < end {
-		j := pos
-		if _, deltaOK := vlq(); !deltaOK || pos == len(b) {
-			break
-		}
-		c := b[pos]
-		pos++
-		switch {
-		case c == 0xFF || c == 0xF0 || c == 0xF7:
-			*status = 0
-			if isMeta := c == 0xFF; isMeta {
-				pos++
-			}
-			n, ok := vlq()
-			if !ok {
-				break
-			}
-			if int64(n) > int64(len(b)-pos) {
-				return trk, len(b), true
-			}
-			pos += int(n)
-		case c >= 0x80 && c <= 0xEF:
-			*status, trackStatus = c, c
-			pos += dataBytes(c)
-		case *status != 0:
-			pos += dataBytes(*status) - 1
-		case trackStatus != 0:
-			trk = append(append(trk, b[j:pos-1]...), trackStatus)
-			j, *status = pos-1, trackStatus
-			pos += dataBytes(trackStatus) - 1
-		default:
-			pos++
-		}
-		trk = append(trk, b[j:min(pos, len(b))]...)
-	}
-	return trk, min(pos, len(b)), false
 }
 
 var leadWords = []string{"vocal", "voice", "melody", "lead", "sing", "vox"}

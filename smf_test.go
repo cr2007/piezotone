@@ -2,11 +2,13 @@ package piezotone
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"maps"
 	"math"
 	"reflect"
+	"slices"
 	"testing"
 
 	"gitlab.com/gomidi/midi/v2"
@@ -78,7 +80,7 @@ func FuzzReadSMF(f *testing.F) {
 	f.Add([]byte("MThd\x00\x00\x00\x06\x00\x01\x00\x02\x00\x60XXXX\x00\x00\x00\x01\x00MTrk\x00\x00\x00\x04\x00\x90\x3c\x64MTrk\x00\x00\x00\x03\x60\x3c\x00MTrk\x01"))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		spans, names, old, oldErr := readWithGomidi(b)
-		s, err := readSMF(checkTracks(b))
+		s, err := readSMF(b)
 		if err == nil && s.long >= 0 {
 			err = errors.New("too long")
 		}
@@ -99,4 +101,86 @@ func FuzzReadSMF(f *testing.F) {
 			}
 		}
 	})
+}
+
+func checkTracks(b []byte) []byte {
+	if len(b) < 14 || string(b[:4]) != "MThd" || binary.BigEndian.Uint32(b[4:]) != 6 {
+		return b
+	}
+	out := slices.Clone(b[:14])
+	pos := 14
+	var gomidiStatus byte
+	for pos+8 <= len(b) {
+		head, n := b[pos:pos+8], int(binary.BigEndian.Uint32(b[pos+4:]))
+		pos += 8
+		if string(head[:4]) != "MTrk" {
+			end := min(pos+n, len(b))
+			out, pos = append(append(out, head...), b[pos:end]...), end
+			continue
+		}
+		trk, next, cut := walkTrack(b, pos, pos+n, &gomidiStatus)
+		if cut {
+			return append(binary.BigEndian.AppendUint32(append(out, "MTrk"...), uint32(len(trk))), trk...)
+		}
+		out = binary.BigEndian.AppendUint32(append(out, "MTrk"...), uint32(min(n, len(b)-pos)+len(trk)-(next-pos)))
+		out, pos = append(out, trk...), next
+	}
+	return append(out, b[pos:]...)
+}
+
+func walkTrack(b []byte, pos, end int, status *byte) (trk []byte, next int, cut bool) {
+	vlq := func() (v uint32, ok bool) {
+		for pos < len(b) {
+			c := b[pos]
+			pos++
+			if v = v<<7 | uint32(c&0x7F); c < 0x80 {
+				return v, true
+			}
+		}
+		return 0, false
+	}
+	dataBytes := func(s byte) int {
+		programChange, channelPressure := s>>4 == 0xC, s>>4 == 0xD
+		if programChange || channelPressure {
+			return 1
+		}
+		return 2
+	}
+	var trackStatus byte
+	for pos < end {
+		j := pos
+		if _, deltaOK := vlq(); !deltaOK || pos == len(b) {
+			break
+		}
+		c := b[pos]
+		pos++
+		switch {
+		case c == 0xFF || c == 0xF0 || c == 0xF7:
+			*status = 0
+			if isMeta := c == 0xFF; isMeta {
+				pos++
+			}
+			n, ok := vlq()
+			if !ok {
+				break
+			}
+			if int64(n) > int64(len(b)-pos) {
+				return trk, len(b), true
+			}
+			pos += int(n)
+		case c >= 0x80 && c <= 0xEF:
+			*status, trackStatus = c, c
+			pos += dataBytes(c)
+		case *status != 0:
+			pos += dataBytes(*status) - 1
+		case trackStatus != 0:
+			trk = append(append(trk, b[j:pos-1]...), trackStatus)
+			j, *status = pos-1, trackStatus
+			pos += dataBytes(trackStatus) - 1
+		default:
+			pos++
+		}
+		trk = append(trk, b[j:min(pos, len(b))]...)
+	}
+	return trk, min(pos, len(b)), false
 }

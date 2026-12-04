@@ -1,6 +1,6 @@
 # 2. Read MIDI with an own reader that follows gomidi
 
-Status: accepted, 2026-12-03. The own reader replaced `smf.ReadFrom` the same day. Issue #1: remove `checkTracks` too.
+Status: accepted, 2026-12-03. The own reader replaced `smf.ReadFrom` the same day. On 2026-12-04 it took over the repairs of `checkTracks` (issue #1).
 
 ## Context
 
@@ -15,11 +15,11 @@ FromMIDI used `smf.ReadFrom` of gitlab.com/gomidi/midi/v2 v2.3.24. FuzzFromMIDI 
 
 ## Decision
 
-- `checkTracks` reads the file the way gomidi does: chunk by chunk, each event whole (also past the end of its chunk), and a variable-length number of any length into a uint32. It:
-  - cuts the file before an event that claims more bytes than the file has left; gomidi then reads the same notes;
-  - gives a track chunk that the end of the file cuts short the length of its data;
-  - writes the status byte again in a channel event that uses running status after a meta or sysex event of its track.
-- `readSMF` reads the file from `checkTracks` with no gomidi and no allocation for each event. It follows Standard MIDI Files 1.0 (MIDI Manufacturers Association, 1996) and keeps these gomidi rules, so that the notes and errors stay the same:
+- `readSMF` reads the file with no gomidi and no allocation for each event. It repairs these faults of gomidi:
+  - it stops before a meta or sysex event that claims more bytes than the file has left, and keeps the notes before it;
+  - a track chunk that the end of the file cuts short ends at the end of the file; a delta time that the end of the file cuts is dropped;
+  - a channel event that uses running status after a meta or sysex event gets the last status byte of its track.
+- `readSMF` It follows Standard MIDI Files 1.0 (MIDI Manufacturers Association, 1996) and keeps these gomidi rules, so that the notes and errors stay the same:
   - running status goes on across tracks; a status byte F1 to FE is a data byte under running status;
   - with no status, a data byte and the byte after it are skipped;
   - a track ignores the events after its end-of-track event, but its tempo events still count, from tick 0;
@@ -35,6 +35,7 @@ FromMIDI used `smf.ReadFrom` of gitlab.com/gomidi/midi/v2 v2.3.24. FuzzFromMIDI 
 
 ## Evidence
 
+- Repairs in `readSMF` (2026-12-04): all 17,256 Lakh files give the same notes and errors as `readSMF(checkTracks(b))`. `FuzzReadSMF` and `FuzzFromMIDI` pass 60 s each; the fuzzer found 1 difference (a cut delta time), now a seed.
 - Own reader against gomidi (2026-12-03): `FuzzReadSMF` gives the same bytes to both and compares the errors, notes, track names and note times. 240 s, about 590,000 runs, no difference after one fix. All 17,228 Lakh files that play give the same notes. FromMIDI per Lakh file: 11.9 ms to 2.0 ms; allocations -99.8%.
 
 - Lakh, old against new build on all files: 17,230 files give the same notes, 26 failed before and now play (22 cut files, 4 gigabyte allocations), none got worse.
@@ -45,5 +46,5 @@ FromMIDI used `smf.ReadFrom` of gitlab.com/gomidi/midi/v2 v2.3.24. FuzzFromMIDI 
 ## Consequences
 
 - `readSMF` copies the gomidi rules on purpose. `FuzzReadSMF` keeps gomidi in the tests as the reference.
-- `checkTracks` still repairs the file before `readSMF` (issue #1).
+- `checkTracks` is in `smf_test.go` only. It is the reference for the repairs: `FuzzReadSMF` compares `readSMF(b)` with gomidi on `checkTracks(b)`.
 - MIDI references have faults too: mido drops the ticks after an unknown meta event (type 0x79), and pretty_midi reads tempo from track 0 only. Check the bytes before you call a difference a piezotone bug.
