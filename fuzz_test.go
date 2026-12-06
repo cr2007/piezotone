@@ -56,7 +56,7 @@ func FuzzDecode(f *testing.F) {
 		if len(s) > maxSamplesForAFastRun {
 			return
 		}
-		notes, err := FromPCM(s, rate, PCMOptions{Drums: len(b)%2 == 0})
+		notes, err := FromPCM(s, rate, PCMOptions{Drums: len(b)%2 == 0, MinNoteMS: int(b[len(b)-1]) % 70})
 		if err == nil {
 			checkMelody(t, notes)
 		}

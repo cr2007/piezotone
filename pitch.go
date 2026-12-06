@@ -452,8 +452,8 @@ func splitRepeats(steps []step, L grid, rate, minF int) []step {
 			return v
 		}
 		last := f
-		for i := f + minF; i <= f+k-minF && i+1 < L.rows; i++ {
-			if i-last >= minF && i >= 2 && pf(i) > splitRise && pf(i) >= pf(i-1) && pf(i) >= pf(i+1) {
+		for i := max(f+minF, 3); i <= f+k-minF && i+1 < L.rows; i++ {
+			if i-last >= minF && pf(i) > splitRise && pf(i) >= pf(i-1) && pf(i) >= pf(i+1) {
 				out = append(out, step{s.midi, (i - last) * hopMS})
 				last = i
 			}

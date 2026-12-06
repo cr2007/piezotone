@@ -202,3 +202,13 @@ func TestSlideMedianMatchesInsertDelete(t *testing.T) {
 		}
 	}
 }
+
+func TestFromPCMShortMinNoteWithANoteInTheFirstFrames(t *testing.T) {
+	s := synth([]tone{{Rest, 4}, {69, 1000}}, 44100, true)
+	for _, ms := range []int{10, 20} {
+		notes, err := FromPCM(s, 44100, PCMOptions{MinNoteMS: ms})
+		if err != nil || pitched(notes) == 0 {
+			t.Errorf("min note %d ms: %d pitched notes, %v", ms, pitched(notes), err)
+		}
+	}
+}
