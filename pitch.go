@@ -495,9 +495,7 @@ func drumOnsets(L grid) []bool {
 	n, nb := L.rows, L.cols
 	const medianHalf, margin = 8, 3
 	harmonicPart := newGrid(n, nb)
-	for k := range nb {
-		slideMedian(harmonicPart.v[k:], L.v[k:], nb, n, medianHalf)
-	}
+	slideMedian(harmonicPart.v, L.v, nb, n, medianHalf)
 	env := make([]float64, n)
 	percussivePart, cur, prev := make([]float64, nb), make([]float64, nb), make([]float64, nb)
 	for t := range n {
@@ -583,24 +581,51 @@ func (g grid) row(i int) []float64 { return g.v[i*g.cols : (i+1)*g.cols] }
 
 func (g grid) sub(a, b int) grid { return grid{g.v[a*g.cols : b*g.cols], b - a, g.cols} }
 
-func slideMedian(dst, src []float64, stride, count, half int) {
-	win := make([]float64, 0, 2*half+1)
+func slideMedian(dst, src []float64, cols, count, half int) {
+	w := 2*half + 1
+	wins := make([]float64, cols*w)
+	size := 0
 	for j := range min(half, count) {
-		win = insertSorted(win, src[j*stride])
+		for c := range cols {
+			insertSorted(wins[c*w:c*w+size+1], src[j*cols+c])
+		}
+		size++
 	}
 	for i := range count {
 		in, out := i+half < count, i-half-1 >= 0
+		newRow, oldRow := src[min(i+half, count-1)*cols:][:cols], src[max(i-half-1, 0)*cols:][:cols]
 		switch {
 		case in && out:
-			replaceSorted(win, src[(i-half-1)*stride], src[(i+half)*stride])
+			for c := range cols {
+				replaceSorted(wins[c*w:c*w+size], oldRow[c], newRow[c])
+			}
 		case in:
-			win = insertSorted(win, src[(i+half)*stride])
+			for c := range cols {
+				insertSorted(wins[c*w:c*w+size+1], newRow[c])
+			}
+			size++
 		case out:
-			k, _ := slices.BinarySearch(win, src[(i-half-1)*stride])
-			win = slices.Delete(win, k, k+1)
+			for c := range cols {
+				removeSorted(wins[c*w:c*w+size], oldRow[c])
+			}
+			size--
 		}
-		dst[i*stride] = win[len(win)/2]
+		row := dst[i*cols:][:cols]
+		for c := range cols {
+			row[c] = wins[c*w+size/2]
+		}
 	}
+}
+
+func insertSorted(s []float64, v float64) {
+	k, _ := slices.BinarySearch(s[:len(s)-1], v)
+	copy(s[k+1:], s[k:len(s)-1])
+	s[k] = v
+}
+
+func removeSorted(s []float64, old float64) {
+	k, _ := slices.BinarySearch(s, old)
+	copy(s[k:], s[k+1:])
 }
 
 func replaceSorted(s []float64, old, v float64) {
@@ -614,11 +639,6 @@ func replaceSorted(s []float64, old, v float64) {
 		k++
 	}
 	s[k] = v
-}
-
-func insertSorted(s []float64, v float64) []float64 {
-	k, _ := slices.BinarySearch(s, v)
-	return slices.Insert(s, k, v)
 }
 
 func largestPow2UpTo(limit int) int {
