@@ -43,6 +43,13 @@ func TestEncodeFoldsTheLowNoteAndCutsTheName(t *testing.T) {
 	}
 }
 
+func TestEncodeCutsTheNameBeforeALetterThatDoesNotFit(t *testing.T) {
+	got, _ := Encode([]piezotone.Note{{MIDI: 69, Duration: time.Second}}, Options{Name: "Ölçüğüm", BPM: 112})
+	if name, _, _ := strings.Cut(got, ":"); name != "Ölçüğ" {
+		t.Errorf("name %q, want %q: the 10-byte limit cuts the second ü in half", name, "Ölçüğ")
+	}
+}
+
 func TestEncodeLongNotePlaysAgainForEachPiece(t *testing.T) {
 	notes := []piezotone.Note{{MIDI: 81, Duration: 7 * time.Second}}
 	if got, _ := Encode(notes, Options{BPM: 112}); got != "piezotone:d=1,o=5,b=112:a.,a.,4a" {

@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cr2007/piezotone"
 )
@@ -51,7 +52,11 @@ func Encode(notes []piezotone.Note, o Options) (string, []string) {
 		name = "piezotone"
 	}
 	if len(name) > 10 {
-		name = name[:10]
+		cut := 10
+		for cut > 0 && !utf8.RuneStart(name[cut]) {
+			cut--
+		}
+		name = name[:cut]
 		warns = append(warns, fmt.Sprintf("cut the name to %q: the limit is 10 characters", name))
 	}
 	bpm := o.BPM
