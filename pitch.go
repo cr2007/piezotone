@@ -43,8 +43,9 @@ const (
 // Audio longer than 30 min is an error.
 // docs/adr/0003 gives the steps, their sources and the evidence.
 func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
-	if rate <= 0 || rate > 1_000_000 {
-		return nil, fmt.Errorf("piezotone: sample rate %d Hz is not in 1 Hz to 1 MHz", rate)
+	const minRateForOneSamplePerHop = 1000 / hopMS
+	if rate < minRateForOneSamplePerHop || rate > 1_000_000 {
+		return nil, fmt.Errorf("piezotone: sample rate %d Hz is not in %d Hz to 1 MHz", rate, minRateForOneSamplePerHop)
 	}
 	if tooLong(len(samples), rate) {
 		return nil, errTooLong

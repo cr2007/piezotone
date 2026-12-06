@@ -246,6 +246,13 @@ func TestFromPCMHugeRate(t *testing.T) {
 	}
 }
 
+func TestFromPCMRateBelow100HzIsAnError(t *testing.T) {
+	_, err := FromPCM(make([]float32, 100), 50, PCMOptions{MinHz: 5, MaxHz: 20})
+	if err == nil || !strings.Contains(err.Error(), "sample rate") {
+		t.Errorf("rate 50 Hz, 10 ms is 0 samples: %v", err)
+	}
+}
+
 func TestFromPCMContrastIsZeroWithNoPartialInRange(t *testing.T) {
 	_, err := FromPCM(synth([]tone{{69 + 12*math.Log2(4000.0/440), 500}}, 44100, false), 44100, PCMOptions{MaxHz: 200})
 	var nn *NoNotesError
