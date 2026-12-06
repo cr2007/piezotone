@@ -424,7 +424,7 @@ func monophony(s []span) float64 {
 		at int64
 		d  int
 	}
-	var ev []edge
+	ev := make([]edge, 0, 2*len(s))
 	for _, sp := range s {
 		if sp.offTick > sp.onTick {
 			ev = append(ev, edge{sp.onTick, 1}, edge{sp.offTick, -1})
