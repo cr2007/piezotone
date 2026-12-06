@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -313,5 +314,47 @@ func TestFMeasureFindsTheMaximumMatchingAsMirEval(t *testing.T) {
 	}
 	if p, r, f := fMeasure(ref, est); f != 1 {
 		t.Errorf("onsets 40 and 100 ms against 0 and 60 ms: P %.2f R %.2f F %.2f, want F 1 (each pair is within 50 ms)", p, r, f)
+	}
+}
+
+func fftByStridedTwiddles(x, twOfDoubleSize []complex128) {
+	n := len(x)
+	for i, j := 1, 0; i < n; i++ {
+		bit := n >> 1
+		for ; j&bit != 0; bit >>= 1 {
+			j ^= bit
+		}
+		j |= bit
+		if i < j {
+			x[i], x[j] = x[j], x[i]
+		}
+	}
+	for size := 2; size <= n; size <<= 1 {
+		step := 2 * n / size
+		for start := 0; start < n; start += size {
+			for k := range size / 2 {
+				a, b := x[start+k], x[start+k+size/2]*twOfDoubleSize[k*step]
+				x[start+k], x[start+k+size/2] = a+b, a-b
+			}
+		}
+	}
+}
+
+func TestFFTMatchesStridedTwiddles(t *testing.T) {
+	rng := rand.New(rand.NewPCG(7, 8))
+	for _, n := range []int{2, 4, 8, 1024, 4096} {
+		f := newMagFFT(n)
+		got := make([]complex128, n/2)
+		for i := range got {
+			got[i] = complex(rng.NormFloat64(), rng.NormFloat64())
+		}
+		want := slices.Clone(got)
+		fft(got, f.swaps, f.stageTw)
+		fftByStridedTwiddles(want, f.tw)
+		for i := range got {
+			if math.Float64bits(real(got[i])) != math.Float64bits(real(want[i])) || math.Float64bits(imag(got[i])) != math.Float64bits(imag(want[i])) {
+				t.Fatalf("n %d, bin %d: got %v, want %v", n, i, got[i], want[i])
+			}
+		}
 	}
 }
