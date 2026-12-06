@@ -82,14 +82,19 @@ func FromMIDI(r io.Reader, o MIDIOptions) ([]Note, error) {
 }
 
 func skyline(sel []span, times []int64, ms []int) []step {
+	slices.SortStableFunc(sel, func(a, b span) int { return cmp.Compare(a.onTick, b.onTick) })
 	var notes []step
-	last := -1
+	var sounding []int
+	next, last := 0, -1
 	for i, t := range times[:len(times)-1] {
+		for ; next < len(sel) && sel[next].onTick <= t; next++ {
+			sounding = append(sounding, next)
+		}
+		sounding = slices.DeleteFunc(sounding, func(j int) bool { return sel[j].offTick <= t })
 		top := -1
-		for j, sp := range sel {
-			sounds := sp.onTick <= t && t < sp.offTick
-			above := top < 0 || sp.key > sel[top].key || sp.key == sel[top].key && sp.onTick > sel[top].onTick
-			if sounds && above {
+		for _, j := range sounding {
+			sp := sel[j]
+			if above := top < 0 || sp.key > sel[top].key || sp.key == sel[top].key && sp.onTick > sel[top].onTick; above {
 				top = j
 			}
 		}

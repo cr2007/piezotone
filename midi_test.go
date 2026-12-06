@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -359,5 +361,60 @@ func TestFromMIDINoteWithNoNoteOff(t *testing.T) {
 	notes, err := FromMIDI(bytes.NewReader(encodeSMF(t, 480, tr)), MIDIOptions{Track: -1, Channel: -1})
 	if got := short(notes); err != nil || got != "72:500 74:500 72:500" {
 		t.Errorf("FromMIDI = %s, %v; want 72 to sound until the end of the track", got, err)
+	}
+}
+
+func skylineByScan(sel []span, times []int64, ms []int) []step {
+	var notes []step
+	last := -1
+	for i, t := range times[:len(times)-1] {
+		top := -1
+		for j, sp := range sel {
+			sounds := sp.onTick <= t && t < sp.offTick
+			above := top < 0 || sp.key > sel[top].key || sp.key == sel[top].key && sp.onTick > sel[top].onTick
+			if sounds && above {
+				top = j
+			}
+		}
+		d := ms[i+1] - ms[i]
+		if d == 0 {
+			continue
+		}
+		if len(notes) > 0 && top == last {
+			notes[len(notes)-1].ms += d
+			continue
+		}
+		if top < 0 {
+			notes = append(notes, step{Rest, d})
+		} else {
+			notes = append(notes, step{sel[top].key, d})
+		}
+		last = top
+	}
+	return notes
+}
+
+func TestSkylineMatchesScan(t *testing.T) {
+	rng := rand.New(rand.NewPCG(3, 4))
+	for trial := range 2000 {
+		sel := make([]span, 1+rng.IntN(60))
+		for i := range sel {
+			on := 10 * rng.Int64N(50)
+			sel[i] = span{key: 60 + rng.IntN(5), onTick: on, offTick: on + 10*(1+rng.Int64N(8))}
+		}
+		var times []int64
+		for _, sp := range sel {
+			times = append(times, sp.onTick, sp.offTick)
+		}
+		slices.Sort(times)
+		times = slices.Compact(times)
+		ms := make([]int, len(times))
+		for i, tick := range times {
+			ms[i] = int(tick / 30)
+		}
+		want := skylineByScan(sel, times, ms)
+		if got := skyline(slices.Clone(sel), times, ms); !slices.Equal(got, want) {
+			t.Fatalf("trial %d: spans %v\ngot  %v\nwant %v", trial, sel, got, want)
+		}
 	}
 }
