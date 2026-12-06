@@ -2,6 +2,7 @@ package opendisplay
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -82,8 +83,8 @@ func TestMelodyNamesRoundTrip(t *testing.T) {
 
 func TestMIDIIndex(t *testing.T) {
 	for m := 60; m < 128; m++ {
-		if got := HzIndex(piezotone.MIDIHz(m)); got != MIDIIndex(m) {
-			t.Errorf("MIDI %d: HzIndex %d, MIDIIndex %d", m, got, MIDIIndex(m))
+		if got := int(math.Round(24 * math.Log2(piezotone.MIDIHz(m)/13.75))); got != MIDIIndex(m) {
+			t.Errorf("MIDI %d: nearest index to its frequency %d, MIDIIndex %d", m, got, MIDIIndex(m))
 		}
 	}
 }

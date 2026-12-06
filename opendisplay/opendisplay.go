@@ -32,12 +32,6 @@ type Step struct {
 	MS    int
 }
 
-// IndexHz is the frequency of a firmware index.
-func IndexHz(i int) float64 { return 13.75 * math.Pow(2, float64(i)/24) }
-
-// HzIndex is the nearest firmware index to hz.
-func HzIndex(hz float64) int { return int(math.Round(24 * math.Log2(hz/13.75))) }
-
 // MIDIIndex is the firmware index of a MIDI note number: MIDI 69 (A4) is index 120.
 func MIDIIndex(m int) int { return 2*m - 18 }
 
