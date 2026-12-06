@@ -12,13 +12,19 @@ import (
 	mp3 "github.com/tphakala/go-mp3"
 )
 
+const maxAudioMinutes = 30
+
+var errTooLong = fmt.Errorf("piezotone: the audio is longer than %d min", maxAudioMinutes)
+
+func tooLong(samples, rate int) bool { return samples > maxAudioMinutes*60*rate }
+
 // IsMIDI reports whether b starts like a standard MIDI file.
 func IsMIDI(b []byte) bool { return bytes.HasPrefix(b, []byte("MThd")) }
 
 // Decode reads a WAV, MP3, FLAC or Ogg Vorbis file. It finds the format from
 // the first bytes, mixes the channels down to mono and returns the samples
 // and the sample rate. Integer PCM is in [-1, 1]; float WAV and lossy data
-// can go past it.
+// can go past it. It stops with an error after 30 min of compressed audio.
 func Decode(b []byte) ([]float32, int, error) {
 	switch {
 	case len(b) >= 12 && string(b[:4]) == "RIFF" && string(b[8:12]) == "WAVE":
@@ -26,11 +32,7 @@ func Decode(b []byte) ([]float32, int, error) {
 	case bytes.HasPrefix(b, []byte("fLaC")):
 		return decodeFLAC(b)
 	case bytes.HasPrefix(b, []byte("OggS")):
-		s, f, err := oggvorbis.ReadAll(bytes.NewReader(b))
-		if err != nil {
-			return nil, 0, fmt.Errorf("piezotone: Ogg Vorbis: %w", err)
-		}
-		return mono(s, f.Channels), f.SampleRate, nil
+		return decodeOgg(b)
 	case bytes.HasPrefix(b, []byte("ID3")), len(b) >= 2 && b[0] == 0xFF && b[1]&0xE0 == 0xE0:
 		return decodeMP3(b)
 	}
@@ -68,6 +70,9 @@ func decodeMP3(b []byte) ([]float32, int, error) {
 			}
 		}
 		out = append(out, mono(pcm[:n*info.Channels], info.Channels)...)
+		if tooLong(len(out), rate) {
+			return nil, 0, errTooLong
+		}
 	}
 	if rate == 0 {
 		return nil, 0, errors.New("piezotone: MP3: no Layer III frames")
@@ -114,6 +119,7 @@ func decodeFLAC(b []byte) ([]float32, int, error) {
 		return nil, 0, fmt.Errorf("piezotone: FLAC: %d bits per sample", st.Info.BitsPerSample)
 	}
 	scale := 1 / float32(int64(1)<<(st.Info.BitsPerSample-1))
+	rate := int(st.Info.SampleRate)
 	var out []float32
 	for {
 		f, err := st.ParseNext()
@@ -130,6 +136,33 @@ func decodeFLAC(b []byte) ([]float32, int, error) {
 			}
 			out = append(out, float32(sum)*scale/float32(len(f.Subframes)))
 		}
+		if tooLong(len(out), rate) {
+			return nil, 0, errTooLong
+		}
 	}
-	return out, int(st.Info.SampleRate), nil
+	return out, rate, nil
+}
+
+func decodeOgg(b []byte) ([]float32, int, error) {
+	r, err := oggvorbis.NewReader(bytes.NewReader(b))
+	if err != nil {
+		return nil, 0, fmt.Errorf("piezotone: Ogg Vorbis: %w", err)
+	}
+	channels, rate := r.Channels(), r.SampleRate()
+	buf := make([]float32, 4096*channels)
+	var s []float32
+	for {
+		n, err := r.Read(buf)
+		s = append(s, buf[:n]...)
+		switch {
+		case tooLong(len(s)/channels, rate):
+			return nil, 0, errTooLong
+		case err == io.EOF:
+			return mono(s, channels), rate, nil
+		case err != nil:
+			return nil, 0, fmt.Errorf("piezotone: Ogg Vorbis: %w", err)
+		case n == 0:
+			return nil, 0, fmt.Errorf("piezotone: Ogg Vorbis: %w", io.ErrNoProgress)
+		}
+	}
 }

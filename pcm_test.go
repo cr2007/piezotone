@@ -358,3 +358,10 @@ func TestFFTMatchesStridedTwiddles(t *testing.T) {
 		}
 	}
 }
+
+func TestFromPCMLongerThan30MinIsAnError(t *testing.T) {
+	const rate = 1000
+	if _, err := FromPCM(make([]float32, 30*60*rate+1), rate, PCMOptions{}); !errors.Is(err, errTooLong) {
+		t.Errorf("30 min and 1 sample: %v, want errTooLong", err)
+	}
+}

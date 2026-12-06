@@ -1,6 +1,7 @@
 package piezotone
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -89,5 +90,34 @@ func TestDecodeFFmpeg(t *testing.T) {
 func TestDecodeUnknown(t *testing.T) {
 	if _, _, err := Decode([]byte("hello, world")); err == nil {
 		t.Error("no error")
+	}
+}
+
+func TestDecodeStopsAfter30Min(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg is not installed")
+	}
+	dir := t.TempDir()
+	for _, c := range []struct{ ext, codec, layout, rate string }{
+		{"flac", "flac", "mono", "1000"}, {"ogg", "vorbis", "stereo", "1000"}, {"mp3", "libmp3lame", "mono", "8000"},
+	} {
+		t.Run(c.ext, func(t *testing.T) {
+			out := filepath.Join(dir, "silence."+c.ext)
+			silence := "anullsrc=r=" + c.rate + ":cl=" + c.layout
+			cmd := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", silence, "-t", "1801", "-c:a", c.codec, "-strict", "-2", out)
+			if b, err := cmd.CombinedOutput(); err != nil {
+				if strings.Contains(string(b), "Unknown encoder") {
+					t.Skipf("ffmpeg: %s", b)
+				}
+				t.Fatalf("ffmpeg: %v: %s", err, b)
+			}
+			b, err := os.ReadFile(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := Decode(b); !errors.Is(err, errTooLong) {
+				t.Errorf("Decode of 30 min 1 s of silence: %v, want errTooLong", err)
+			}
+		})
 	}
 }
