@@ -90,8 +90,7 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 		for j := range frame {
 			frame[j] = float64(padded[size/2+i*hop+j]) * win[j]
 		}
-		spec.run(frame, mag)
-		top := slices.Max(mag)
+		top := spec.run(frame, mag)
 		clear(sal)
 		for j := 1; j < len(mag)-1; j++ {
 			isPeak := mag[j] > mag[j-1] && mag[j] >= mag[j+1]
@@ -248,7 +247,7 @@ func newMagFFT(n int) magFFT {
 	return f
 }
 
-func (f magFFT) run(x, mag []float64) {
+func (f magFFT) run(x, mag []float64) (top float64) {
 	h := len(f.z)
 	for m := range f.z {
 		f.z[m] = complex(x[2*m], x[2*m+1])
@@ -258,7 +257,9 @@ func (f magFFT) run(x, mag []float64) {
 		a, b := f.z[k], cmplx.Conj(f.z[(h-k)%h])
 		v := 0.5*(a+b) - 0.5i*f.tw[k]*(a-b)
 		mag[k] = math.Sqrt(real(v)*real(v) + imag(v)*imag(v))
+		top = max(top, mag[k])
 	}
+	return top
 }
 
 func fft(x []complex128, swaps [][2]int32, stageTw []complex128) {
