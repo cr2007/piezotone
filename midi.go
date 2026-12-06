@@ -386,11 +386,8 @@ var leadWords = []string{"vocal", "voice", "melody", "lead", "sing", "vox"}
 type part struct{ track, ch int }
 
 func pick(spans []span, names map[int]string) (track, ch int) {
-	parts := map[part][]span{}
-	for _, sp := range spans {
-		p := part{sp.track, sp.ch}
-		parts[p] = append(parts[p], sp)
-	}
+	byPart := slices.Clone(spans)
+	slices.SortFunc(byPart, func(a, b span) int { return cmp.Or(cmp.Compare(a.track, b.track), cmp.Compare(a.ch, b.ch)) })
 	notDrums := func(p part, _ []span) bool { return p.ch != drumChannel }
 	namedLead := func(p part, s []span) bool {
 		name := strings.ToLower(names[p.track])
@@ -403,10 +400,15 @@ func pick(spans []span, names map[int]string) (track, ch int) {
 	anyPart := func(part, []span) bool { return true }
 	for _, rule := range []func(part, []span) bool{namedLead, highSingleLine, notDrums, anyPart} {
 		best, n := part{-1, -1}, 0
-		for p, s := range parts {
-			more := len(s) > n
-			tieEarlier := len(s) == n && cmp.Or(cmp.Compare(p.track, best.track), cmp.Compare(p.ch, best.ch)) < 0
-			if rule(p, s) && (more || tieEarlier) {
+		for rest := byPart; len(rest) > 0; {
+			p := part{rest[0].track, rest[0].ch}
+			end := len(rest)
+			if i := slices.IndexFunc(rest, func(sp span) bool { return sp.track != p.track || sp.ch != p.ch }); i >= 0 {
+				end = i
+			}
+			s := rest[:end]
+			rest = rest[end:]
+			if len(s) > n && rule(p, s) {
 				best, n = p, len(s)
 			}
 		}
