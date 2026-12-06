@@ -589,15 +589,31 @@ func slideMedian(dst, src []float64, stride, count, half int) {
 		win = insertSorted(win, src[j*stride])
 	}
 	for i := range count {
-		if j := i + half; j < count {
-			win = insertSorted(win, src[j*stride])
-		}
-		if j := i - half - 1; j >= 0 {
-			k, _ := slices.BinarySearch(win, src[j*stride])
+		in, out := i+half < count, i-half-1 >= 0
+		switch {
+		case in && out:
+			replaceSorted(win, src[(i-half-1)*stride], src[(i+half)*stride])
+		case in:
+			win = insertSorted(win, src[(i+half)*stride])
+		case out:
+			k, _ := slices.BinarySearch(win, src[(i-half-1)*stride])
 			win = slices.Delete(win, k, k+1)
 		}
 		dst[i*stride] = win[len(win)/2]
 	}
+}
+
+func replaceSorted(s []float64, old, v float64) {
+	k, _ := slices.BinarySearch(s, old)
+	for k > 0 && s[k-1] > v {
+		s[k] = s[k-1]
+		k--
+	}
+	for k+1 < len(s) && s[k+1] < v {
+		s[k] = s[k+1]
+		k++
+	}
+	s[k] = v
 }
 
 func insertSorted(s []float64, v float64) []float64 {

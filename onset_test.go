@@ -159,3 +159,40 @@ func TestFromPCMDrums(t *testing.T) {
 	}
 	checkTimes(t, notes)
 }
+
+func slideMedianByInsertDelete(dst, src []float64, stride, count, half int) {
+	win := make([]float64, 0, 2*half+1)
+	for j := range min(half, count) {
+		win = insertSorted(win, src[j*stride])
+	}
+	for i := range count {
+		if j := i + half; j < count {
+			win = insertSorted(win, src[j*stride])
+		}
+		if j := i - half - 1; j >= 0 {
+			k, _ := slices.BinarySearch(win, src[j*stride])
+			win = slices.Delete(win, k, k+1)
+		}
+		dst[i*stride] = win[len(win)/2]
+	}
+}
+
+func TestSlideMedianMatchesInsertDelete(t *testing.T) {
+	rng := rand.New(rand.NewPCG(5, 6))
+	for _, count := range []int{0, 1, 2, 7, 8, 9, 16, 17, 18, 300} {
+		for _, stride := range []int{1, 3} {
+			for _, levels := range []int{2, 5, 1000} {
+				src := make([]float64, count*stride)
+				for i := range src {
+					src[i] = float64(rng.IntN(levels)) / 7
+				}
+				got, want := make([]float64, len(src)), make([]float64, len(src))
+				slideMedian(got, src, stride, count, 8)
+				slideMedianByInsertDelete(want, src, stride, count, 8)
+				if !slices.Equal(got, want) {
+					t.Fatalf("count %d, stride %d, levels %d: got %v, want %v", count, stride, levels, got, want)
+				}
+			}
+		}
+	}
+}
