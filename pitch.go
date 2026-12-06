@@ -256,7 +256,8 @@ func (f magFFT) run(x, mag []float64) {
 	fft(f.z, f.swaps, f.stageTw)
 	for k := range h {
 		a, b := f.z[k], cmplx.Conj(f.z[(h-k)%h])
-		mag[k] = cmplx.Abs(0.5*(a+b) - 0.5i*f.tw[k]*(a-b))
+		v := 0.5*(a+b) - 0.5i*f.tw[k]*(a-b)
+		mag[k] = math.Sqrt(real(v)*real(v) + imag(v)*imag(v))
 	}
 }
 
