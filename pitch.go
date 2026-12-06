@@ -1,6 +1,7 @@
 package piezotone
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"math"
@@ -50,11 +51,11 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 	if tooLong(len(samples), rate) {
 		return nil, errTooLong
 	}
-	o.MinHz = cmp0(o.MinHz, 80)
-	o.MaxHz = cmp0(o.MaxHz, 5000)
-	o.Voicing = cmp0(o.Voicing, 3)
-	o.SilenceDB = cmp0(o.SilenceDB, -30)
-	o.MinNoteMS = int(cmp0(float64(o.MinNoteMS), 60))
+	o.MinHz = cmp.Or(o.MinHz, 80)
+	o.MaxHz = cmp.Or(o.MaxHz, 5000)
+	o.Voicing = cmp.Or(o.Voicing, 3)
+	o.SilenceDB = cmp.Or(o.SilenceDB, -30)
+	o.MinNoteMS = cmp.Or(o.MinNoteMS, 60)
 	if len(samples) == 0 {
 		return nil, &NoNotesError{PeakDB: math.Inf(-1), RMSDB: math.Inf(-1), Voicing: o.Voicing}
 	}
@@ -333,13 +334,6 @@ func segment(labels []int, minFrames, totalMS int) []step {
 		notes[len(notes)-1].ms += tailMS
 	}
 	return notes
-}
-
-func cmp0(v, def float64) float64 {
-	if v == 0 {
-		return def
-	}
-	return v
 }
 
 func shortLogSpec(padded []float32, size, hop, n, rate int) grid {
