@@ -186,7 +186,11 @@ func inBlocks(n int, worker func() func(from, to int)) {
 	for range min(runtime.GOMAXPROCS(0), (n+framesPerBlock-1)/framesPerBlock) {
 		wg.Go(func() {
 			block := worker()
-			for from := int(next.Add(framesPerBlock) - framesPerBlock); from < n; from = int(next.Add(framesPerBlock) - framesPerBlock) {
+			for {
+				from := int(next.Add(framesPerBlock) - framesPerBlock)
+				if from >= n {
+					return
+				}
 				block(from, min(from+framesPerBlock, n))
 			}
 		})

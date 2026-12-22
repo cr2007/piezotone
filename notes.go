@@ -32,12 +32,11 @@ func segment(labels []int, minFrames int) []step {
 	type seg struct{ label, frames int }
 	var segs []seg
 	for _, l := range labels {
-		switch {
-		case len(segs) > 0 && segs[len(segs)-1].label == l:
+		if len(segs) > 0 && segs[len(segs)-1].label == l {
 			segs[len(segs)-1].frames++
-		default:
-			segs = append(segs, seg{l, 1})
+			continue
 		}
+		segs = append(segs, seg{l, 1})
 	}
 	// Step 2: Join each short run to a neighbor.
 	var out []seg
@@ -199,8 +198,7 @@ func splitRepeats(steps []step, L grid[float32], rate, minF int) []step {
 // the lengths in steps.
 func absorbScoops(steps []step) []step {
 	var out []step
-	for k := 0; k < len(steps); k++ {
-		s := steps[k]
+	for k, s := range steps {
 		shortWithNext := k+1 < len(steps) && s.midi != Rest && s.ms <= scoopMS
 		if shortWithNext {
 			nx := steps[k+1]
