@@ -257,15 +257,17 @@ func viterbi(frames grid[float64]) []int {
 }
 
 type magFFT struct {
-	z, tw, stageTw []complex128
-	swaps          [][2]int32
+	z, unpack, stageTw []complex128
+	swaps              [][2]int32
 }
 
 func newMagFFT(n int) magFFT {
 	h := n / 2
-	f := magFFT{z: make([]complex128, h), tw: make([]complex128, h)}
-	for k := range f.tw {
-		f.tw[k] = cmplx.Exp(complex(0, -2*math.Pi*float64(k)/float64(n)))
+	f := magFFT{z: make([]complex128, h), unpack: make([]complex128, h)}
+	tw := make([]complex128, h)
+	for k := range tw {
+		tw[k] = cmplx.Exp(complex(0, -2*math.Pi*float64(k)/float64(n)))
+		f.unpack[k] = 0.5i * tw[k]
 	}
 	for i, j := 1, 0; i < h; i++ {
 		bit := h >> 1
@@ -280,7 +282,7 @@ func newMagFFT(n int) magFFT {
 	for half := 1; half < h; half <<= 1 {
 		step := h / half
 		for k := range half {
-			f.stageTw = append(f.stageTw, f.tw[k*step])
+			f.stageTw = append(f.stageTw, tw[k*step])
 		}
 	}
 	return f
@@ -298,8 +300,8 @@ func (f magFFT) run(x, mag []float64) (top float64) {
 	}
 	fft(f.z, f.swaps, f.stageTw)
 	for k := range h {
-		a, b := f.z[k], cmplx.Conj(f.z[(h-k)%h])
-		v := 0.5*(a+b) - 0.5i*f.tw[k]*(a-b)
+		a, b := f.z[k], cmplx.Conj(f.z[(h-k)&(h-1)])
+		v := 0.5*(a+b) - f.unpack[k]*(a-b)
 		mag[k] = math.Sqrt(real(v)*real(v) + imag(v)*imag(v))
 		top = max(top, mag[k])
 	}

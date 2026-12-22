@@ -3,6 +3,7 @@ package piezotone
 import (
 	"errors"
 	"math"
+	"math/cmplx"
 	"math/rand/v2"
 	"slices"
 	"strconv"
@@ -352,7 +353,11 @@ func TestFFTMatchesStridedTwiddles(t *testing.T) {
 		}
 		want := slices.Clone(got)
 		fft(got, f.swaps, f.stageTw)
-		fftByStridedTwiddles(want, f.tw)
+		tw := make([]complex128, n/2)
+		for k := range tw {
+			tw[k] = cmplx.Exp(complex(0, -2*math.Pi*float64(k)/float64(n)))
+		}
+		fftByStridedTwiddles(want, tw)
 		for i := range got {
 			if math.Float64bits(real(got[i])) != math.Float64bits(real(want[i])) || math.Float64bits(imag(got[i])) != math.Float64bits(imag(want[i])) {
 				t.Fatalf("n %d, bin %d: got %v, want %v", n, i, got[i], want[i])
