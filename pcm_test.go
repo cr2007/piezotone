@@ -140,10 +140,19 @@ func checkTimes(t *testing.T, notes []Note) {
 }
 
 func TestFromPCMSilence(t *testing.T) {
-	_, err := FromPCM(make([]float32, 44100), 44100, PCMOptions{})
-	var nn *NoNotesError
-	if !errors.As(err, &nn) || nn.Voiced != 0 || nn.Seconds != 1 {
-		t.Errorf("silence: %v", err)
+	for _, c := range []struct{ samples, frames int }{{44100, 100}, {44101, 101}} {
+		_, err := FromPCM(make([]float32, c.samples), 44100, PCMOptions{})
+		var nn *NoNotesError
+		if !errors.As(err, &nn) || nn.Voiced != 0 || nn.Seconds != float64(c.samples)/44100 {
+			t.Errorf("silence: %v", err)
+			continue
+		}
+		if nn.Frames != c.frames {
+			t.Errorf("%d samples: %d frames, want %d: each 10 ms that starts gets a frame", c.samples, nn.Frames, c.frames)
+		}
+		if nn.PeakDB != math.Inf(-1) || nn.RMSDB != math.Inf(-1) {
+			t.Errorf("silence: peak %g dBFS, RMS %g dBFS, want -Inf", nn.PeakDB, nn.RMSDB)
+		}
 	}
 }
 
@@ -151,7 +160,119 @@ func TestFromPCMEmpty(t *testing.T) {
 	_, err := FromPCM(nil, 44100, PCMOptions{})
 	var nn *NoNotesError
 	if !errors.As(err, &nn) || nn.Frames != 0 {
-		t.Errorf("empty: %v", err)
+		t.Fatalf("empty: %v", err)
+	}
+	if nn.PeakDB != math.Inf(-1) || nn.RMSDB != math.Inf(-1) || !strings.Contains(err.Error(), " 0% voiced") {
+		t.Errorf("empty: %v, want -Inf dBFS and 0%% voiced, as for silence", err)
+	}
+}
+
+func TestNoNotesErrorGivesThePercentOfVoicedFrames(t *testing.T) {
+	if msg := (&NoNotesError{Frames: 8, Voiced: 2}).Error(); !strings.Contains(msg, " 25% voiced") {
+		t.Errorf("2 of 8 frames voiced: %q, want 25%%", msg)
+	}
+}
+
+func TestFromPCMRatesOf100HzAnd1MHzAreInTheRange(t *testing.T) {
+	for _, c := range []struct {
+		rate         int
+		minHz, maxHz float64
+	}{{100, 5, 20}, {1_000_000, 0, 0}} {
+		_, err := FromPCM(make([]float32, 100), c.rate, PCMOptions{MinHz: c.minHz, MaxHz: c.maxHz})
+		var nn *NoNotesError
+		if !errors.As(err, &nn) {
+			t.Errorf("100 samples of 0 at %d Hz: %v, want a NoNotesError", c.rate, err)
+		}
+	}
+}
+
+func TestFromPCMPitchRangeIsEmpty(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		rate int
+		o    PCMOptions
+	}{
+		{"MinHz above MaxHz", 44100, PCMOptions{MinHz: 1000, MaxHz: 500}},
+		{"lowest pitch at the Nyquist frequency", 880, PCMOptions{MinHz: 440}},
+	} {
+		if _, err := FromPCM(make([]float32, 880), c.rate, c.o); err == nil || !strings.Contains(err.Error(), "pitch range is empty") {
+			t.Errorf("%s: %v, want an empty pitch range", c.name, err)
+		}
+	}
+}
+
+func TestFromPCMOneSemitoneRange(t *testing.T) {
+	notes, err := FromPCM(synth([]tone{{69, 500}}, 44100, false), 44100, PCMOptions{MinHz: 440, MaxHz: 440, Voicing: 1})
+	if err != nil || pitched(notes) != 1 || notes[0].MIDI != 69 {
+		t.Errorf("A4, MinHz = MaxHz = 440, Voicing 1: %s, %v; want A4: the range has 1 semitone, and a contrast equal to Voicing is voiced", short(notes), err)
+	}
+}
+
+func TestFromPCMNote40DBBelowTheLoudestIsSilent(t *testing.T) {
+	s := synth([]tone{{69, 500}, {72, 500}}, 44100, false)
+	for i := len(s) / 2; i < len(s); i++ {
+		s[i] *= 0.01
+	}
+	notes, err := FromPCM(s, 44100, PCMOptions{})
+	if err != nil || pitched(notes) != 1 || notes[0].MIDI != 69 {
+		t.Errorf("A4, then C5 40 dB lower: %s, %v; want only A4 (SilenceDB -30)", short(notes), err)
+	}
+}
+
+func TestFromPCMFramesWithNoPitchDoNotHideTheNoteAfterThem(t *testing.T) {
+	rng := rand.New(rand.NewPCG(1, 2))
+	noise := make([]float32, 44100/5)
+	for i := range noise {
+		noise[i] = float32(rng.Float64() - 0.5)
+	}
+	for _, c := range []struct {
+		name   string
+		before []float32
+		o      PCMOptions
+	}{
+		{"noise", noise, PCMOptions{}},
+		{"a 6 kHz tone above MaxHz", synth([]tone{{69 + 12*math.Log2(6000.0/440), 200}}, 44100, false), PCMOptions{MaxHz: 500}},
+	} {
+		notes, err := FromPCM(slices.Concat(c.before, synth([]tone{{69, 300}}, 44100, false)), 44100, c.o)
+		if err != nil || pitched(notes) != 1 || notes[len(notes)-1].MIDI != 69 {
+			t.Errorf("200 ms of %s, then A4: %s, %v; want A4", c.name, short(notes), err)
+		}
+	}
+}
+
+func TestFromPCMQuietAudioKeepsItsMelody(t *testing.T) {
+	ref := refNotes(t)
+	s := synth(ref, 44100, false)
+	for i := range s {
+		s[i] *= 0x1p-30
+	}
+	checkTranscription(t, ref, s, 44100)
+}
+
+func TestHarmonicSalienceOfSpecialSpectra(t *testing.T) {
+	const n, rate, lo = 16, 16000, 40
+	pulses := func(at map[int]float64) []float64 {
+		x := make([]float64, n)
+		for i, v := range at {
+			x[i] = v
+		}
+		return x
+	}
+	for _, c := range []struct {
+		name      string
+		frame     []float64
+		wantPitch bool
+	}{
+		{"impulse: a flat spectrum has no peak", pulses(map[int]float64{0: 1}), false},
+		{"a flat top of 3 bins is a peak", pulses(map[int]float64{0: 2, 4: 2, 6: 1}), true},
+		{"pulse train: a bin of 0 next to each peak", pulses(map[int]float64{0: 1, n / 2: 1}), true},
+		{"pulse train with peaks below the 1e-12 log floor", pulses(map[int]float64{0: 1e-13, n / 2: 1e-13}), true},
+	} {
+		mag, sal := make([]float64, n/2), make([]float64, 128-lo)
+		best, contrast := harmonicSalience(newMagFFT(n), c.frame, mag, sal, lo, rate)
+		if math.IsNaN(best) || math.IsNaN(contrast) || (best > 0) != c.wantPitch {
+			t.Errorf("%s: spectrum %v, best %g, contrast %g; want a pitch: %t, and no NaN", c.name, mag, best, contrast, c.wantPitch)
+		}
 	}
 }
 
@@ -173,7 +294,7 @@ func TestFromPCMNoiseGivesNoNotesError(t *testing.T) {
 }
 
 func TestFromPCMLowVoiceKeepsItsPitch(t *testing.T) {
-	low := []tone{{45, 400}, {49, 400}, {57, 400}}
+	low := []tone{{40, 400}, {45, 400}, {49, 400}, {57, 400}}
 	notes, err := FromPCM(synth(low, 44100, false), 44100, PCMOptions{})
 	if err != nil {
 		t.Fatal(err)

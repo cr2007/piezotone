@@ -127,6 +127,7 @@ func FuzzFromPCM(f *testing.F) {
 	add(synth([]tone{{Rest, 4}, {69, 300}}, 44100, true), 44100, opts{minNoteMS: 10, drums: true})
 	add(withSample(synth([]tone{{69, 300}}, 44100, false), 100, math.NaN()), 44100, opts{})
 	add(synth([]tone{{69 + 12*math.Log2(4000.0/440), 300}}, 44100, false), 44100, opts{maxHz: 200})
+	add(synth([]tone{{Rest, 200}, {69, 20}, {Rest, 200}}, 44100, false), 44100, opts{})
 	f.Fuzz(func(t *testing.T, b []byte, rate int, minHz, maxHz, voicing, silenceDB float64, minNoteMS int, drums bool) {
 		s := make([]float32, len(b)/4)
 		for i := range s {
@@ -150,6 +151,9 @@ func FuzzFromPCM(f *testing.F) {
 		var nn *NoNotesError
 		if errors.As(err, &nn) && slices.ContainsFunc([]float64{nn.Seconds, nn.PeakDB, nn.RMSDB, nn.BestContrast}, math.IsNaN) {
 			t.Fatalf("NaN in %+v", nn)
+		}
+		if errors.As(err, &nn) && (nn.Voiced < 0 || nn.Voiced > nn.Frames) {
+			t.Fatalf("%d of %d frames voiced", nn.Voiced, nn.Frames)
 		}
 		finite := slices.Clone(s)
 		for i, v := range finite {
