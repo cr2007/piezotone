@@ -165,7 +165,7 @@ type NoNotesError struct {
 	PeakDB, RMSDB float64 // loudness in dBFS
 	Frames        int     // 10 ms analysis frames
 	Voiced        int     // frames with a pitch
-	BestContrast  float64 // highest ratio of best pitch to mean pitch of all frames that are not silent; 0 if all are silent
+	BestContrast  float64 // highest ratio of best pitch to mean pitch of all frames that are not silent; 0 if no such frame has a partial in the pitch range
 	Voicing       float64 // voicing threshold in use
 }
 
