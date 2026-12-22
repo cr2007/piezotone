@@ -9,14 +9,17 @@ Rules for coding agents and people who change this repository.
 
 ## Comments
 
-- Write no implementation comments. `TestCommentRatchet` fails when a file has more comment lines than its baseline in `comments_test.go` (now 0 for all files).
-- Allowed: the package doc, doc comments of exported names, comments of exported fields and constants, and `//go:` directives.
-- Put the reason somewhere else:
+`TestCommentForm` in `comments_test.go` checks these rules.
+
+- Every function and method has a Go doc comment (https://go.dev/doc/comment): a full sentence that starts with its name and says what it returns or does. Use "reports whether" for a boolean. Link exported names as `[Name]` or `[pkg.Name]`. Keep it brief: enough for an IDE hover, not a manual.
+- Inside a function, write only step lines: `// Step N: <what this part does>`, or `// Step N.M: ...` inside a long step. At most 12 words. Numbers go up by one. Mark the major parts of a long function; a short function needs none.
+- Write no other implementation comments. Comments go stale, no check enforces them, and they hold excuses for a workaround. Put the reason somewhere else:
   - the what: a name (a function, a variable, a named constant or condition);
   - the why of a check: the test name, the subtest name or the failure message;
   - the why of a design decision: an ADR in `docs/adr` (Nygard format: context, decision, evidence, consequences);
   - a known hack: a GitHub issue.
-- The `/delete-comment` skill repeats the audit.
+- Doc comments of types, fields, constants and variables, the package doc and `//go:` directives are allowed.
+- When a review corrects the same thing twice, turn it into a test or a check, not into a new line in this file.
 
 ## Git
 
@@ -27,6 +30,7 @@ Rules for coding agents and people who change this repository.
 - TDD: a failing test first, also for each bug report. If a test fails, find the cause. Do not change the test to make it pass.
 - Keep the module cgo-free: `CGO_ENABLED=0 go build ./...` must pass.
 - Keep `_test.go` files next to their code (Go convention). Shared inputs go in `testdata/`.
+- Name a test file after the code it tests (`pitch_test.go` for `pitch.go`), not after how the tests came about.
 - Do not add caches. Make the slow part faster.
 - Output semitones only. Quarter tones lower the error in cents but sound wrong.
 - Never commit audio files from users (ringtones, songs, recordings). Tests use synthetic signals only.
