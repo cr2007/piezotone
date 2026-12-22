@@ -194,3 +194,13 @@ func TestFitDoesNotMoveAMelodyThatIsMostlyInRange(t *testing.T) {
 		}
 	}
 }
+
+func TestFitMovesAHugeIndexInOneStep(t *testing.T) {
+	for _, m := range []int{1 << 34, -(1 << 34)} {
+		start := time.Now()
+		steps, _ := Fit([]piezotone.Note{{MIDI: m, Duration: time.Second}}, FitOptions{})
+		if took := time.Since(start); len(steps) == 0 || steps[0].Index < MinIndex || steps[0].Index > MaxIndex || took > time.Second {
+			t.Errorf("MIDI %d: %v in %v; want an index in range at once, not one octave per loop step", m, steps, took)
+		}
+	}
+}

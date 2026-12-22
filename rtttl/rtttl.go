@@ -79,11 +79,7 @@ func Encode(notes []piezotone.Note, o Options) (string, []string) {
 		m := n.MIDI
 		if m != piezotone.Rest {
 			m += 12 * shift
-			f := m
-			for ; octave(f) < MinOctave; f += 12 {
-			}
-			for ; octave(f) > MaxOctave; f -= 12 {
-			}
+			f := m + 12*octavesIntoRange(m)
 			if f != m {
 				folded++
 			}
@@ -180,12 +176,19 @@ func bestOctaveShift(notes []piezotone.Note) int {
 	if !ok {
 		return 0
 	}
-	shift := 0
-	for ; octave(med+12*shift) < MinOctave; shift++ {
+	return octavesIntoRange(med)
+}
+
+const lowestInRange, highestInRange = 12 * (MinOctave + 1), 12*(MaxOctave+2) - 1
+
+func octavesIntoRange(m int) int {
+	switch {
+	case m < lowestInRange:
+		return (lowestInRange - m + 11) / 12
+	case m > highestInRange:
+		return -((m - highestInRange + 11) / 12)
 	}
-	for ; octave(med+12*shift) > MaxOctave; shift-- {
-	}
-	return shift
+	return 0
 }
 
 func weightedMedianMIDI(notes []piezotone.Note) (int, bool) {

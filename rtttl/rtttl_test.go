@@ -113,3 +113,13 @@ func TestEncodeNameStaysValidUTF8(t *testing.T) {
 		}
 	}
 }
+
+func TestEncodeMovesAHugeNoteInOneStep(t *testing.T) {
+	for _, m := range []int{1 << 34, -(1 << 34)} {
+		start := time.Now()
+		tune, _ := Encode([]piezotone.Note{{MIDI: m, Duration: time.Second}}, Options{BPM: 60})
+		if took := time.Since(start); took > time.Second || strings.ContainsAny(tune[strings.LastIndex(tune, ":"):], "0123") {
+			t.Errorf("MIDI %d: %q in %v; want octaves 4 to 7 at once, not one octave per loop step", m, tune, took)
+		}
+	}
+}

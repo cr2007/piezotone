@@ -106,12 +106,7 @@ func shiftIntoRange(notes []Step) ([]Step, []string) {
 	var warns []string
 	octaves := 0
 	if med, ok := weightedMedianIndex(notes); ok {
-		for med+indexesPerOctave*octaves < MinIndex {
-			octaves++
-		}
-		for med+indexesPerOctave*octaves > MaxIndex {
-			octaves--
-		}
+		octaves = octavesIntoRange(med)
 	}
 	if octaves != 0 {
 		dir := "up"
@@ -126,10 +121,7 @@ func shiftIntoRange(notes []Step) ([]Step, []string) {
 		if !n.Rest {
 			n.Index += indexesPerOctave * octaves
 			shifted := n.Index
-			for ; n.Index < MinIndex; n.Index += indexesPerOctave {
-			}
-			for ; n.Index > MaxIndex; n.Index -= indexesPerOctave {
-			}
+			n.Index += indexesPerOctave * octavesIntoRange(n.Index)
 			if n.Index != shifted {
 				folded++
 			}
@@ -140,6 +132,16 @@ func shiftIntoRange(notes []Step) ([]Step, []string) {
 		warns = append(warns, fmt.Sprintf("moved %d note(s) by octaves into 400 to 12000 Hz", folded))
 	}
 	return out, warns
+}
+
+func octavesIntoRange(index int) int {
+	switch {
+	case index < MinIndex:
+		return (MinIndex - index + indexesPerOctave - 1) / indexesPerOctave
+	case index > MaxIndex:
+		return -((index - MaxIndex + indexesPerOctave - 1) / indexesPerOctave)
+	}
+	return 0
 }
 
 func onGrid(notes []Step) ([]Step, []string) {
