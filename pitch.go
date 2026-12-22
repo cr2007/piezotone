@@ -429,14 +429,14 @@ func snapStarts(steps []step, pk []bool, minF int) []step {
 		if k > 0 && steps[k].midi != Rest {
 			best := -1
 			for d := -snapBackMS / hopMS; d <= 0; d++ {
-				if i := f + d; i >= 0 && i < len(pk) && pk[i] && (best < 0 || iabs(d) < iabs(best-f)) {
+				if i := f + d; i >= 0 && i < len(pk) && pk[i] {
 					best = i
 				}
 			}
 			if best >= 0 && best != f {
 				shift := best - f
 				prev := steps[k-1].ms/hopMS + shift
-				if n-shift >= 1 && (prev >= minF || (steps[k-1].midi == Rest && prev >= 1)) {
+				if prev >= minF || (steps[k-1].midi == Rest && prev >= 1) {
 					steps[k-1].ms += shift * hopMS
 					steps[k].ms -= shift * hopMS
 					n -= shift
