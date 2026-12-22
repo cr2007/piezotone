@@ -123,3 +123,73 @@ func TestEncodeMovesAHugeNoteInOneStep(t *testing.T) {
 		}
 	}
 }
+
+func TestEncodeNameOfContinuationBytesOnly(t *testing.T) {
+	tune, _ := Encode(nil, Options{Name: strings.Repeat("\x80", 12)})
+	if head, _, _ := strings.Cut(tune, ":"); head != "" {
+		t.Errorf("name %q, want an empty name: no letter starts in the first 10 bytes", head)
+	}
+}
+
+func TestEncodePicksTheTempo(t *testing.T) {
+	ms := time.Millisecond
+	for _, c := range []struct {
+		name string
+		d    time.Duration
+		want string
+	}{
+		{"of tempos that fit equally well, the slowest wins", 2400 * ms, "piezotone:d=4,o=4,b=25:a"},
+		{"one token beats two tokens that fit 0.2 ms better", 425 * ms, "piezotone:d=1,o=4,b=565:a"},
+	} {
+		if got, _ := Encode([]piezotone.Note{{MIDI: 69, Duration: c.d}}, Options{}); got != c.want {
+			t.Errorf("%s: %v gives %q, want %q", c.name, c.d, got, c.want)
+		}
+	}
+}
+
+func TestEncodeNoteLengths(t *testing.T) {
+	ms := time.Millisecond
+	for _, c := range []struct {
+		name string
+		d    time.Duration
+		want string
+	}{
+		{"a dotted whole note is one token", 3600 * ms, "piezotone:d=1,o=4,b=100:a."},
+		{"halfway between a whole and a dotted whole note, the token has no dot", 3000 * ms, "piezotone:d=1,o=4,b=100:a"},
+	} {
+		if got, _ := Encode([]piezotone.Note{{MIDI: 69, Duration: c.d}}, Options{BPM: 100}); got != c.want {
+			t.Errorf("%s: %v at 100 BPM gives %q, want %q", c.name, c.d, got, c.want)
+		}
+	}
+}
+
+func TestEncodeMovesTheMelodyByItsMedian(t *testing.T) {
+	notes := func(midi ...int) []piezotone.Note {
+		var out []piezotone.Note
+		for i, m := range midi {
+			out = append(out, piezotone.Note{MIDI: m, Start: time.Duration(i) * time.Second, Duration: time.Second})
+		}
+		return out
+	}
+	for _, c := range []struct {
+		name  string
+		notes []piezotone.Note
+		want  string
+		warns []string
+	}{
+		{"a melody mostly below the range moves as a whole", notes(50, 58, 62), "piezotone:d=4,o=4,b=60:d,a#,d5", []string{"moved the melody by +1 octave(s) into octaves 4 to 7"}},
+		{"with an even split, the lower note is the median", notes(36, 72), "piezotone:d=4,o=4,b=60:c,c7", []string{"moved the melody by +2 octave(s) into octaves 4 to 7"}},
+	} {
+		if got, warns := Encode(c.notes, Options{BPM: 60}); got != c.want || !slices.Equal(warns, c.warns) {
+			t.Errorf("%s: Encode = %q, %q; want %q, %q", c.name, got, warns, c.want, c.warns)
+		}
+	}
+}
+
+func TestMostCommonTakesTheSmallestOfEqualCounts(t *testing.T) {
+	for range 100 {
+		if got := mostCommon(map[int]int{8: 2, 4: 2, 16: 1}, 0); got != 4 {
+			t.Fatalf("mostCommon = %d, want 4: of equal counts the smallest wins, so map order does not change the header", got)
+		}
+	}
+}
