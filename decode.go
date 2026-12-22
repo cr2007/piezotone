@@ -17,10 +17,14 @@ const maxAudioMinutes, maxRateForTheLimit = 30, 48000
 
 var errTooLong = fmt.Errorf("piezotone: the audio is longer than %d min, or %d min at %d Hz for a higher rate", maxAudioMinutes, maxAudioMinutes, maxRateForTheLimit)
 
+// tooLong reports whether samples at rate are longer than the audio limit.
 func tooLong(samples, rate int) bool { return samples > maxSamples(rate) }
 
+// maxSamples returns the most samples that the audio limit allows at rate.
 func maxSamples(rate int) int { return maxAudioMinutes * 60 * min(rate, maxRateForTheLimit) }
 
+// withRoomFor returns an empty sample slice with room for the claimed count,
+// but for no more than one sample past the limit.
 func withRoomFor(claimed int64, rate int) []float32 {
 	return make([]float32, 0, min(max(claimed, 0), int64(maxSamples(rate)+1)))
 }
@@ -48,16 +52,22 @@ func Decode(b []byte) ([]float32, int, error) {
 	return nil, 0, errors.New("piezotone: unknown file format; use MIDI, WAV, MP3, FLAC or Ogg Vorbis")
 }
 
+// decodeMP3 decodes an MP3 file to mono samples and returns them with the
+// sample rate. It skips an ID3v1 tag and cuts the encoder delay and padding
+// that a LAME tag gives.
 func decodeMP3(b []byte) ([]float32, int, error) {
+	// Step 1: Remove the ID3v1 tag at the end.
 	const id3v1Size = 128
 	if hasID3v1 := len(b) >= id3v1Size && string(b[len(b)-id3v1Size:len(b)-id3v1Size+3]) == "TAG"; hasID3v1 {
 		b = b[:len(b)-id3v1Size]
 	}
+	// Step 2: Decode each frame and mix it down to mono.
 	d := mp3.NewDecoder()
 	pcm := make([]float32, 1152*2)
 	var out []float32
 	rate, skip, pad := 0, 0, 0
 	for pos := 0; pos < len(b); {
+		// Step 2.1: Stop at an error or after the last frame.
 		n, info, err := d.DecodeFrame(b[pos:], pcm)
 		if err != nil && !errors.Is(err, mp3.ErrUnsupported) {
 			return nil, 0, fmt.Errorf("piezotone: MP3: %w", err)
@@ -70,9 +80,11 @@ func decodeMP3(b []byte) ([]float32, int, error) {
 		if n == 0 {
 			continue
 		}
+		// Step 2.2: Refuse a change of the sample rate.
 		if rate != 0 && info.SampleRate != rate {
 			return nil, 0, fmt.Errorf("piezotone: MP3: the sample rate changes from %d Hz to %d Hz", rate, info.SampleRate)
 		}
+		// Step 2.3: Read the delay and padding from the first frame.
 		first := rate == 0
 		rate = info.SampleRate
 		if first {
@@ -81,11 +93,13 @@ func decodeMP3(b []byte) ([]float32, int, error) {
 				continue
 			}
 		}
+		// Step 2.4: Add the samples and check the length limit.
 		out = append(out, mono(pcm[:n*info.Channels], info.Channels)...)
 		if tooLong(len(out), rate) {
 			return nil, 0, errTooLong
 		}
 	}
+	// Step 3: Check for audio, then cut the encoder delay and padding.
 	if rate == 0 {
 		return nil, 0, errors.New("piezotone: MP3: no Layer III frames")
 	}
@@ -93,7 +107,11 @@ func decodeMP3(b []byte) ([]float32, int, error) {
 	return out[:len(out)-min(pad, len(out))], rate, nil
 }
 
+// lameTag reads the Xing or Info tag of the first MP3 frame. It returns the
+// samples to skip at the start and to cut at the end, and reports whether
+// frame is a tag frame. A tag frame holds no audio.
 func lameTag(frame []byte) (skip, pad int, ok bool) {
+	// Step 1: Find the Xing or Info ID after the side information.
 	const header, crc, maxSideInfo, idLen = 4, 2, 32, 4
 	search := frame[:min(len(frame), header+crc+maxSideInfo+idLen)]
 	i := bytes.Index(search, []byte("Xing"))
@@ -103,6 +121,7 @@ func lameTag(frame []byte) (skip, pad int, ok bool) {
 	if i < 0 || len(frame) < i+8 {
 		return 0, 0, false
 	}
+	// Step 2: Skip the optional fields that the flags mark.
 	flags, off := binary.BigEndian.Uint32(frame[i+4:]), i+8
 	const framesField, bytesField, tocField, qualityField = 4, 4, 100, 4
 	for bit, size := range []int{framesField, bytesField, tocField, qualityField} {
@@ -110,6 +129,7 @@ func lameTag(frame []byte) (skip, pad int, ok bool) {
 			off += size
 		}
 	}
+	// Step 3: Read the delay and padding of a LAME or FFmpeg tag.
 	if len(frame) < off+24 {
 		return 0, 0, true
 	}
@@ -124,7 +144,10 @@ func lameTag(frame []byte) (skip, pad int, ok bool) {
 	return delay + decoderDelay, max(0, padding-decoderDelay), true
 }
 
+// decodeFLAC decodes a FLAC file to mono samples in [-1, 1] and returns them
+// with the sample rate.
 func decodeFLAC(b []byte) ([]float32, int, error) {
+	// Step 1: Read the stream header and find the sample scale.
 	st, err := flac.New(bytes.NewReader(b))
 	if err != nil {
 		return nil, 0, fmt.Errorf("piezotone: FLAC: %w", err)
@@ -134,6 +157,7 @@ func decodeFLAC(b []byte) ([]float32, int, error) {
 	}
 	scale := 1 / float32(int64(1)<<(st.Info.BitsPerSample-1))
 	rate := int(st.Info.SampleRate)
+	// Step 2: Decode each frame and take the mean of its channels.
 	out := withRoomFor(int64(min(st.Info.NSamples, math.MaxInt64)), rate)
 	for {
 		f, err := st.ParseNext()
@@ -157,12 +181,16 @@ func decodeFLAC(b []byte) ([]float32, int, error) {
 	return out, rate, nil
 }
 
+// decodeOgg decodes an Ogg Vorbis file to mono samples and returns them with
+// the sample rate. A panic of the Vorbis decoder becomes an error.
 func decodeOgg(b []byte) (s []float32, rate int, err error) {
+	// Step 1: Turn a panic of the decoder into an error.
 	defer func() {
 		if p := recover(); p != nil {
 			s, rate, err = nil, 0, fmt.Errorf("piezotone: Ogg Vorbis: bad file: %v", p)
 		}
 	}()
+	// Step 2: Read the stream header.
 	r, err := oggvorbis.NewReader(bytes.NewReader(b))
 	if err != nil {
 		return nil, 0, fmt.Errorf("piezotone: Ogg Vorbis: %w", err)
@@ -171,6 +199,7 @@ func decodeOgg(b []byte) (s []float32, rate int, err error) {
 	if rate = r.SampleRate(); rate <= 0 {
 		return nil, 0, fmt.Errorf("piezotone: Ogg Vorbis: sample rate %d Hz", rate)
 	}
+	// Step 3: Read and mix down until the end or the length limit.
 	buf := make([]float32, 4096*channels)
 	s = withRoomFor(r.Length(), rate)
 	for {
