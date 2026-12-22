@@ -70,6 +70,12 @@ func encodeSMF(t testing.TB, ppq uint16, tracks ...smf.Track) []byte {
 	return b.Bytes()
 }
 
+// oneTrackSMF returns a MIDI file of format 0 with the track chunk trk, at
+// 96 ticks per quarter note.
+func oneTrackSMF(trk string) []byte {
+	return append(binary.BigEndian.AppendUint32([]byte("MThd\x00\x00\x00\x06\x00\x00\x00\x01\x00\x60MTrk"), uint32(len(trk))), trk...)
+}
+
 // short returns notes as text: key:ms, or R:ms for a rest.
 func short(notes []Note) string {
 	var b strings.Builder
@@ -193,8 +199,7 @@ func TestFromMIDIRunningStatusAfterMeta(t *testing.T) {
 		endOfTrack                 = "\x00\xff\x2f\x00"
 	)
 	trk := c4On + lyricX + c4OffByRunningStatus + d4On + lyricY + d4OffByRunningStatus + e4After384Ticks + endOfTrack
-	smf := "MThd\x00\x00\x00\x06\x00\x00\x00\x01\x00\x60MTrk\x00\x00\x00" + string(rune(len(trk))) + trk
-	notes, err := FromMIDI(strings.NewReader(smf), MIDIOptions{Track: -1, Channel: -1})
+	notes, err := FromMIDI(bytes.NewReader(oneTrackSMF(trk)), MIDIOptions{Track: -1, Channel: -1})
 	if got := short(notes); err != nil || got != "60:500 62:500 R:2000 64:500" {
 		t.Errorf("FromMIDI = %s, %v", got, err)
 	}
@@ -210,10 +215,10 @@ func TestFromMIDIHugeEvent(t *testing.T) {
 		"long text after status F4, not allowed in a file": "\x00\xf4\x00\x00\xff\x01\xff\xff\x7f",
 	} {
 		trk := c4For96Ticks + bad
-		b := "MThd\x00\x00\x00\x06\x00\x00\x00\x01\x00\x60MTrk\x00\x00\x00" + string(rune(len(trk))) + trk
+		b := oneTrackSMF(trk)
 		var m0, m1 runtime.MemStats
 		runtime.ReadMemStats(&m0)
-		notes, err := FromMIDI(strings.NewReader(b), MIDIOptions{Track: -1, Channel: -1})
+		notes, err := FromMIDI(bytes.NewReader(b), MIDIOptions{Track: -1, Channel: -1})
 		runtime.ReadMemStats(&m1)
 		if mb := (m1.TotalAlloc - m0.TotalAlloc) >> 20; mb > 1 || short(notes) != "60:500" {
 			t.Errorf("%s: FromMIDI = %s, %v; %d MB allocated", name, short(notes), err, mb)
@@ -457,11 +462,8 @@ func TestFromMIDIMetaEventsDoNotChangeTheNotes(t *testing.T) {
 			withMeta.Write(ev)
 		}
 		// Step 2: Compare the notes and errors of the two files.
-		oneTrack := func(trk string) string {
-			return "MThd\x00\x00\x00\x06\x00\x00\x00\x01\x00\x60MTrk" + string(binary.BigEndian.AppendUint32(nil, uint32(len(trk)))) + trk
-		}
-		want, wantErr := FromMIDI(strings.NewReader(oneTrack(plain.String()+endOfTrack)), MIDIOptions{Track: -1, Channel: -1})
-		got, err := FromMIDI(strings.NewReader(oneTrack(withMeta.String()+endOfTrack)), MIDIOptions{Track: -1, Channel: -1})
+		want, wantErr := FromMIDI(bytes.NewReader(oneTrackSMF(plain.String()+endOfTrack)), MIDIOptions{Track: -1, Channel: -1})
+		got, err := FromMIDI(bytes.NewReader(oneTrackSMF(withMeta.String()+endOfTrack)), MIDIOptions{Track: -1, Channel: -1})
 		if short(got) != short(want) || fmt.Sprint(err) != fmt.Sprint(wantErr) {
 			t.Fatalf("trial %d: text events change the notes from %s (%v) to %s (%v); running status must stay after a meta event", trial, short(want), wantErr, short(got), err)
 		}
@@ -509,8 +511,7 @@ func TestFromMIDITimesMatchTheTicks(t *testing.T) {
 			ticks += uint64(length)
 		}
 		// Step 2: Compare the notes of FromMIDI with the lengths.
-		smf := "MThd\x00\x00\x00\x06\x00\x00\x00\x01\x00" + string(rune(ppq)) + "MTrk" + string(binary.BigEndian.AppendUint32(nil, uint32(trk.Len()+len(endOfTrack)))) + trk.String() + endOfTrack
-		notes, err := FromMIDI(strings.NewReader(smf), MIDIOptions{Track: -1, Channel: -1})
+		notes, err := FromMIDI(bytes.NewReader(oneTrackSMF(trk.String()+endOfTrack)), MIDIOptions{Track: -1, Channel: -1})
 		if err == nil {
 			checked++
 		}
