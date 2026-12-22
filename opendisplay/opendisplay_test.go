@@ -142,6 +142,7 @@ func TestFit(t *testing.T) {
 		{"a 5 ms note before the same note gets no gap", []Step{n(120, 5), n(120, 100)}, FitOptions{}, []Step{n(120, 5), n(120, 100)}, 0},
 		{"a median at the lowest index stays", []Step{n(MinIndex, 200)}, FitOptions{}, []Step{n(MinIndex, 200)}, 0},
 		{"a median at the highest index stays", []Step{n(MaxIndex, 200)}, FitOptions{}, []Step{n(MaxIndex, 200)}, 0},
+		{"only rests give no steps", []Step{r(100), r(100)}, FitOptions{}, nil, 0},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -201,6 +202,25 @@ func TestFitMovesAHugeIndexInOneStep(t *testing.T) {
 		steps, _ := Fit([]piezotone.Note{{MIDI: m, Duration: time.Second}}, FitOptions{})
 		if took := time.Since(start); len(steps) == 0 || steps[0].Index < MinIndex || steps[0].Index > MaxIndex || took > time.Second {
 			t.Errorf("MIDI %d: %v in %v; want an index in range at once, not one octave per loop step", m, steps, took)
+		}
+	}
+}
+
+func TestFitWarningsTellWhatChanged(t *testing.T) {
+	n := func(i, ms int) Step { return Step{Index: i, MS: ms} }
+	for _, c := range []struct {
+		name  string
+		in    []Step
+		o     FitOptions
+		want  []Step
+		warns []string
+	}{
+		{"one octave below the range moves up by one", []Step{n(MinIndex-24, 100)}, FitOptions{}, []Step{n(MinIndex, 100)}, []string{"moved the melody up by 1 octave(s) into 400 to 12000 Hz"}},
+		{"one octave above the range moves down by one", []Step{n(MaxIndex+24, 100)}, FitOptions{}, []Step{n(MaxIndex, 100)}, []string{"moved the melody down by 1 octave(s) into 400 to 12000 Hz"}},
+		{"a cut counts each dropped piece of a long note", []Step{n(120, 1000), n(122, 3000)}, FitOptions{MaxMS: 1500}, []Step{n(120, 1000), n(122, 500)}, []string{"dropped the last 2.5 s (2 note(s)): one play holds at most 104 notes and 1 s"}},
+	} {
+		if got, warns := fit(c.in, c.o); !slices.Equal(got, c.want) || !slices.Equal(warns, c.warns) {
+			t.Errorf("%s: fit = %v, %q; want %v, %q", c.name, got, warns, c.want, c.warns)
 		}
 	}
 }
