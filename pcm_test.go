@@ -367,3 +367,38 @@ func TestFromPCMLongerThan30MinIsAnError(t *testing.T) {
 		t.Errorf("30 min and 1 sample: %v, want errTooLong", err)
 	}
 }
+
+func TestFromPCMQuieterChordKeepsTheMelody(t *testing.T) {
+	r := rand.New(rand.NewPCG(11, 12))
+	const rate = 44100
+	sum := 0.0
+	const trials = 20
+	for trial := range trials {
+		var melody []tone
+		for len(melody) < 8 {
+			m := float64(64 + r.IntN(20))
+			if len(melody) > 0 && melody[len(melody)-1].midi == m {
+				continue
+			}
+			melody = append(melody, tone{m, 250 + 50*r.IntN(6)})
+		}
+		s := synth(melody, rate, true)
+		root := 40 + r.IntN(12)
+		for _, k := range []int{root, root + 4, root + 7} {
+			hz := MIDIHz(k)
+			for i := range s {
+				s[i] += float32(0.12 * math.Sin(2*math.Pi*hz*float64(i)/rate))
+			}
+		}
+		notes, err := FromPCM(s, rate, PCMOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, f := fMeasure(melody, notes)
+		t.Logf("trial %d: F %.2f", trial, f)
+		sum += f
+	}
+	if mean := sum / trials; mean < 0.95 {
+		t.Errorf("mean F-measure %.3f over %d melodies over a chord 12 dB lower, want 0.95 or more", mean, trials)
+	}
+}

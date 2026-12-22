@@ -3,6 +3,7 @@ package opendisplay
 import (
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"slices"
 	"strconv"
 	"strings"
@@ -166,4 +167,30 @@ func TestFitLimits(t *testing.T) {
 		t.Errorf("%d notes, warnings %q", len(got), warns)
 	}
 	checkPlayable(t, Melody(got), got)
+}
+
+func TestFitDoesNotMoveAMelodyThatIsMostlyInRange(t *testing.T) {
+	r := rand.New(rand.NewPCG(5, 6))
+	lowestInRange, highestInRange := (MinIndex+18+1)/2, (MaxIndex+18)/2
+	for trial := range 500 {
+		var notes []piezotone.Note
+		var inRange, out time.Duration
+		var at time.Duration
+		for range 1 + r.IntN(12) {
+			m, d := r.IntN(128), time.Duration(5+r.IntN(400))*time.Millisecond
+			if m >= lowestInRange && m <= highestInRange {
+				inRange += d
+			} else {
+				out += d
+			}
+			notes = append(notes, piezotone.Note{MIDI: m, Start: at, Duration: d})
+			at += d
+		}
+		if inRange <= out {
+			continue
+		}
+		if _, warns := Fit(notes, FitOptions{MaxNotes: math.MaxInt, MaxMS: math.MaxInt}); slices.ContainsFunc(warns, func(w string) bool { return strings.HasPrefix(w, "moved the melody") }) {
+			t.Fatalf("trial %d: %v of %v is in range, but Fit warns %q; only the notes out of range may move", trial, inRange, inRange+out, warns)
+		}
+	}
 }

@@ -1,9 +1,12 @@
 package rtttl
 
 import (
+	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cr2007/piezotone"
 )
@@ -68,5 +71,45 @@ func TestEncodeShortLowNotesDoNotMoveALongMainNote(t *testing.T) {
 	got, warns := Encode(notes, Options{BPM: 112})
 	if strings.Contains(got, "c7") || len(warns) != 1 || !strings.HasPrefix(warns[0], "moved 3 note(s)") {
 		t.Errorf("4 s C5 then 300 ms of C2 D2 E2 = %s %q; want the C5 in octave 5 and only the 3 low notes folded up", got, warns)
+	}
+}
+
+func TestEncodeDoesNotMoveAMelodyThatIsMostlyInRange(t *testing.T) {
+	r := rand.New(rand.NewPCG(5, 6))
+	const lowestInRange, highestInRange = 12 * (MinOctave + 1), 12*(MaxOctave+2) - 1
+	for trial := range 500 {
+		var notes []piezotone.Note
+		var inRange, out, at time.Duration
+		for range 1 + r.IntN(12) {
+			m, d := r.IntN(128), time.Duration(5+r.IntN(400))*time.Millisecond
+			if m >= lowestInRange && m <= highestInRange {
+				inRange += d
+			} else {
+				out += d
+			}
+			notes = append(notes, piezotone.Note{MIDI: m, Start: at, Duration: d})
+			at += d
+		}
+		if inRange <= out {
+			continue
+		}
+		if _, warns := Encode(notes, Options{BPM: 112}); slices.ContainsFunc(warns, func(w string) bool { return strings.HasPrefix(w, "moved the melody") }) {
+			t.Fatalf("trial %d: %v of %v is in octaves %d to %d, but Encode warns %q; only the notes out of range may move", trial, inRange, inRange+out, MinOctave, MaxOctave, warns)
+		}
+	}
+}
+
+func TestEncodeNameStaysValidUTF8(t *testing.T) {
+	r := rand.New(rand.NewPCG(9, 10))
+	letters := []rune("aZ:éçüğ€中\U0001F600")
+	for range 1000 {
+		name := make([]rune, r.IntN(14))
+		for i := range name {
+			name[i] = letters[r.IntN(len(letters))]
+		}
+		tune, _ := Encode(nil, Options{Name: string(name)})
+		if head, _, _ := strings.Cut(tune, ":"); !utf8.ValidString(head) || len(head) > 10 {
+			t.Fatalf("name %q gives %q: want valid UTF-8 of at most 10 bytes", string(name), head)
+		}
 	}
 }
