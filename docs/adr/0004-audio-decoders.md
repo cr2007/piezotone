@@ -15,13 +15,14 @@ The module must stay cgo-free and read the files people have: WAV, MP3, FLAC and
   - The first frame can be a Xing or Info frame. It holds no audio, so Decode skips it. When it has a LAME tag, Decode cuts the encoder delay plus the 529-sample decoder delay at the start, and the padding minus 529 at the end, as ffmpeg does. Source: the LAME Mp3 Info Tag rev 1 specification, http://gabriel.mp3-tech.org/mp3infotag.html. The tag is after the header (4 bytes), the CRC (2) and the side info (up to 32); the frames, bytes, TOC and quality fields (4, 4, 100 and 4 bytes) are there when their flag bits are set.
 - FLAC (github.com/mewkiz/flac): 4 to 32 bits per sample; channels are summed in int64 before the scale.
 - Ogg Vorbis (github.com/jfreymuth/oggvorbis). oggvorbis v1.0.6 does not check the identification header: a channel count of 0 divides by zero (reader.go:202), and an end page granule below the decoded position cuts a slice at a negative index (reader.go:160). Decode turns a panic in oggvorbis into an error, and refuses a sample rate of 0, which the library also accepts (vorbis/header.go:24). A rate of 0 gave the error "longer than 30 min" for a 1 s file.
+- An MP3 whose sample rate changes between frames is an error. go-mp3 reads any valid frame header, so two joined files of 44.1 kHz and 22.05 kHz gave 3.11 s of samples at 22.05 kHz for 2 s of audio.
 - All decoders mix the channels down to mono by the mean. Integer PCM is in [-1, 1]; float WAV and lossy data can go past it (the MP3 decoder gives values such as -1.0009).
 
 ## Evidence
 
 - Before e2f29c3, the Info frame decoded as 1152 samples of silence, and MP3 notes started about 51 ms late at 44.1 kHz. After it, 9 MP3 variants and 2 real files match ffmpeg with no offset.
 - `decdiff.py` of the local `reference-check` skill: 30 ffmpeg encodings, all sample-exact.
-- Tests: `TestDecodeFFmpeg` (needs ffmpeg), `wav_test.go`, `FuzzDecode`, the golden tests for each format. `TestDecodeBadOggHeaderIsAnError` patches `testdata/sine440-mono.ogg` (1 s, 440 Hz, written by libsndfile).
+- Tests: `TestDecodeFFmpeg` (needs ffmpeg), `wav_test.go`, `FuzzDecode`, the golden tests for each format. `TestDecodeBadOggHeaderIsAnError` patches `testdata/sine440-mono.ogg` (1 s, 440 Hz, written by libsndfile). `TestDecodeMP3WithTwoSampleRatesIsAnError`.
 - The TLA+ model `docs/tla/DecodeOgg.tla` found the rate 0 case and listed the library promises that the loop needs (ADR 0007).
 
 ## Consequences

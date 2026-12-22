@@ -205,3 +205,10 @@ func TestDecodeBadOggHeaderIsAnError(t *testing.T) {
 		}
 	}
 }
+
+func TestDecodeMP3WithTwoSampleRatesIsAnError(t *testing.T) {
+	a, b := encodeMP3(t, synth(refNotes(t), 44100, true), 44100), encodeMP3(t, synth(refNotes(t), 48000, true), 48000)
+	if s, rate, err := Decode(append(a, b...)); err == nil {
+		t.Errorf("44.1 kHz then 48 kHz: %d samples at %d Hz, no error; want an error, not one rate for all samples", len(s), rate)
+	}
+}

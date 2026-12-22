@@ -61,6 +61,9 @@ func decodeMP3(b []byte) ([]float32, int, error) {
 		if n == 0 {
 			continue
 		}
+		if rate != 0 && info.SampleRate != rate {
+			return nil, 0, fmt.Errorf("piezotone: MP3: the sample rate changes from %d Hz to %d Hz", rate, info.SampleRate)
+		}
 		first := rate == 0
 		rate = info.SampleRate
 		if first {
