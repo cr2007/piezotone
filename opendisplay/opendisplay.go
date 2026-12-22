@@ -117,11 +117,11 @@ func shiftIntoRange(notes []Step) ([]Step, []string) {
 		octaves = octavesIntoRange(med)
 	}
 	if octaves != 0 {
-		dir := "up"
+		dir, by := "up", octaves
 		if octaves < 0 {
-			dir = "down"
+			dir, by = "down", -octaves
 		}
-		warns = append(warns, fmt.Sprintf("moved the melody %s by %d octave(s) into 400 to 12000 Hz", dir, abs(octaves)))
+		warns = append(warns, fmt.Sprintf("moved the melody %s by %d octave(s) into 400 to 12000 Hz", dir, by))
 	}
 	// Step 2: Fold each note that is still out of range.
 	folded := 0
@@ -238,9 +238,6 @@ func trimRests(n []Step) []Step {
 	}
 	return n
 }
-
-// abs returns the absolute value of x.
-func abs(x int) int { return max(x, -x) }
 
 // weightedMedianIndex returns the duration-weighted median index of the
 // pitched notes, and reports whether notes has a pitched note.

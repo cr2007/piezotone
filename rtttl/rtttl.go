@@ -71,7 +71,10 @@ func Encode(notes []piezotone.Note, o Options) (string, []string) {
 		}
 	}
 	// Step 3: Move the notes into range and split them into tokens.
-	shift := bestOctaveShift(notes)
+	shift := 0
+	if med, ok := weightedMedianMIDI(notes); ok {
+		shift = octavesIntoRange(med)
+	}
 	if shift != 0 {
 		warns = append(warns, fmt.Sprintf("moved the melody by %+d octave(s) into octaves %d to %d", shift, MinOctave, MaxOctave))
 	}
@@ -176,16 +179,6 @@ func tempoError(notes []piezotone.Note, bpm int) float64 {
 
 // octave returns the RTTTL octave of the MIDI note number midi.
 func octave(midi int) int { return midi/12 - 1 }
-
-// bestOctaveShift returns the whole octaves that move the weighted median
-// note of notes into range, or 0 when notes has no pitched note.
-func bestOctaveShift(notes []piezotone.Note) int {
-	med, ok := weightedMedianMIDI(notes)
-	if !ok {
-		return 0
-	}
-	return octavesIntoRange(med)
-}
 
 const lowestInRange, highestInRange = 12 * (MinOctave + 1), 12*(MaxOctave+2) - 1
 
