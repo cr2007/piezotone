@@ -6,7 +6,6 @@ license texts below (for example, from `go mod download -json` or the module cac
 
 | Module | Version | License | Copyright |
 |--------|---------|---------|-----------|
-| [gitlab.com/gomidi/midi/v2](https://gitlab.com/gomidi/midi) | v2.3.24 | MIT | (c) 2017 Marc Rene Arns |
 | [github.com/tphakala/go-mp3](https://github.com/tphakala/go-mp3) | v0.4.0 | MIT | (c) 2026 Tomi P. Hakala |
 | [github.com/tphakala/simd](https://github.com/tphakala/simd) | v1.16.0 | MIT | (c) 2025 Tomi P. Hakala |
 | [github.com/jfreymuth/oggvorbis](https://github.com/jfreymuth/oggvorbis) | v1.0.6 | MIT | (c) 2016 Johann Freymuth |
