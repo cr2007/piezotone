@@ -562,18 +562,18 @@ func drumOnsets(L grid[float32]) []bool {
 		}
 		cur, prev = prev, cur
 	})
-	lo, hi := slices.Min(env), slices.Max(env)
+	hi := slices.Max(env)
 	pk := make([]bool, n)
-	if hi <= lo {
+	if hi == 0 {
 		return pk
 	}
 	const preMaxFrames, avgFrames, delta, waitFrames = 3, 10, 0.07, 3
 	last := -waitFrames
 	for t := range n {
-		e := (env[t] - lo) / (hi - lo)
+		e := env[t] / hi
 		m, c, ok := 0.0, 0, true
 		for j := max(0, t-avgFrames); j <= min(n-1, t+avgFrames); j++ {
-			m += (env[j] - lo) / (hi - lo)
+			m += env[j] / hi
 			c++
 			if j >= t-preMaxFrames && j <= t && env[j] > env[t] {
 				ok = false
