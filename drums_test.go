@@ -100,7 +100,7 @@ func TestDrumOnsetsPicksPeaksAsLibrosa(t *testing.T) {
 	}
 }
 
-func TestAddDrumsTicksAndStrikes(t *testing.T) {
+func TestAddDrumsTicksInRestsAndStrikesHeldNotes(t *testing.T) {
 	hitsAt := func(n int, frames ...int) []bool {
 		pk := make([]bool, n)
 		for _, f := range frames {

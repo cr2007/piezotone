@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestHarmonicSalienceOfSpecialSpectra(t *testing.T) {
+func TestHarmonicSalienceGivesNoNaNOnSpecialSpectra(t *testing.T) {
 	const n, rate, lo = 16, 16000, 40
 	pulses := func(at map[int]float64) []float64 {
 		x := make([]float64, n)

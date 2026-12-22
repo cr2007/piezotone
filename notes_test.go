@@ -6,21 +6,6 @@ import (
 	"testing"
 )
 
-func TestFixSpikes(t *testing.T) {
-	t.Run("3rd partial of D#4 between D#4 and D4 becomes D#4", func(t *testing.T) {
-		in := []step{{63, 340}, {82, 640}, {Rest, 60}, {62, 250}}
-		if got := fixSpikes(slices.Clone(in)); got[1].midi != 63 {
-			t.Errorf("fixSpikes = %v, want the spike on 63", got)
-		}
-	})
-	t.Run("a leap from a low voice up to the melody stays", func(t *testing.T) {
-		keep := []step{{51, 300}, {63, 300}, {65, 200}}
-		if got := fixSpikes(slices.Clone(keep)); !slices.Equal(got, keep) {
-			t.Errorf("fixSpikes = %v, want %v", got, keep)
-		}
-	})
-}
-
 func labelRuns(runs ...[2]int) []int {
 	var labels []int
 	for _, r := range runs {
@@ -223,11 +208,13 @@ func TestAbsorbScoopsFollowsTheAttackRuleOfADR0003(t *testing.T) {
 	}
 }
 
-func TestFixSpikesNeighbors(t *testing.T) {
+func TestFixSpikesGivesAPartialThePitchOfItsNeighbor(t *testing.T) {
 	for _, c := range []struct {
 		name    string
 		in, out []step
 	}{
+		{"3rd partial of D#4 between D#4 and D4 becomes D#4", []step{{63, 340}, {82, 640}, {Rest, 60}, {62, 250}}, []step{{63, 340}, {63, 640}, {Rest, 60}, {62, 250}}},
+		{"a leap from a low voice up to the melody stays", []step{{51, 300}, {63, 300}, {65, 200}}, []step{{51, 300}, {63, 300}, {65, 200}}},
 		{"a spike after a rest is the 3rd partial of the note before it", []step{{Rest, 100}, {63, 300}, {82, 300}, {62, 300}}, []step{{Rest, 100}, {63, 300}, {63, 300}, {62, 300}}},
 		{"a note exactly 12 above both neighbors is their 2nd partial", []step{{60, 300}, {72, 300}, {60, 300}}, []step{{60, 300}, {60, 300}, {60, 300}}},
 		{"a spike before the first note is the partial of the note after it", []step{{Rest, 200}, {72, 100}, {60, 400}}, []step{{Rest, 200}, {60, 100}, {60, 400}}},
