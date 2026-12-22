@@ -121,10 +121,7 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 	})
 
 	// Step 6: Find the best pitch path through each run of voiced frames.
-	midiPerFrame := make([]int, n)
-	for i := range midiPerFrame {
-		midiPerFrame[i] = Rest
-	}
+	midiPerFrame := slices.Repeat([]int{Rest}, n)
 	for _, run := range voicedRuns(voiced) {
 		for k, c := range viterbi(logSal.sub(run[0], run[1])) {
 			midiPerFrame[run[0]+k] = lo + c
