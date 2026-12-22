@@ -41,7 +41,7 @@ Rules for coding agents and people who change this repository.
 - `TestGolden` compares the CLI output byte for byte. When a change should change the output, check the change, run
   `go test ./cmd/piezotone -run Golden -update` and review the diff. Never update the files to hide a failure.
 - After a change to a parser, run its fuzz test for 60 s with a memory limit. A fuzz input can make a parser allocate gigabytes.
-- After a change to `pitch.go`, `go test -run '^$' -bench FromPCM .` must not get slower.
+- After a change to `pitch.go`, `spectrum.go`, `salience.go`, `notes.go` or `drums.go`, `go test -run '^$' -bench FromPCM .` must not get slower.
 - After a change to a decoder loop or the CLI exit path, run its TLA+ spec in `docs/tla`. After a change to `Fit`, `Encode` or `viterbi`, run `lean docs/lean/Piezotone.lean`. ADR 0007 gives the commands.
 - Remove a test only when it kills no mutant that no other test kills, and no spec or past bug needs it. Keep error-path tests: gremlins has no mutant that deletes a statement, so they kill no mutant.
 

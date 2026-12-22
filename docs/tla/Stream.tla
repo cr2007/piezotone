@@ -1,5 +1,5 @@
 ------------------------------ MODULE Stream ------------------------------
-(* The FromPCM stages of pitch.go as a stream over frames. Frames arrive    *)
+(* The stages of FromPCM (pitch.go) as a stream over frames. Frames arrive  *)
 (* one at a time. Each stage gives the output of frame i, in frame order,   *)
 (* when all frames that this output needs have arrived. need[s] is the      *)
 (* largest number of frames that stage s must hold at one time. A frame is  *)

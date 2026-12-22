@@ -940,11 +940,11 @@ comparison in Go. Column `c` and time `t` are natural numbers; `n` is the number
 (`nc`) and `T` is the last time (`frames.rows - 1`). `e t c` is `frames.row(t)[c]`. -/
 
 /-- Models the current Go code.
-`jumpCostPerSemitone*math.Abs(float64(c-p))` in `viterbi` (`pitch.go`), with an integer `k`. -/
+`jumpCostPerSemitone*math.Abs(float64(c-p))` in `viterbi` (`salience.go`), with an integer `k`. -/
 def jumpCost (k : Int) (c p : Nat) : Int := k * (((c : Int) - (p : Int)).natAbs : Int)
 
 /-- Models the current Go code.
-The inner loop of `viterbi` (`pitch.go`) on the first `m` columns:
+The inner loop of `viterbi` (`salience.go`) on the first `m` columns:
 `best, arg := math.Inf(-1), 0; for p := range m { if s := f(p); s > best { best, arg = s, p } }`.
 It gives `(arg, best)`. The first column always replaces `-Inf`, so the start value `(0, f 0)` gives
 the same result for `m ≥ 1`. The strict `>` keeps the lowest column of a tie. -/
@@ -972,7 +972,7 @@ def viterbiTrace (n : Nat) (k : Int) (e : Nat → Nat → Int) (T cT t : Nat) : 
 termination_by T - t
 
 /-- Models the current Go code.
-`viterbi` in `pitch.go`: `path[T] = slices.Index(score, slices.Max(score))`, the first column
+`viterbi` in `salience.go`: `path[T] = slices.Index(score, slices.Max(score))`, the first column
 with the highest final score (see `viterbiBest_first`), then the back-pointer loop. -/
 def viterbi (n : Nat) (k : Int) (e : Nat → Nat → Int) (T : Nat) : Nat → Nat :=
   viterbiTrace n k e T (viterbiBest (viterbiScore n k e T) n).1
