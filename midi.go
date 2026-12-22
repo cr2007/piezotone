@@ -2,12 +2,12 @@ package piezotone
 
 import (
 	"cmp"
-	"container/heap"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"math"
+	"math/bits"
 	"slices"
 	"sort"
 	"strings"
@@ -85,19 +85,13 @@ func FromMIDI(r io.Reader, o MIDIOptions) ([]Note, error) {
 func skyline(sel []span, times []int64, ms []int) []step {
 	slices.SortStableFunc(sel, func(a, b span) int { return cmp.Compare(a.onTick, b.onTick) })
 	var notes []step
-	held := &heldNotes{sel: sel}
+	var held heldKeys
 	next, last := 0, -1
 	for i, t := range times[:len(times)-1] {
 		for ; next < len(sel) && sel[next].onTick <= t; next++ {
-			heap.Push(held, next)
+			held.add(sel[next].key, int32(next))
 		}
-		for held.Len() > 0 && sel[held.j[0]].offTick <= t {
-			heap.Pop(held)
-		}
-		top := -1
-		if held.Len() > 0 {
-			top = held.j[0]
-		}
+		top := held.top(sel, t)
 		d := ms[i+1] - ms[i]
 		if d == 0 {
 			continue
@@ -116,24 +110,34 @@ func skyline(sel []span, times []int64, ms []int) []step {
 	return notes
 }
 
-type heldNotes struct {
-	sel []span
-	j   []int
+type heldKeys struct {
+	any   [2]uint64
+	byKey [128][]int32
 }
 
-func (h *heldNotes) Len() int      { return len(h.j) }
-func (h *heldNotes) Swap(a, b int) { h.j[a], h.j[b] = h.j[b], h.j[a] }
-func (h *heldNotes) Push(x any)    { h.j = append(h.j, x.(int)) }
-
-func (h *heldNotes) Pop() any {
-	x := h.j[len(h.j)-1]
-	h.j = h.j[:len(h.j)-1]
-	return x
+func (h *heldKeys) add(key int, j int32) {
+	h.byKey[key] = append(h.byKey[key], j)
+	h.any[key>>6] |= 1 << (key & 63)
 }
 
-func (h *heldNotes) Less(a, b int) bool {
-	x, y := h.sel[h.j[a]], h.sel[h.j[b]]
-	return cmp.Or(cmp.Compare(y.key, x.key), cmp.Compare(y.onTick, x.onTick), cmp.Compare(h.j[a], h.j[b])) < 0
+func (h *heldKeys) top(sel []span, t int64) int {
+	for w := len(h.any) - 1; w >= 0; w-- {
+		for h.any[w] != 0 {
+			key := w<<6 + bits.Len64(h.any[w]) - 1
+			held := slices.DeleteFunc(h.byKey[key], func(j int32) bool { return sel[j].offTick <= t })
+			h.byKey[key] = held
+			if len(held) == 0 {
+				h.any[w] &^= 1 << (key & 63)
+				continue
+			}
+			latest := len(held) - 1
+			for latest > 0 && sel[held[latest-1]].onTick == sel[held[len(held)-1]].onTick {
+				latest--
+			}
+			return int(held[latest])
+		}
+	}
+	return -1
 }
 
 type song struct {
