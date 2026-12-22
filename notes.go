@@ -11,6 +11,8 @@ const (
 	scoopMS    = 80
 )
 
+// median returns, for each label, the median of the win labels around it.
+// The window is shorter at the ends.
 func median(labels []int, win int) []int {
 	out := make([]int, len(labels))
 	buf := make([]int, 0, win)
@@ -22,7 +24,11 @@ func median(labels []int, win int) []int {
 	return out
 }
 
+// segment turns frame labels into steps of hopMS per frame. A run shorter
+// than minFrames joins the step before it. A short note at the start joins
+// the next run; a short rest at the start stays.
 func segment(labels []int, minFrames int) []step {
+	// Step 1: Count the frames of each run of equal labels.
 	type seg struct{ label, frames int }
 	var segs []seg
 	for _, l := range labels {
@@ -33,6 +39,7 @@ func segment(labels []int, minFrames int) []step {
 			segs = append(segs, seg{l, 1})
 		}
 	}
+	// Step 2: Join each short run to a neighbor.
 	var out []seg
 	for i, s := range segs {
 		short := s.frames < minFrames
@@ -48,6 +55,7 @@ func segment(labels []int, minFrames int) []step {
 			out = append(out, s)
 		}
 	}
+	// Step 3: Turn the frame counts into milliseconds.
 	var notes []step
 	for _, s := range out {
 		notes = append(notes, step{s.label, s.frames * hopMS})
@@ -55,7 +63,11 @@ func segment(labels []int, minFrames int) []step {
 	return notes
 }
 
+// onsetPeaks marks the note starts in the short log spectrum L. A start
+// is a frame whose spectral flux is the largest within 3 frames, and more
+// than the mean flux of the 21 frames around it by 0.05 of the top flux.
 func onsetPeaks(L grid[float32]) []bool {
+	// Step 1: Sum the rise of each bin from the frame before.
 	n := L.rows
 	f := make([]float64, n)
 	top := 0.0
@@ -70,6 +82,7 @@ func onsetPeaks(L grid[float32]) []bool {
 	if top == 0 {
 		return pk
 	}
+	// Step 2: Mark each flux top that is above the mean around it.
 	const maxFrames, meanFrames, minRise = 3, 10, 0.05
 	for i := range f {
 		m, c, isLocalMax := 0.0, 0, true
@@ -85,6 +98,10 @@ func onsetPeaks(L grid[float32]) []bool {
 	return pk
 }
 
+// snapStarts moves the start of each pitched note back to the nearest
+// onset in pk up to snapBackMS before it. It moves a start only when the
+// step before keeps minF frames, or one frame for a rest. It changes
+// steps in place.
 func snapStarts(steps []step, pk []bool, minF int) []step {
 	f := 0
 	for k := range steps {
@@ -93,6 +110,7 @@ func snapStarts(steps []step, pk []bool, minF int) []step {
 		if k == 0 || steps[k].midi == Rest {
 			continue
 		}
+		// Step 1: Find the nearest onset up to snapBackMS before the start.
 		best := -1
 		for d := -snapBackMS / hopMS; d <= 0; d++ {
 			i := start + d
@@ -104,6 +122,7 @@ func snapStarts(steps []step, pk []bool, minF int) []step {
 		if best < 0 || best == start {
 			continue
 		}
+		// Step 2: Move the start when the step before stays long enough.
 		shift := best - start
 		prev := steps[k-1].ms/hopMS + shift
 		prevKeepsMinNote := prev >= minF
@@ -116,7 +135,12 @@ func snapStarts(steps []step, pk []bool, minF int) []step {
 	return steps
 }
 
+// splitRepeats splits a pitched note of 2*minF frames or more at each
+// new attack of its pitch: a top above splitRise of the rise at its first
+// 6 partials, less the rise between them. Each part keeps minF frames. L
+// is the short log spectrum of audio at rate.
 func splitRepeats(steps []step, L grid[float32], rate, minF int) []step {
+	// Step 1: Define a pitch band in bins and its rise in 20 ms.
 	ss := 2 * L.cols
 	band := func(hz float64) [2]int {
 		return [2]int{int(hz * math.Pow(2, -0.5/12) * float64(ss) / float64(rate)), int(math.Ceil(hz * math.Pow(2, 0.5/12) * float64(ss) / float64(rate)))}
@@ -131,12 +155,14 @@ func splitRepeats(steps []step, L grid[float32], rate, minF int) []step {
 	var out []step
 	f := 0
 	for _, s := range steps {
+		// Step 2: Keep a rest and a short note as they are.
 		k := s.ms / hopMS
 		if s.midi == Rest || k < 2*minF {
 			out = append(out, s)
 			f += k
 			continue
 		}
+		// Step 3: Find the bands at the partials and between them.
 		var parts, mids [][2]int
 		const repeatPartials = 6
 		for h := 1; h <= repeatPartials; h++ {
@@ -146,6 +172,7 @@ func splitRepeats(steps []step, L grid[float32], rate, minF int) []step {
 			}
 			parts, mids = append(parts, p), append(mids, m)
 		}
+		// Step 4: Split the note at each top of the partial rise.
 		pf := func(i int) float64 {
 			v := 0.0
 			for h := range parts {
@@ -166,6 +193,10 @@ func splitRepeats(steps []step, L grid[float32], rate, minF int) []step {
 	return out
 }
 
+// absorbScoops joins each scoop to the next note and returns the new
+// steps. A scoop is a pitched note of scoopMS or less before a pitched
+// note that is within 2 semitones and at least twice as long. It changes
+// the lengths in steps.
 func absorbScoops(steps []step) []step {
 	var out []step
 	for k := 0; k < len(steps); k++ {
@@ -184,7 +215,12 @@ func absorbScoops(steps []step) []step {
 	return out
 }
 
+// fixSpikes gives a note the pitch of a pitched neighbor when the note is
+// 12, 19 or 24 semitones above it, and 12 or more above the other pitched
+// neighbor. Such a note is a partial of the neighbor. The neighbor before
+// wins. It changes steps in place.
 func fixSpikes(steps []step) []step {
+	// Step 1: Find the nearest pitched neighbor on each side.
 	nb := func(i, d int) int {
 		for j := i + d; j >= 0 && j < len(steps); j += d {
 			if steps[j].midi != Rest {
@@ -193,6 +229,7 @@ func fixSpikes(steps []step) []step {
 		}
 		return Rest
 	}
+	// Step 2: Give each spike the pitch of the neighbor it comes from.
 	for i, s := range steps {
 		if s.midi == Rest {
 			continue
@@ -214,4 +251,5 @@ func fixSpikes(steps []step) []step {
 	return steps
 }
 
+// iabs returns the absolute value of x.
 func iabs(x int) int { return max(x, -x) }

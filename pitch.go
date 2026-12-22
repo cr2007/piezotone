@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 )
 
-// PCMOptions tunes FromPCM. Zero values use the defaults in brackets.
+// PCMOptions tunes [FromPCM]. Zero values use the defaults in brackets.
 type PCMOptions struct {
 	MinHz, MaxHz float64 // pitch search range [80, 5000]; notes stop at MIDI 127 (12.5 kHz)
 	Voicing      float64 // a frame whose best pitch is less than this many times the mean is unvoiced [3]
@@ -28,10 +28,11 @@ const hopMS = 10
 // smoothest strong path through the frames (Viterbi). This keeps the melody
 // over a quieter backing chord or bass. It does not work for music in which
 // no one voice is clearly the loudest. When it finds no pitched note, the
-// error is a *NoNotesError. A sample that is NaN or infinite counts as 0.
+// error is a [*NoNotesError]. A sample that is NaN or infinite counts as 0.
 // Audio longer than 30 min, or 30 min of 48 kHz samples at a higher rate, is an error.
 // docs/adr/0003 gives the steps, their sources and the evidence.
 func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
+	// Step 1: Check the input and fill in the default options.
 	const minRateForOneSamplePerHop = 1000 / hopMS
 	if rate < minRateForOneSamplePerHop || rate > 1_000_000 {
 		return nil, fmt.Errorf("piezotone: sample rate %d Hz is not in %d Hz to 1 MHz", rate, minRateForOneSamplePerHop)
@@ -48,6 +49,7 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 		return nil, &NoNotesError{PeakDB: math.Inf(-1), RMSDB: math.Inf(-1), Voicing: o.Voicing}
 	}
 
+	// Step 2: Find the semitone range, the frame size and the frame count.
 	lo := max(1, int(math.Ceil(midiOf(o.MinHz))))
 	hi := min(127, int(math.Floor(midiOf(o.MaxHz))))
 	if lo > hi || MIDIHz(lo) >= float64(rate)/2 {
@@ -55,6 +57,7 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 	}
 	size := largestPow2UpTo(rate / 10)
 	n := (len(samples)*1000 + rate*hopMS - 1) / (rate * hopMS)
+	// Step 3: Set each sample that is NaN or infinite to 0.
 	notFinite := func(v float32) bool { return math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) }
 	if slices.ContainsFunc(samples, notFinite) {
 		samples = slices.Clone(samples)
@@ -65,10 +68,12 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 		}
 	}
 
+	// Step 4: Find the silence floor from the RMS of each frame.
 	rms := frameRMS(samples, n, rate, rate*25/1000)
 	peak := slices.Max(rms)
 	floor := peak * math.Pow(10, o.SilenceDB/20)
 
+	// Step 5: Find the salience of each frame in parallel blocks.
 	nc := hi - lo + 1
 	win := hann(size)
 	nn := &NoNotesError{Seconds: float64(len(samples)) / float64(rate), Frames: n, Voicing: o.Voicing}
@@ -84,6 +89,7 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 		return func(from, to int) {
 			framesVoiced, bestContrast := 0, 0.0
 			for i := from; i < to; i++ {
+				// Step 5.1: Find the salience of each semitone in a loud frame.
 				silent := rms[i] <= floor || peak == 0
 				if silent {
 					continue
@@ -94,6 +100,7 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 				if noPartialInRange {
 					continue
 				}
+				// Step 5.2: Keep the log salience of a voiced frame.
 				bestContrast = max(bestContrast, contrast)
 				if contrast < o.Voicing {
 					continue
@@ -105,6 +112,7 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 					row[c] = math.Log(s/best + 1e-6)
 				}
 			}
+			// Step 5.3: Add the counts of the block to the error.
 			mu.Lock()
 			nn.Voiced += framesVoiced
 			nn.BestContrast = max(nn.BestContrast, bestContrast)
@@ -112,6 +120,7 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 		}
 	})
 
+	// Step 6: Find the best pitch path through each run of voiced frames.
 	midiPerFrame := make([]int, n)
 	for i := range midiPerFrame {
 		midiPerFrame[i] = Rest
@@ -121,6 +130,7 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 			midiPerFrame[run[0]+k] = lo + c
 		}
 	}
+	// Step 7: Cut the frame pitches into notes and fix their starts.
 	minF := max(1, o.MinNoteMS/hopMS)
 	steps := segment(median(midiPerFrame, 5), minF)
 	L := shortLogSpec(samples, n, rate)
@@ -129,9 +139,11 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 	steps = absorbScoops(steps)
 	steps = snapStarts(steps, onsets, minF)
 	steps = fixSpikes(steps)
+	// Step 8: Strike notes again and add ticks on drum hits.
 	if o.Drums {
 		steps = addDrums(steps, drumOnsets(L))
 	}
+	// Step 9: With no pitched note, give the loudness in the error.
 	if !slices.ContainsFunc(steps, func(s step) bool { return s.midi != Rest }) {
 		var e float64
 		for _, v := range samples {
@@ -145,7 +157,7 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 	return timed(steps), nil
 }
 
-// NoNotesError tells why FromPCM found no note.
+// NoNotesError tells why [FromPCM] found no note.
 type NoNotesError struct {
 	Seconds       float64 // length of the audio
 	PeakDB, RMSDB float64 // loudness in dBFS
@@ -155,6 +167,8 @@ type NoNotesError struct {
 	Voicing       float64 // voicing threshold in use
 }
 
+// Error returns the length, loudness, voiced frames and best contrast of
+// the audio in one message.
 func (e *NoNotesError) Error() string {
 	pct := 0.0
 	if e.Frames > 0 {
@@ -164,6 +178,10 @@ func (e *NoNotesError) Error() string {
 		e.Seconds, e.PeakDB, e.RMSDB, pct, e.BestContrast, e.Voicing)
 }
 
+// inBlocks calls a block function on frames 0 to n-1 in blocks of 64
+// frames, on up to GOMAXPROCS goroutines. Each goroutine gets its own
+// block function from worker, so that it can keep its own buffers.
+// inBlocks returns when all blocks are done.
 func inBlocks(n int, worker func() func(from, to int)) {
 	const framesPerBlock = 64
 	var next atomic.Int64
@@ -179,6 +197,8 @@ func inBlocks(n int, worker func() func(from, to int)) {
 	wg.Wait()
 }
 
+// frameRMS returns the RMS of each of the n frames over width samples
+// centered on the frame start. A sample outside the audio counts as 0.
 func frameRMS(samples []float32, n, rate, width int) []float64 {
 	rms := make([]float64, n)
 	for i := range rms {
