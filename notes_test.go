@@ -6,6 +6,21 @@ import (
 	"testing"
 )
 
+func TestFixSpikes(t *testing.T) {
+	t.Run("3rd partial of D#4 between D#4 and D4 becomes D#4", func(t *testing.T) {
+		in := []step{{63, 340}, {82, 640}, {Rest, 60}, {62, 250}}
+		if got := fixSpikes(slices.Clone(in)); got[1].midi != 63 {
+			t.Errorf("fixSpikes = %v, want the spike on 63", got)
+		}
+	})
+	t.Run("a leap from a low voice up to the melody stays", func(t *testing.T) {
+		keep := []step{{51, 300}, {63, 300}, {65, 200}}
+		if got := fixSpikes(slices.Clone(keep)); !slices.Equal(got, keep) {
+			t.Errorf("fixSpikes = %v, want %v", got, keep)
+		}
+	})
+}
+
 func labelRuns(runs ...[2]int) []int {
 	var labels []int
 	for _, r := range runs {
@@ -168,5 +183,58 @@ func TestSplitRepeatsSplitsANoteAtANewAttack(t *testing.T) {
 				t.Errorf("splitRepeats = %v, want %v", got, c.wantSteps)
 			}
 		})
+	}
+}
+
+func TestSplitRepeatsSplitsAtTheTopOfTheRise(t *testing.T) {
+	const rate, ss, frames = 44100, 1024, 41
+	bin := int(math.Round(MIDIHz(69) * ss / rate))
+	for _, c := range []struct {
+		name                string
+		before, at20, after float32
+		want                []step
+	}{
+		{"a step in level rises for two frames and splits at the first", 0, 3, 3, []step{{69, 200}, {69, 200}}},
+		{"a rise that grows for two frames splits where it is largest", 0, 2.5, 4, []step{{69, 210}, {69, 190}}},
+	} {
+		L := newGrid[float32](frames, ss/2)
+		for f := range frames {
+			L.row(f)[bin] = []float32{c.before, c.at20, c.after}[min(2, max(0, f-19))]
+		}
+		if got := splitRepeats([]step{{69, 400}}, L, rate, 6); !slices.Equal(got, c.want) {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestAbsorbScoopsFollowsTheAttackRuleOfADR0003(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		in, out []step
+	}{
+		{"a scoop 2 semitones below a note twice as long joins it", []step{{60, 50}, {62, 100}}, []step{{62, 150}}},
+		{"a short note before a long note 12 semitones away stays", []step{{60, 50}, {72, 400}}, []step{{60, 50}, {72, 400}}},
+		{"a short note before a note less than twice as long stays", []step{{60, 60}, {61, 100}}, []step{{60, 60}, {61, 100}}},
+		{"a short note at the end stays", []step{{60, 400}, {62, 50}}, []step{{60, 400}, {62, 50}}},
+	} {
+		if got := absorbScoops(slices.Clone(c.in)); !slices.Equal(got, c.out) {
+			t.Errorf("%s: absorbScoops(%v) = %v, want %v", c.name, c.in, got, c.out)
+		}
+	}
+}
+
+func TestFixSpikesNeighbors(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		in, out []step
+	}{
+		{"a spike after a rest is the 3rd partial of the note before it", []step{{Rest, 100}, {63, 300}, {82, 300}, {62, 300}}, []step{{Rest, 100}, {63, 300}, {63, 300}, {62, 300}}},
+		{"a note exactly 12 above both neighbors is their 2nd partial", []step{{60, 300}, {72, 300}, {60, 300}}, []step{{60, 300}, {60, 300}, {60, 300}}},
+		{"a spike before the first note is the partial of the note after it", []step{{Rest, 200}, {72, 100}, {60, 400}}, []step{{Rest, 200}, {60, 100}, {60, 400}}},
+		{"when both neighbors explain a spike, the note before it wins", []step{{72, 300}, {84, 300}, {65, 300}}, []step{{72, 300}, {72, 300}, {65, 300}}},
+	} {
+		if got := fixSpikes(slices.Clone(c.in)); !slices.Equal(got, c.out) {
+			t.Errorf("%s: fixSpikes(%v) = %v, want %v", c.name, c.in, got, c.out)
+		}
 	}
 }

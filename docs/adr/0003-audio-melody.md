@@ -41,7 +41,7 @@ Drums (`PCMOptions.Drums`):
 - Speed (7f8ac15): the benchmark (26 s at 44.1 kHz) in 0.28 s, 0.64 s with drums.
 - Frames are independent, so the spectrum of each frame and the short spectra run in blocks of 64 frames on GOMAXPROCS goroutines. Each worker has its own FFT buffers; the voiced count and the best contrast are joined after the workers, so the notes are the same bits (96 reference files, with and without drums). On a 4-core, 8-thread laptop: BenchmarkFromPCM 336 ms to 152 ms, 541 ms to 365 ms with drums (benchstat, n = 10, p < 0.001). CPU time for 20 runs: 6.9 s to 10.6 s with 8 threads, 7.3 s with 2 threads.
 - Drum wait rule (2026-12-22, blind test, 0 to 100): the rule of librosa (more than 30 ms) and the old rule (30 ms or more) rated 0 and 0 (a hidden copy of the old clip 8) on Greensleeves (pop mix), 39 and 24 (copy 13) on Amazing Grace (dense mix). On solo singing all clips rated 0. On these files, drums off rated 85 and 90: `-drums` is for sparse drums, as the CLI help says. The rule does not change the real ringtone.
-- Tests: `pcm_test.go`, `onset_test.go`, `BenchmarkFromPCM`, the golden tests.
+- Tests: `pitch_test.go`, `spectrum_test.go`, `salience_test.go`, `notes_test.go`, `drums_test.go`, `BenchmarkFromPCM`, the golden tests.
 
 ## Consequences
 

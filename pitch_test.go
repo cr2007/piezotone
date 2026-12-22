@@ -3,7 +3,6 @@ package piezotone
 import (
 	"errors"
 	"math"
-	"math/cmplx"
 	"math/rand/v2"
 	"slices"
 	"strconv"
@@ -249,33 +248,6 @@ func TestFromPCMQuietAudioKeepsItsMelody(t *testing.T) {
 	checkTranscription(t, ref, s, 44100)
 }
 
-func TestHarmonicSalienceOfSpecialSpectra(t *testing.T) {
-	const n, rate, lo = 16, 16000, 40
-	pulses := func(at map[int]float64) []float64 {
-		x := make([]float64, n)
-		for i, v := range at {
-			x[i] = v
-		}
-		return x
-	}
-	for _, c := range []struct {
-		name      string
-		frame     []float64
-		wantPitch bool
-	}{
-		{"impulse: a flat spectrum has no peak", pulses(map[int]float64{0: 1}), false},
-		{"a flat top of 3 bins is a peak", pulses(map[int]float64{0: 2, 4: 2, 6: 1}), true},
-		{"pulse train: a bin of 0 next to each peak", pulses(map[int]float64{0: 1, n / 2: 1}), true},
-		{"pulse train with peaks below the 1e-12 log floor", pulses(map[int]float64{0: 1e-13, n / 2: 1e-13}), true},
-	} {
-		mag, sal := make([]float64, n/2), make([]float64, 128-lo)
-		best, contrast := harmonicSalience(newMagFFT(n), c.frame, mag, sal, lo, rate)
-		if math.IsNaN(best) || math.IsNaN(contrast) || (best > 0) != c.wantPitch {
-			t.Errorf("%s: spectrum %v, best %g, contrast %g; want a pitch: %t, and no NaN", c.name, mag, best, contrast, c.wantPitch)
-		}
-	}
-}
-
 func TestFromPCMNoiseGivesNoNotesError(t *testing.T) {
 	rng := rand.New(rand.NewPCG(1, 2))
 	s := make([]float32, 2*44100)
@@ -301,12 +273,6 @@ func TestFromPCMLowVoiceKeepsItsPitch(t *testing.T) {
 	}
 	if _, _, f := fMeasure(low, notes); f < 1 {
 		t.Errorf("FromPCM = %v, want %v", notes, low)
-	}
-}
-
-func TestMIDIHz(t *testing.T) {
-	if MIDIHz(69) != 440 || MIDIHz(81) != 880 || MIDIHz(57) != 220 {
-		t.Error("A4 is not 440 Hz, or an octave is not 2 times the frequency")
 	}
 }
 
@@ -408,28 +374,6 @@ func BenchmarkFromPCM(b *testing.B) {
 	}
 }
 
-func TestMagFFTMatchesDFT(t *testing.T) {
-	rng := rand.New(rand.NewPCG(3, 4))
-	for _, n := range []int{2, 8, 1024} {
-		x := make([]float64, n)
-		for i := range x {
-			x[i] = rng.Float64() - 0.5
-		}
-		mag := make([]float64, n/2)
-		newMagFFT(n).run(x, mag)
-		for k := range mag {
-			var re, im float64
-			for j, v := range x {
-				s, c := math.Sincos(-2 * math.Pi * float64(j*k) / float64(n))
-				re, im = re+v*c, im+v*s
-			}
-			if want := math.Hypot(re, im); math.Abs(mag[k]-want) > 1e-9*max(1, want) {
-				t.Errorf("n %d, bin %d: %g, want %g", n, k, mag[k], want)
-			}
-		}
-	}
-}
-
 func TestFMeasureFindsTheMaximumMatchingAsMirEval(t *testing.T) {
 	ref := []tone{{Rest, 40}, {69, 60}, {69, 100}}
 	est := []Note{
@@ -438,52 +382,6 @@ func TestFMeasureFindsTheMaximumMatchingAsMirEval(t *testing.T) {
 	}
 	if p, r, f := fMeasure(ref, est); f != 1 {
 		t.Errorf("onsets 40 and 100 ms against 0 and 60 ms: P %.2f R %.2f F %.2f, want F 1 (each pair is within 50 ms)", p, r, f)
-	}
-}
-
-func fftByStridedTwiddles(x, twOfDoubleSize []complex128) {
-	n := len(x)
-	for i, j := 1, 0; i < n; i++ {
-		bit := n >> 1
-		for ; j&bit != 0; bit >>= 1 {
-			j ^= bit
-		}
-		j |= bit
-		if i < j {
-			x[i], x[j] = x[j], x[i]
-		}
-	}
-	for size := 2; size <= n; size <<= 1 {
-		step := 2 * n / size
-		for start := 0; start < n; start += size {
-			for k := range size / 2 {
-				a, b := x[start+k], x[start+k+size/2]*twOfDoubleSize[k*step]
-				x[start+k], x[start+k+size/2] = a+b, a-b
-			}
-		}
-	}
-}
-
-func TestFFTMatchesStridedTwiddles(t *testing.T) {
-	rng := rand.New(rand.NewPCG(7, 8))
-	for _, n := range []int{2, 4, 8, 1024, 4096} {
-		f := newMagFFT(n)
-		got := make([]complex128, n/2)
-		for i := range got {
-			got[i] = complex(rng.NormFloat64(), rng.NormFloat64())
-		}
-		want := slices.Clone(got)
-		fft(got, f.swaps, f.stageTw)
-		tw := make([]complex128, n/2)
-		for k := range tw {
-			tw[k] = cmplx.Exp(complex(0, -2*math.Pi*float64(k)/float64(n)))
-		}
-		fftByStridedTwiddles(want, tw)
-		for i := range got {
-			if math.Float64bits(real(got[i])) != math.Float64bits(real(want[i])) || math.Float64bits(imag(got[i])) != math.Float64bits(imag(want[i])) {
-				t.Fatalf("n %d, bin %d: got %v, want %v", n, i, got[i], want[i])
-			}
-		}
 	}
 }
 
@@ -536,54 +434,189 @@ func TestFromPCMMoreThan30MinAt48kHzIsAnError(t *testing.T) {
 	}
 }
 
-func viterbiQuadratic(frames grid[float64]) []int {
-	nc := frames.cols
-	score := slices.Clone(frames.row(0))
-	next := make([]float64, nc)
-	bestPrev := make([]uint8, frames.rows*nc)
-	for t := 1; t < frames.rows; t++ {
-		row := frames.row(t)
-		for c := range nc {
-			best, arg := math.Inf(-1), 0
-			for p := range nc {
-				if s := score[p] - jumpCostPerSemitone*math.Abs(float64(c-p)); s > best {
-					best, arg = s, p
+func voice(tones []tone, rate int, scoop bool) []float32 {
+	var out []float32
+	phase := 0.0
+	for _, n := range tones {
+		k := n.ms * rate / 1000
+		for i := range k {
+			v := 0.0
+			const soundingPercent, scoopSemitones, scoopSeconds = 95, 1.2, 0.07
+			if n.midi != Rest && i < k*soundingPercent/100 {
+				m := n.midi
+				if t := float64(i) / float64(rate); scoop && t < scoopSeconds {
+					m -= scoopSemitones * (1 - t/scoopSeconds)
+				}
+				phase += 2 * math.Pi * 440 * math.Pow(2, (m-69)/12) / float64(rate)
+				for h, a := range []float64{1, 0.5, 0.35, 0.25, 0.15} {
+					v += 0.12 * a * math.Sin(float64(h+1)*phase)
 				}
 			}
-			next[c], bestPrev[t*nc+c] = best+row[c], uint8(arg)
+			out = append(out, float32(v))
 		}
-		score, next = next, score
 	}
-	path := make([]int, frames.rows)
-	path[len(path)-1] = slices.Index(score, slices.Max(score))
-	for t := frames.rows - 1; t > 0; t-- {
-		path[t-1] = int(bestPrev[t*nc+path[t]])
-	}
-	return path
+	return out
 }
 
-func pathScore(g grid[float64], path []int) float64 {
-	s := g.row(0)[path[0]]
-	for i := 1; i < len(path); i++ {
-		s += g.row(i)[path[i]] - jumpCostPerSemitone*math.Abs(float64(path[i]-path[i-1]))
+func clicks(s []float32, rate int, at []float64, amp float64) {
+	rng := rand.New(rand.NewPCG(3, 4))
+	for _, a := range at {
+		i0 := int(a * float64(rate))
+		for j := range rate / 50 {
+			if i0+j < len(s) {
+				s[i0+j] += float32(amp * math.Exp(-float64(j)/float64(rate/200)) * (2*rng.Float64() - 1))
+			}
+		}
 	}
-	return s
 }
 
-func TestViterbiFindsAPathAsGoodAsTheQuadraticSearch(t *testing.T) {
-	r := rand.New(rand.NewPCG(17, 18))
-	for trial := range 3000 {
-		g := newGrid[float64](1+r.IntN(40), 1+r.IntN(80))
-		levels := []int{3, 20, 1 << 20}[trial%3]
-		for i := range g.v {
-			g.v[i] = -float64(r.IntN(levels)) / 8
+func onsetErrors(ref []tone, est []Note) []int {
+	const noMatchMS = 1000
+	var errs []int
+	t := 0
+	for _, r := range ref {
+		if r.midi != Rest {
+			best := noMatchMS
+			for _, e := range est {
+				if e.MIDI != Rest && math.Abs(float64(e.MIDI)-r.midi) <= 0.5 {
+					best = min(best, abs(int(e.Start/time.Millisecond)-t))
+				}
+			}
+			errs = append(errs, best)
 		}
-		got, want := viterbi(g), viterbiQuadratic(g)
-		if d := math.Abs(pathScore(g, got) - pathScore(g, want)); d > 1e-9 {
-			t.Fatalf("trial %d: path score %g, the quadratic search %g", trial, pathScore(g, got), pathScore(g, want))
+		t += r.ms
+	}
+	return errs
+}
+
+func pitched(notes []Note) int {
+	return len(notes) - len(slices.DeleteFunc(slices.Clone(notes), func(n Note) bool { return n.MIDI != Rest }))
+}
+
+func TestFromPCMScoopedNoteStartsAtItsAttack(t *testing.T) {
+	ref := []tone{{Rest, 200}, {67, 450}, {71, 450}, {69, 450}, {67, 600}, {64, 450}, {62, 450}, {67, 700}}
+	notes, err := FromPCM(voice(ref, 44100, true), 44100, PCMOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	errs := onsetErrors(ref, notes)
+	t.Logf("onset errors %v ms\n%v", errs, notes)
+	if slices.Max(errs) > 30 {
+		t.Errorf("onset errors %v ms, want all within 30 ms", errs)
+	}
+}
+
+func TestFromPCMRepeatedNotesWithHiHatsOffBeat(t *testing.T) {
+	b := 545
+	ref := []tone{{Rest, 200}, {72, b}, {72, b}, {79, b}, {79, b}, {81, b}, {81, b}, {79, 2 * b}}
+	s := voice(ref, 44100, false)
+	var hats []float64
+	for t := 0.2 + float64(b)/2000; t < 4.5; t += float64(b) / 1000 {
+		hats = append(hats, t)
+	}
+	clicks(s, 44100, hats, 0.08)
+	notes, err := FromPCM(s, 44100, PCMOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	errs := onsetErrors(ref, notes)
+	t.Logf("onset errors %v ms\n%v", errs, notes)
+	if n := pitched(notes); n != 7 || slices.Max(errs) > 30 {
+		t.Errorf("%d notes with onset errors %v ms, want 7 notes within 30 ms", n, errs)
+	}
+}
+
+func TestFromPCMDrums(t *testing.T) {
+	ref := []tone{{Rest, 200}, {69, 1200}, {Rest, 800}}
+	s := voice(ref, 44100, false)
+	clicks(s, 44100, []float64{0.5, 0.8, 1.1, 1.6, 1.8}, 0.3)
+
+	plain, err := FromPCM(s, 44100, PCMOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := pitched(plain); n != 1 {
+		t.Errorf("without Drums: %d pitched notes, want 1\n%v", n, plain)
+	}
+
+	notes, err := FromPCM(s, 44100, PCMOptions{Drums: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%v", notes)
+	var strikes, ticks []int
+	for _, n := range notes {
+		ms := int(n.Start / time.Millisecond)
+		switch n.MIDI {
+		case 69:
+			strikes = append(strikes, ms)
+		case TickMIDI:
+			ticks = append(ticks, ms)
 		}
-		if noTies := levels == 1<<20; noTies && !slices.Equal(got, want) {
-			t.Fatalf("trial %d, %d x %d grid with no ties: path %v, want %v", trial, g.rows, g.cols, got, want)
+	}
+	near := func(got []int, want []int) bool {
+		if len(got) != len(want) {
+			return false
 		}
+		for i := range got {
+			if abs(got[i]-want[i]) > 30 {
+				return false
+			}
+		}
+		return true
+	}
+	if !near(strikes, []int{200, 500, 800, 1100}) || !near(ticks, []int{1600, 1800}) {
+		t.Errorf("A4 strikes at %v ms (want 200 500 800 1100), ticks at %v ms (want 1600 1800)", strikes, ticks)
+	}
+	checkTimes(t, notes)
+}
+
+func TestFromPCMShortMinNoteWithANoteInTheFirstFrames(t *testing.T) {
+	s := synth([]tone{{Rest, 4}, {69, 1000}}, 44100, true)
+	for _, ms := range []int{10, 20} {
+		notes, err := FromPCM(s, 44100, PCMOptions{MinNoteMS: ms})
+		if err != nil || pitched(notes) == 0 {
+			t.Errorf("min note %d ms: %d pitched notes, %v", ms, pitched(notes), err)
+		}
+	}
+}
+
+func TestFromPCMNoteStartsDoNotDriftAtRatesThatAreNotAMultipleOf100Hz(t *testing.T) {
+	var ref []tone
+	for k := range 20 {
+		ref = append(ref, tone{float64(60 + k), 500}, tone{Rest, 500})
+	}
+	for _, rate := range []int{44100, 22050, 11025, 16000} {
+		notes, err := FromPCM(synth(ref, rate, true), rate, PCMOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if errs := onsetErrors(ref, notes); slices.Max(errs) > 15 {
+			t.Errorf("%d Hz: onset errors %v ms, want all within 15 ms: a frame is 10 ms, not %d samples", rate, errs, rate*hopMS/1000)
+		}
+	}
+}
+
+func TestFrameRMSHearsOnlyTheSamplesAroundTheFrame(t *testing.T) {
+	s := make([]float32, 100)
+	s[30] = 1
+	var hear []int
+	for i, v := range frameRMS(s, 10, 1000, 10) {
+		if v > 0 {
+			hear = append(hear, i)
+		}
+	}
+	if !slices.Equal(hear, []int{3}) {
+		t.Errorf("a click at sample 30, frames every 10 samples, width 10: frames %v hear it, want only frame 3", hear)
+	}
+}
+
+func TestFromPCMFindsANoteAtMinHz(t *testing.T) {
+	notes, err := FromPCM(synth([]tone{{69, 500}}, 44100, false), 44100, PCMOptions{MinHz: MIDIHz(69)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pitched(notes) == 0 || slices.ContainsFunc(notes, func(n Note) bool { return n.MIDI != Rest && n.MIDI != 69 }) {
+		t.Errorf("A4 with MinHz at A4: %v, want only A4: the range includes MinHz", notes)
 	}
 }
