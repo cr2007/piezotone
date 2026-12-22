@@ -102,27 +102,11 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 				for j := range frame {
 					frame[j] = float64(padded[size/2+frameSample(i, rate)+j]) * win[j]
 				}
-				top := spec.run(frame, mag)
-				clear(sal)
-				for j := 1; j < len(mag)-1; j++ {
-					isPeak := mag[j] > mag[j-1] && mag[j] >= mag[j+1]
-					within40dB := mag[j] >= top/100
-					if !isPeak || !within40dB {
-						continue
-					}
-					offset, logAmp := parabolicPeak(math.Log(mag[j-1]+1e-12), math.Log(mag[j]+1e-12), math.Log(mag[j+1]+1e-12))
-					pitch := 69 + 12*math.Log2((float64(j)+offset)*float64(rate)/float64(size)/440)
-					addPartial(sal, lo, pitch, math.Exp(logAmp))
-				}
-				best, sum := 0.0, 0.0
-				for _, v := range sal {
-					best, sum = max(best, v), sum+v
-				}
+				best, contrast := harmonicSalience(spec, frame, mag, sal, lo, rate)
 				noPartialInRange := best == 0
 				if noPartialInRange {
 					continue
 				}
-				contrast := best / (sum / float64(nc))
 				bestContrast = max(bestContrast, contrast)
 				if contrast < o.Voicing {
 					continue
@@ -191,6 +175,29 @@ func (e *NoNotesError) Error() string {
 	}
 	return fmt.Sprintf("piezotone: found no notes in %.1f s of audio: peak %.1f dBFS, RMS %.1f dBFS, %.0f%% voiced frames, best pitch contrast %.1f (voicing %.1f)",
 		e.Seconds, e.PeakDB, e.RMSDB, pct, e.BestContrast, e.Voicing)
+}
+
+func harmonicSalience(spec magFFT, frame, mag, sal []float64, lo, rate int) (best, contrast float64) {
+	top := spec.run(frame, mag)
+	clear(sal)
+	for j := 1; j < len(mag)-1; j++ {
+		isPeak := mag[j] > mag[j-1] && mag[j] >= mag[j+1]
+		within40dB := mag[j] >= top/100
+		if !isPeak || !within40dB {
+			continue
+		}
+		offset, logAmp := parabolicPeak(math.Log(mag[j-1]+1e-12), math.Log(mag[j]+1e-12), math.Log(mag[j+1]+1e-12))
+		pitch := 69 + 12*math.Log2((float64(j)+offset)*float64(rate)/float64(len(frame))/440)
+		addPartial(sal, lo, pitch, math.Exp(logAmp))
+	}
+	sum := 0.0
+	for _, v := range sal {
+		best, sum = max(best, v), sum+v
+	}
+	if best == 0 {
+		return 0, 0
+	}
+	return best, best / (sum / float64(len(sal)))
 }
 
 func voicedRuns(voiced []bool) [][2]int {
