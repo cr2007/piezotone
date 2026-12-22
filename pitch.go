@@ -87,7 +87,7 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 	nc := hi - lo + 1
 	win := hann(size)
 	nn := &NoNotesError{Seconds: float64(len(samples)) / float64(rate), Frames: n, Voicing: o.Voicing}
-	logSal := newGrid(n, nc)
+	logSal := newGrid[float64](n, nc)
 	voiced := make([]bool, n)
 	var mu sync.Mutex
 	plan := newMagFFT(size)
@@ -218,7 +218,7 @@ func voicedRuns(voiced []bool) [][2]int {
 	return runs
 }
 
-func viterbi(frames grid) []int {
+func viterbi(frames grid[float64]) []int {
 	nc := frames.cols
 	score := slices.Clone(frames.row(0))
 	next := make([]float64, nc)
@@ -362,21 +362,21 @@ func segment(labels []int, minFrames, totalMS int) []step {
 	return notes
 }
 
-func shortLogSpec(samples []float32, n, rate int) grid {
+func shortLogSpec(samples []float32, n, rate int) grid[float32] {
 	ss := largestPow2UpTo(rate * 25 / 1000)
 	win := hann(ss)
-	L := newGrid(n, ss/2)
+	L := newGrid[float32](n, ss/2)
 	plan := newMagFFT(ss)
 	inBlocks(n, func() func(from, to int) {
 		spec := plan.withBuffer()
-		frame := make([]float64, ss)
+		frame, mag := make([]float64, ss), make([]float64, ss/2)
 		return func(from, to int) {
 			for i := from; i < to; i++ {
 				windowed(frame, samples, frameSample(i, rate)-ss/2, win)
 				row := L.row(i)
-				spec.run(frame, row)
+				spec.run(frame, mag)
 				for j := range row {
-					row[j] = math.Log1p(100 * row[j] / float64(ss))
+					row[j] = float32(math.Log1p(100 * mag[j] / float64(ss)))
 				}
 			}
 		}
@@ -384,14 +384,14 @@ func shortLogSpec(samples []float32, n, rate int) grid {
 	return L
 }
 
-func onsetPeaks(L grid) []bool {
+func onsetPeaks(L grid[float32]) []bool {
 	n := L.rows
 	f := make([]float64, n)
 	top := 0.0
 	for i := 1; i < n; i++ {
 		cur, prev := L.row(i), L.row(i-1)
 		for j := range cur {
-			f[i] += math.Max(0, cur[j]-prev[j])
+			f[i] += math.Max(0, float64(cur[j])-float64(prev[j]))
 		}
 		top = math.Max(top, f[i])
 	}
@@ -441,7 +441,7 @@ func snapStarts(steps []step, pk []bool, minF int) []step {
 	return steps
 }
 
-func splitRepeats(steps []step, L grid, rate, minF int) []step {
+func splitRepeats(steps []step, L grid[float32], rate, minF int) []step {
 	ss := 2 * L.cols
 	band := func(hz float64) [2]int {
 		return [2]int{int(hz * math.Pow(2, -0.5/12) * float64(ss) / float64(rate)), int(math.Ceil(hz * math.Pow(2, 0.5/12) * float64(ss) / float64(rate)))}
@@ -449,7 +449,7 @@ func splitRepeats(steps []step, L grid, rate, minF int) []step {
 	rise := func(b [2]int, i int) float64 {
 		x, y := 0.0, 0.0
 		for j := b[0]; j <= b[1]; j++ {
-			x, y = math.Max(x, L.v[i*L.cols+j]), math.Max(y, L.v[(i-2)*L.cols+j])
+			x, y = math.Max(x, float64(L.v[i*L.cols+j])), math.Max(y, float64(L.v[(i-2)*L.cols+j]))
 		}
 		return math.Max(0, x-y)
 	}
@@ -533,7 +533,7 @@ func fixSpikes(steps []step) []step {
 	return steps
 }
 
-func drumOnsets(L grid) []bool {
+func drumOnsets(L grid[float32]) []bool {
 	n, nb := L.rows, L.cols
 	const medianHalf, margin = 8, 3
 	env := make([]float64, n)
@@ -547,7 +547,7 @@ func drumOnsets(L grid) []bool {
 			if p+h > 0 {
 				m = p * p / (p*p + margin*margin*h*h)
 			}
-			cur[k] = math.Log1p(math.Expm1(L.v[t*nb+k]) * m)
+			cur[k] = math.Log1p(math.Expm1(float64(L.v[t*nb+k])) * m)
 			if t > 0 {
 				env[t] += math.Max(0, cur[k]-prev[k])
 			}
@@ -612,24 +612,26 @@ func addDrums(steps []step, pk []bool) []step {
 
 func iabs(x int) int { return max(x, -x) }
 
-type grid struct {
-	v          []float64
+type grid[T float32 | float64] struct {
+	v          []T
 	rows, cols int
 }
 
-func newGrid(rows, cols int) grid  { return grid{make([]float64, rows*cols), rows, cols} }
-func (g grid) row(i int) []float64 { return g.v[i*g.cols : (i+1)*g.cols] }
+func newGrid[T float32 | float64](rows, cols int) grid[T] {
+	return grid[T]{make([]T, rows*cols), rows, cols}
+}
+func (g grid[T]) row(i int) []T { return g.v[i*g.cols : (i+1)*g.cols] }
 
-func (g grid) sub(a, b int) grid { return grid{g.v[a*g.cols : b*g.cols], b - a, g.cols} }
+func (g grid[T]) sub(a, b int) grid[T] { return grid[T]{g.v[a*g.cols : b*g.cols], b - a, g.cols} }
 
-func slideMedian(src []float64, cols, count, half int, each func(i int, row []float64)) {
+func slideMedian[T float32 | float64](src []T, cols, count, half int, each func(i int, row []float64)) {
 	w := 2*half + 1
 	buf := make([]float64, cols*w+cols)
 	wins, row := buf[:cols*w], buf[cols*w:]
 	size := 0
 	for j := range min(half, count) {
 		for c := range cols {
-			insertSorted(wins[c*w:c*w+size+1], src[j*cols+c])
+			insertSorted(wins[c*w:c*w+size+1], float64(src[j*cols+c]))
 		}
 		size++
 	}
@@ -639,16 +641,16 @@ func slideMedian(src []float64, cols, count, half int, each func(i int, row []fl
 		switch {
 		case in && out:
 			for c := range cols {
-				replaceSorted(wins[c*w:c*w+size], oldRow[c], newRow[c])
+				replaceSorted(wins[c*w:c*w+size], float64(oldRow[c]), float64(newRow[c]))
 			}
 		case in:
 			for c := range cols {
-				insertSorted(wins[c*w:c*w+size+1], newRow[c])
+				insertSorted(wins[c*w:c*w+size+1], float64(newRow[c]))
 			}
 			size++
 		case out:
 			for c := range cols {
-				removeSorted(wins[c*w:c*w+size], oldRow[c])
+				removeSorted(wins[c*w:c*w+size], float64(oldRow[c]))
 			}
 			size--
 		}
