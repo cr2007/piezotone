@@ -262,7 +262,7 @@ func TestFromMIDIReaderEdgeCases(t *testing.T) {
 	}
 }
 
-func TestFromMIDIBadHeaders(t *testing.T) {
+func TestFromMIDIBadHeaderIsAnError(t *testing.T) {
 	for name, h := range map[string]string{
 		"SMPTE time and no tracks": "MThd\x00\x00\x00\x06\x00\x0000\xe00",
 		"cut division":             "MThd\x00\x00\x00\x06\x00\x0100\x81",
@@ -274,7 +274,7 @@ func TestFromMIDIBadHeaders(t *testing.T) {
 	}
 }
 
-func TestFromMIDIPast2To32Ticks(t *testing.T) {
+func TestFromMIDITrackPast2To32TicksIsAnError(t *testing.T) {
 	const longestSMFDelta = 0x0FFFFFFF
 	var tr smf.Track
 	tr.Add(0, midi.NoteOn(0, 72, 100))
@@ -291,7 +291,7 @@ func TestFromMIDIPast2To32Ticks(t *testing.T) {
 	}
 }
 
-func TestFromMIDITempoWithNoData(t *testing.T) {
+func TestFromMIDITempoWithNoDataIsAnError(t *testing.T) {
 	var tr smf.Track
 	tr.Add(0, midi.NoteOn(0, 72, 100))
 	tr.Add(10, smf.Message{0xFF, 0x51, 0x00})
@@ -304,7 +304,7 @@ func TestFromMIDITempoWithNoData(t *testing.T) {
 	}
 }
 
-func TestFromMIDIRunningStatusAfterMeta(t *testing.T) {
+func TestFromMIDIRunningStatusGoesOnAfterMeta(t *testing.T) {
 	const (
 		c4On, c4OffByRunningStatus = "\x00\x90\x3c\x64", "\x60\x3c\x00"
 		d4On, d4OffByRunningStatus = "\x00\x90\x3e\x64", "\x60\x3e\x00"
@@ -319,7 +319,7 @@ func TestFromMIDIRunningStatusAfterMeta(t *testing.T) {
 	}
 }
 
-func TestFromMIDIHugeEvent(t *testing.T) {
+func TestFromMIDIHugeEventEndsTheFileWithoutAllocating(t *testing.T) {
 	const c4For96Ticks = "\x00\x90\x3c\x64\x60\x3c\x00"
 	for name, bad := range map[string]string{
 		"text event of 2^28-1 bytes":                       "\x00\xff\x01\xff\xff\xff\x7f",
@@ -340,7 +340,7 @@ func TestFromMIDIHugeEvent(t *testing.T) {
 	}
 }
 
-func TestFromMIDIFileEndsInsideLastTrack(t *testing.T) {
+func TestFromMIDIFileEndsInsideLastTrackKeepsTheNotes(t *testing.T) {
 	full := testSMF(t)
 	want, _ := FromMIDI(bytes.NewReader(full), MIDIOptions{Track: -1, Channel: -1})
 	got, err := FromMIDI(bytes.NewReader(full[:len(full)-4]), MIDIOptions{Track: -1, Channel: -1})
@@ -349,7 +349,7 @@ func TestFromMIDIFileEndsInsideLastTrack(t *testing.T) {
 	}
 }
 
-func TestFromMIDINoteWithNoNoteOff(t *testing.T) {
+func TestFromMIDINoteWithNoNoteOffEndsWithItsTrack(t *testing.T) {
 	var tr smf.Track
 	tr.Add(0, midi.NoteOn(0, 72, 100))
 	tr.Add(480, midi.NoteOn(0, 74, 100))
@@ -449,7 +449,7 @@ func TestFromMIDITimesMatchTheTicks(t *testing.T) {
 	}
 }
 
-func TestFromMIDITempoChanges(t *testing.T) {
+func TestFromMIDITimeSumsEachTempo(t *testing.T) {
 	q := func(bpm int) int { return int(math.Round(6e7 / float64(bpm))) }
 	tempo := func(bpm int) smf.Message {
 		v := q(bpm)

@@ -120,15 +120,15 @@ func checkNotes(t *testing.T, file []byte, o MIDIOptions, want string) {
 	}
 }
 
-func TestFromMIDI(t *testing.T) {
+func TestFromMIDIOptions(t *testing.T) {
 	tests := []struct {
 		name string
 		o    MIDIOptions
 		want string
 	}{
 		{"auto picks the lead, the top note of a chord and a repeated note twice", MIDIOptions{Track: -1, Channel: -1}, "79:250 72:250 74:250 R:250 76:500 76:250"},
-		{"track flag", MIDIOptions{Track: 2, Channel: -1}, "48:500 43:500"},
-		{"channel flag", MIDIOptions{Track: -1, Channel: 1}, "48:500 43:500"},
+		{"track 2 takes the notes of track 2 only", MIDIOptions{Track: 2, Channel: -1}, "48:500 43:500"},
+		{"channel 1 takes the notes of channel 1 in all tracks", MIDIOptions{Track: -1, Channel: 1}, "48:500 43:500"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -167,7 +167,7 @@ func TestFromMIDIEdgeCases(t *testing.T) {
 	}
 }
 
-func TestFromMIDIGraceNoteUnder1ms(t *testing.T) {
+func TestFromMIDIGraceNoteUnder1msDoesNotCutTheNote(t *testing.T) {
 	var tr smf.Track
 	tr.Add(0, midi.NoteOn(0, 72, 100))
 	tr.Add(1, midi.NoteOn(0, 79, 100))
@@ -180,7 +180,7 @@ func TestFromMIDIGraceNoteUnder1ms(t *testing.T) {
 	}
 }
 
-func TestFromMIDIAllNotesUnder1ms(t *testing.T) {
+func TestFromMIDIAllNotesUnder1msIsAnError(t *testing.T) {
 	var tr smf.Track
 	tr.Add(0, midi.NoteOn(0, 72, 100))
 	tr.Add(1, midi.NoteOff(0, 72))
@@ -372,7 +372,7 @@ func TestSkylineMatchesScan(t *testing.T) {
 	}
 }
 
-func TestFromMIDIManyHeldNotesOnOneChannelOfAllTracks(t *testing.T) {
+func TestFromMIDIManyHeldNotesTakeUnder300ms(t *testing.T) {
 	var tracks []smf.Track
 	for i := range 160 {
 		var tr smf.Track
