@@ -21,6 +21,6 @@ Rules: ASD-STE100 Simplified Technical English, no em dashes, no emoji. One Conv
    - `go test ./...`, `go vet ./...`, `gofmt -l .`, the golden tests.
    - MIDI reader: the old against new Lakh comparison of the local `reference-check` skill (all files the same).
    - Decoders: `decdiff.py` of `reference-check` (all variants with no length difference and no lag).
-   - `pitch.go`: the 54 recordings of `reference-check` (`scripts/compare/pcm`) and `go test -run '^$' -bench FromPCM -count 8` with benchstat.
+   - `pitch.go`, `spectrum.go`, `salience.go`, `notes.go` and `drums.go`: the 54 recordings of `reference-check` (`scripts/compare/pcm`) and `go test -run '^$' -bench FromPCM -count 8` with benchstat.
    - `testdata/gen.go`: `go run testdata/gen.go` in `cmd/piezotone` must leave `testdata/in` unchanged.
 6. Report the comment lines before and after, the lines added and removed, and the issues to file.
