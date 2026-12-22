@@ -58,7 +58,7 @@ func Decode(b []byte) ([]float32, int, error) {
 func decodeMP3(b []byte) ([]float32, int, error) {
 	// Step 1: Remove the ID3v1 tag at the end.
 	const id3v1Size = 128
-	if hasID3v1 := len(b) >= id3v1Size && string(b[len(b)-id3v1Size:len(b)-id3v1Size+3]) == "TAG"; hasID3v1 {
+	if hasID3v1 := len(b) >= id3v1Size && bytes.HasPrefix(b[len(b)-id3v1Size:], []byte("TAG")); hasID3v1 {
 		b = b[:len(b)-id3v1Size]
 	}
 	// Step 2: Decode each frame and mix it down to mono.
