@@ -5,6 +5,8 @@
 (* BufFrames stands for the 4096 frames of buf. CapPerHz stands for 30 min *)
 (* and LimitRate for 48000 Hz. The order of the checks after a read is the  *)
 (* order of the Go switch. A library panic is recovered: end state badFile. *)
+(* Each read is mixed down at once: s holds mono frames, got holds every  *)
+(* value that the library returned.                                       *)
 EXTENDS Integers, Sequences
 
 CONSTANTS MaxCh, BufFrames, Rates, CapPerHz, LimitRate, Promises
@@ -48,17 +50,16 @@ Open ==
 Panic(why, n) == Stop("panic") /\ panic' = why /\ last' = n
 
 Body(n, err) ==
-    LET s2 == s \o Samples(calls + 1, n)
-    IN
     IF ~BufSliceOK(n) THEN Panic("bufSlice", n) /\ UNCHANGED <<s, got>>
-    ELSE /\ s' = s2
-         /\ got' = s2
-         /\ IF ~DivideOK THEN Panic("divide", n)
-            ELSE IF Len(s2) \div ch > Cap(rate) THEN Stop("tooLong") /\ UNCHANGED <<panic, last>>
-            ELSE IF err = "eof" THEN Stop("ok") /\ UNCHANGED <<panic, last>>
-            ELSE IF err = "other" THEN Stop("libError") /\ UNCHANGED <<panic, last>>
-            ELSE IF n = 0 THEN Stop("noProgress") /\ UNCHANGED <<panic, last>>
-            ELSE UNCHANGED <<pc, result, panic, last>>
+    ELSE IF ~DivideOK THEN Panic("divide", n) /\ UNCHANGED <<s, got>>
+    ELSE LET s2 == s \o Samples(calls + 1, n \div ch)
+         IN /\ s' = s2
+            /\ got' = got \o Samples(calls + 1, n)
+            /\ IF Len(s2) > Cap(rate) THEN Stop("tooLong") /\ UNCHANGED <<panic, last>>
+               ELSE IF err = "eof" THEN Stop("ok") /\ UNCHANGED <<panic, last>>
+               ELSE IF err = "other" THEN Stop("libError") /\ UNCHANGED <<panic, last>>
+               ELSE IF n = 0 THEN Stop("noProgress") /\ UNCHANGED <<panic, last>>
+               ELSE UNCHANGED <<pc, result, panic, last>>
 
 Read ==
     /\ pc = "loop"
@@ -78,10 +79,10 @@ BufSliceInBounds == panic # "bufSlice"
 
 ChannelsNotZero == panic # "divide"
 
-DataKept == result = "ok" => s = got /\ Len(s) % ch = 0
+DataKept == result = "ok" => Len(s) * ch = Len(got)
 
-CapHolds == /\ result = "ok" => Len(s) \div ch <= Cap(rate)
-            /\ result = "tooLong" => Len(s) \div ch > Cap(rate)
+CapHolds == /\ result = "ok" => Len(s) <= Cap(rate)
+            /\ result = "tooLong" => Len(s) > Cap(rate)
 
 RateKnown == result \in {"ok", "tooLong"} => rate > 0
 

@@ -166,12 +166,12 @@ func decodeOgg(b []byte) (s []float32, rate int, err error) {
 	buf := make([]float32, 4096*channels)
 	for {
 		n, err := r.Read(buf)
-		s = append(s, buf[:n]...)
+		s = append(s, mono(buf[:n], channels)...)
 		switch {
-		case tooLong(len(s)/channels, rate):
+		case tooLong(len(s), rate):
 			return nil, 0, errTooLong
 		case err == io.EOF:
-			return mono(s, channels), rate, nil
+			return s, rate, nil
 		case err != nil:
 			return nil, 0, fmt.Errorf("piezotone: Ogg Vorbis: %w", err)
 		case n == 0:
