@@ -2,6 +2,7 @@ package piezotone
 
 import (
 	"cmp"
+	"container/heap"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -84,19 +85,18 @@ func FromMIDI(r io.Reader, o MIDIOptions) ([]Note, error) {
 func skyline(sel []span, times []int64, ms []int) []step {
 	slices.SortStableFunc(sel, func(a, b span) int { return cmp.Compare(a.onTick, b.onTick) })
 	var notes []step
-	var sounding []int
+	held := &heldNotes{sel: sel}
 	next, last := 0, -1
 	for i, t := range times[:len(times)-1] {
 		for ; next < len(sel) && sel[next].onTick <= t; next++ {
-			sounding = append(sounding, next)
+			heap.Push(held, next)
 		}
-		sounding = slices.DeleteFunc(sounding, func(j int) bool { return sel[j].offTick <= t })
+		for held.Len() > 0 && sel[held.j[0]].offTick <= t {
+			heap.Pop(held)
+		}
 		top := -1
-		for _, j := range sounding {
-			sp := sel[j]
-			if above := top < 0 || sp.key > sel[top].key || sp.key == sel[top].key && sp.onTick > sel[top].onTick; above {
-				top = j
-			}
+		if held.Len() > 0 {
+			top = held.j[0]
 		}
 		d := ms[i+1] - ms[i]
 		if d == 0 {
@@ -114,6 +114,26 @@ func skyline(sel []span, times []int64, ms []int) []step {
 		last = top
 	}
 	return notes
+}
+
+type heldNotes struct {
+	sel []span
+	j   []int
+}
+
+func (h *heldNotes) Len() int      { return len(h.j) }
+func (h *heldNotes) Swap(a, b int) { h.j[a], h.j[b] = h.j[b], h.j[a] }
+func (h *heldNotes) Push(x any)    { h.j = append(h.j, x.(int)) }
+
+func (h *heldNotes) Pop() any {
+	x := h.j[len(h.j)-1]
+	h.j = h.j[:len(h.j)-1]
+	return x
+}
+
+func (h *heldNotes) Less(a, b int) bool {
+	x, y := h.sel[h.j[a]], h.sel[h.j[b]]
+	return cmp.Or(cmp.Compare(y.key, x.key), cmp.Compare(y.onTick, x.onTick), cmp.Compare(h.j[a], h.j[b])) < 0
 }
 
 type song struct {

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"gitlab.com/gomidi/midi/v2"
 	"gitlab.com/gomidi/midi/v2/smf"
@@ -503,5 +504,24 @@ func TestFromMIDITimesMatchTheTicks(t *testing.T) {
 	}
 	if checked < 150 {
 		t.Errorf("only %d of 300 files gave notes; the test needs more", checked)
+	}
+}
+
+func TestFromMIDIManyHeldNotesOnOneChannelOfAllTracks(t *testing.T) {
+	var tracks []smf.Track
+	for i := range 160 {
+		var tr smf.Track
+		tr.Add(uint32(i*128), midi.NoteOn(0, 0, 100))
+		for k := 1; k < 128; k++ {
+			tr.Add(1, midi.NoteOn(0, uint8(k), 100))
+		}
+		tr.Close(uint32(100000 - i*128 - 127))
+		tracks = append(tracks, tr)
+	}
+	b := encodeSMF(t, 480, tracks...)
+	start := time.Now()
+	notes, err := FromMIDI(bytes.NewReader(b), MIDIOptions{Track: -1, Channel: 0})
+	if took := time.Since(start); err != nil || took > 300*time.Millisecond {
+		t.Errorf("20480 held notes in a %d KB file: %d notes, %v, in %v; want under 300 ms: the skyline must not scan all held notes at each event", len(b)>>10, len(notes), err, took)
 	}
 }
