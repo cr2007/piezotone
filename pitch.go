@@ -88,8 +88,9 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 	logSal := newGrid(n, nc)
 	voiced := make([]bool, n)
 	var mu sync.Mutex
+	plan := newMagFFT(size)
 	inBlocks(n, func() func(from, to int) {
-		spec := newMagFFT(size)
+		spec := plan.withBuffer()
 		frame := make([]float64, size)
 		mag := make([]float64, size/2)
 		sal := make([]float64, nc)
@@ -273,6 +274,11 @@ func newMagFFT(n int) magFFT {
 	return f
 }
 
+func (f magFFT) withBuffer() magFFT {
+	f.z = make([]complex128, len(f.z))
+	return f
+}
+
 func (f magFFT) run(x, mag []float64) (top float64) {
 	h := len(f.z)
 	for m := range f.z {
@@ -360,8 +366,9 @@ func shortLogSpec(padded []float32, size, n, rate int) grid {
 	ss := largestPow2UpTo(rate * 25 / 1000)
 	win := hann(ss)
 	L := newGrid(n, ss/2)
+	plan := newMagFFT(ss)
 	inBlocks(n, func() func(from, to int) {
-		spec := newMagFFT(ss)
+		spec := plan.withBuffer()
 		frame := make([]float64, ss)
 		return func(from, to int) {
 			for i := from; i < to; i++ {
