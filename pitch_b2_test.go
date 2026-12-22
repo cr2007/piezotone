@@ -80,6 +80,8 @@ func TestDrumOnsetsPicksPeaksAsLibrosa(t *testing.T) {
 		{"a hit in the first frames counts", flat, []drumBlip{{2, 40, 3}}, nil, []int{2}},
 		{"a frame below a bigger frame of the 30 ms before it is no hit (pre_max)", flat, []drumBlip{{20, 30, 6}, {22, 40, 5}, {25, 50, 4}}, nil, []int{20}},
 		{"the mean runs 100 ms after the frame (post_avg): a click 100 ms before a click 10 times as loud is no hit", silent, nil, map[int]float32{20: 0.1, 30: 1}, []int{30}},
+		{"a bigger hit 30 ms after a hit is no hit: librosa waits until n - previous_n > wait", flat, []drumBlip{{20, 40, 3}, {23, 60, 6}}, nil, []int{20}},
+		{"a bigger hit 40 ms after a hit counts", flat, []drumBlip{{20, 40, 3}, {24, 60, 6}}, nil, []int{20, 24}},
 		{"the mask uses the ratio of the two parts, not the level of the band", quietLowLoudHigh, []drumBlip{{20, 10, 6}, {25, 60, 2.6}}, nil, []int{20}},
 	} {
 		L := newGrid[float32](60, 80)

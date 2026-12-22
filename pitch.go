@@ -568,7 +568,7 @@ func drumOnsets(L grid[float32]) []bool {
 		return pk
 	}
 	const preMaxFrames, avgFrames, delta, waitFrames = 3, 10, 0.07, 3
-	last := -waitFrames
+	last := -waitFrames - 1
 	for t := range n {
 		e := env[t] / hi
 		m, c, ok := 0.0, 0, true
@@ -579,7 +579,7 @@ func drumOnsets(L grid[float32]) []bool {
 				ok = false
 			}
 		}
-		if ok && e >= m/float64(c)+delta && t-last >= waitFrames {
+		if ok && e >= m/float64(c)+delta && t-last > waitFrames {
 			pk[t], last = true, t
 		}
 	}

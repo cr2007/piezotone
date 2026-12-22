@@ -30,7 +30,7 @@ Note starts, from a short spectrum (the largest power of two up to 25 ms, 23 ms 
 Drums (`PCMOptions.Drums`):
 
 - A harmonic and percussive split by median filtering (Fitzgerald, DAFx 2010) over 17 frames or 17 bins, with a soft mask of margin 3 and power 2. The medians run on the log spectrum: log1p is monotonic, so the median of the log is the log of the median.
-- The flux of the percussive part is peak-picked as in `librosa.onset.onset_detect`: pre_max 30 ms, pre_avg and post_avg 100 ms, delta 0.07 after normalization, wait 30 ms.
+- The flux of the percussive part is peak-picked as in `librosa.onset.onset_detect`: pre_max 30 ms, pre_avg and post_avg 100 ms, delta 0.07 after normalization, wait 30 ms. As in `librosa.util.peak_pick`, the next hit must come more than the wait after the last one (n - previous_n > wait).
 - A hit inside a held note, more than 80 ms after its start and 60 ms before its end, strikes the note again after `drumStrikeGapMS` of silence. A hit in a rest becomes a `drumTickMS` tick at `TickMIDI`. Short drum blips follow Shiru, "PC Speaker To Eleven" (2019). A blind test preferred this for a ringtone with sparse drums.
 
 ## Evidence
@@ -40,6 +40,7 @@ Drums (`PCMOptions.Drums`):
 - Rejected (2026-12-02, vocadito tuning half): no start snap (benchmark 0.75 to 0.63), snap 40 ms (0.64), scoop join 120 ms, a pitch median of 9.
 - Speed (7f8ac15): the benchmark (26 s at 44.1 kHz) in 0.28 s, 0.64 s with drums.
 - Frames are independent, so the spectrum of each frame and the short spectra run in blocks of 64 frames on GOMAXPROCS goroutines. Each worker has its own FFT buffers; the voiced count and the best contrast are joined after the workers, so the notes are the same bits (96 reference files, with and without drums). On a 4-core, 8-thread laptop: BenchmarkFromPCM 336 ms to 152 ms, 541 ms to 365 ms with drums (benchstat, n = 10, p < 0.001). CPU time for 20 runs: 6.9 s to 10.6 s with 8 threads, 7.3 s with 2 threads.
+- Drum wait rule (2026-12-22, blind test, 0 to 100): the rule of librosa (more than 30 ms) and the old rule (30 ms or more) rated 0 and 0 (a hidden copy of the old clip 8) on Greensleeves (pop mix), 39 and 24 (copy 13) on Amazing Grace (dense mix). On solo singing all clips rated 0. On these files, drums off rated 85 and 90: `-drums` is for sparse drums, as the CLI help says. The rule does not change the real ringtone.
 - Tests: `pcm_test.go`, `onset_test.go`, `BenchmarkFromPCM`, the golden tests.
 
 ## Consequences
