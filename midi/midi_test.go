@@ -46,6 +46,8 @@ func TestWriteRoundTrip(t *testing.T) {
 	}
 }
 
+// gomidiWrite writes notes with gomidi by the rules of [Write]. It is the
+// reference for Write.
 func gomidiWrite(w io.Writer, notes []piezotone.Note) error {
 	var tr smf.Track
 	tr.Add(0, smf.MetaTempo(60))

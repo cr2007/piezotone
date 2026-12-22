@@ -11,6 +11,7 @@ import (
 )
 
 func TestFromMIDIReaderEdgeCases(t *testing.T) {
+	// Step 1: Build the input files.
 	const (
 		c4For96Ticks = "\x00\x90\x3c\x64\x60\x80\x3c\x00"
 		endOfTrack   = "\x00\xff\x2f\x00"
@@ -50,6 +51,7 @@ func TestFromMIDIReaderEdgeCases(t *testing.T) {
 	tempoNearNoteOff.Close(0)
 	twoChannels := oneTrack("\x00\x90\x3c\x64\x60\x80\x3c\x00" + "\x00\x91\x48\x64\x60\x81\x48\x00" + "\x00\x91\x4a\x64\x60\x81\x4a\x00" + endOfTrack)
 
+	// Step 2: Check the notes or the error of each file.
 	for _, tc := range []struct {
 		name string
 		file []byte

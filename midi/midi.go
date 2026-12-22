@@ -8,9 +8,10 @@ import (
 	"github.com/cr2007/piezotone"
 )
 
-// Write writes notes on channel 0 at velocity 100. The file has 1000 ticks
-// per quarter note at 60 BPM, so one tick is one millisecond. Source:
-// Standard MIDI Files 1.0 (MIDI Manufacturers Association, 1996).
+// Write writes notes on channel 0 at velocity 100. A [piezotone.Rest] or
+// a key outside 0 to 127 is silence. The file has 1000 ticks per quarter
+// note at 60 BPM, so one tick is one millisecond. Source: Standard MIDI
+// Files 1.0 (MIDI Manufacturers Association, 1996).
 func Write(w io.Writer, notes []piezotone.Note) error {
 	const tempo60BPM = "\x00\xff\x51\x03\x0f\x42\x40"
 	trk := []byte(tempo60BPM)
@@ -32,6 +33,7 @@ func Write(w io.Writer, notes []piezotone.Note) error {
 	return err
 }
 
+// appendVLQ appends v to b as a MIDI variable-length quantity.
 func appendVLQ(b []byte, v uint32) []byte {
 	var tmp [5]byte
 	i := len(tmp) - 1

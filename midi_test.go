@@ -18,6 +18,8 @@ import (
 	"gitlab.com/gomidi/midi/v2/smf"
 )
 
+// testSMF returns a MIDI file of 480 ticks per quarter note with 4 tracks:
+// tempo, a lead on channel 0, bass on channel 1 and drums.
 func testSMF(t *testing.T) []byte {
 	t.Helper()
 	var tempo, lead, bass, drums smf.Track
@@ -51,6 +53,7 @@ func testSMF(t *testing.T) []byte {
 	return encodeSMF(t, 480, tempo, lead, bass, drums)
 }
 
+// encodeSMF returns tracks as a MIDI file of ppq ticks per quarter note.
 func encodeSMF(t testing.TB, ppq uint16, tracks ...smf.Track) []byte {
 	t.Helper()
 	s := smf.New()
@@ -67,6 +70,7 @@ func encodeSMF(t testing.TB, ppq uint16, tracks ...smf.Track) []byte {
 	return b.Bytes()
 }
 
+// short returns notes as text: key:ms, or R:ms for a rest.
 func short(notes []Note) string {
 	var b strings.Builder
 	for i, n := range notes {
@@ -252,6 +256,9 @@ func TestFromMIDITempoChanges(t *testing.T) {
 	}
 }
 
+// partTrack returns a track of n notes of 100 ticks on channel ch. The
+// keys go up from low in 5 steps and start again. With chord, each note
+// is a major triad. A name that is not empty becomes the track name.
 func partTrack(name string, ch uint8, n int, low uint8, chord bool) smf.Track {
 	var tr smf.Track
 	if name != "" {
@@ -367,10 +374,13 @@ func TestFromMIDINoteWithNoNoteOff(t *testing.T) {
 	}
 }
 
+// skylineByScan is the reference for skyline: at each tick, it scans all
+// notes for the highest one that sounds.
 func skylineByScan(sel []span, times []int64, ms []int) []step {
 	var notes []step
 	last := -1
 	for i, t := range times[:len(times)-1] {
+		// Step 1: Scan all notes for the highest one that sounds.
 		top := -1
 		for j, sp := range sel {
 			sounds := sp.onTick <= t && t < sp.offTick
@@ -379,6 +389,7 @@ func skylineByScan(sel []span, times []int64, ms []int) []step {
 				top = j
 			}
 		}
+		// Step 2: Extend the last step, or add a note or a rest.
 		d := ms[i+1] - ms[i]
 		if d == 0 {
 			continue
@@ -426,6 +437,7 @@ func TestFromMIDIMetaEventsDoNotChangeTheNotes(t *testing.T) {
 	const text, endOfTrack = "\x00\xff\x01\x00", "\x00\xff\x2f\x00"
 	r := rand.New(rand.NewPCG(7, 8))
 	for trial := range 200 {
+		// Step 1: Build one track with text events and one without.
 		var plain, withMeta strings.Builder
 		status := byte(0)
 		for range 2 + r.IntN(20) {
@@ -444,6 +456,7 @@ func TestFromMIDIMetaEventsDoNotChangeTheNotes(t *testing.T) {
 			plain.Write(ev)
 			withMeta.Write(ev)
 		}
+		// Step 2: Compare the notes and errors of the two files.
 		oneTrack := func(trk string) string {
 			return "MThd\x00\x00\x00\x06\x00\x00\x00\x01\x00\x60MTrk" + string(binary.BigEndian.AppendUint32(nil, uint32(len(trk)))) + trk
 		}
@@ -467,6 +480,7 @@ func TestFromMIDITimesMatchTheTicks(t *testing.T) {
 		return string(b)
 	}
 	for trial := range 300 {
+		// Step 1: Build random notes and gaps and their lengths at 120 BPM.
 		var trk strings.Builder
 		var want []string
 		var ticks uint64
@@ -494,6 +508,7 @@ func TestFromMIDITimesMatchTheTicks(t *testing.T) {
 			want = append(want, fmt.Sprintf("%d:%d", 60+k, ms(ticks+uint64(length))-ms(ticks)))
 			ticks += uint64(length)
 		}
+		// Step 2: Compare the notes of FromMIDI with the lengths.
 		smf := "MThd\x00\x00\x00\x06\x00\x00\x00\x01\x00" + string(rune(ppq)) + "MTrk" + string(binary.BigEndian.AppendUint32(nil, uint32(trk.Len()+len(endOfTrack)))) + trk.String() + endOfTrack
 		notes, err := FromMIDI(strings.NewReader(smf), MIDIOptions{Track: -1, Channel: -1})
 		if err == nil {
@@ -503,6 +518,7 @@ func TestFromMIDITimesMatchTheTicks(t *testing.T) {
 			t.Fatalf("trial %d: FromMIDI = %s, want %s at 120 BPM, or an error", trial, short(notes), strings.Join(want, " "))
 		}
 	}
+	// Step 3: Check that enough files gave notes.
 	if checked < 150 {
 		t.Errorf("only %d of 300 files gave notes; the test needs more", checked)
 	}
@@ -535,6 +551,7 @@ func TestFromMIDILaterTempoAtTheSameTickWins(t *testing.T) {
 			tick int64
 			bpm  float64
 		}
+		// Step 1: Build two tracks of random tempo events.
 		var changes []change
 		var tracks []smf.Track
 		for range 2 {
@@ -550,6 +567,7 @@ func TestFromMIDILaterTempoAtTheSameTickWins(t *testing.T) {
 			tr.Close(0)
 			tracks = append(tracks, tr)
 		}
+		// Step 2: Find the note lengths; the later event wins at a tick.
 		slices.SortStableFunc(changes, func(a, b change) int { return cmp.Compare(a.tick, b.tick) })
 		var lead smf.Track
 		var want []int
@@ -570,6 +588,7 @@ func TestFromMIDILaterTempoAtTheSameTickWins(t *testing.T) {
 			want = append(want, int(math.Round(msAt(int64(k+1)*ppq))-math.Round(msAt(int64(k)*ppq))))
 		}
 		lead.Close(0)
+		// Step 3: Compare the notes of FromMIDI with the lengths.
 		notes, err := FromMIDI(bytes.NewReader(encodeSMF(t, ppq, append(tracks, lead)...)), MIDIOptions{Track: 2, Channel: 0})
 		sameWithin1ms := err == nil && len(notes) == len(want)
 		for i := 0; sameWithin1ms && i < len(want); i++ {

@@ -11,6 +11,9 @@ import (
 	"time"
 )
 
+// A song is what [readSMF] reads from a file: the notes, the track names
+// by track, the tempo map and the ticks per quarter note. long is the
+// first track that reaches 2^32 ticks, or -1.
 type song struct {
 	spans  []span
 	names  map[int]string
@@ -19,20 +22,29 @@ type song struct {
 	long   int
 }
 
+// A tempo is one tempo event: its tick, its time in microseconds, and the
+// tempo from that tick on.
 type tempo struct {
 	tick, us int64
 	bpm      float64
 }
 
+// tempos is the tempo map of a song, sorted by tick.
 type tempos []tempo
 
+// at returns the index of the last tempo event at or before tick, or -1
+// when there is none.
 func (t tempos) at(tick int64) int {
 	return sort.Search(len(t), func(i int) bool { return t[i].tick > tick }) - 1
 }
 
 var errMIDIEnd = errors.New("the file ends inside a track chunk")
 
+// readSMF reads the standard MIDI file b by the rules of gomidi v2.3.24
+// smf.ReadFrom, with the repairs that docs/adr/0002 gives. It returns an
+// error for a bad header or a file that ends inside a track chunk.
 func readSMF(b []byte) (*song, error) {
+	// Step 1: Check the header chunk.
 	var h [14]byte
 	copy(h[:], b)
 	hasHeaderChunk := len(b) >= 13 && string(h[:4]) == "MThd" && binary.BigEndian.Uint32(h[4:]) == 6
@@ -48,6 +60,7 @@ func readSMF(b []byte) (*song, error) {
 	}
 	s := &song{names: map[int]string{}, tpq: cmp.Or(div, 960), long: -1}
 	ntracks := int(binary.BigEndian.Uint16(h[10:]))
+	// Step 2: Set up the read state.
 	var (
 		pos        = min(14, len(b))
 		end        = pos
@@ -74,7 +87,9 @@ func readSMF(b []byte) (*song, error) {
 		s.endTrack(first, trAbs)
 		return s.finish(), nil
 	}
+	// Step 3: Read events until the file ends.
 	for {
+		// Step 3.1: At the end of a chunk, start the next chunk.
 		if pos >= end {
 			if pos == len(b) {
 				return stop()
@@ -106,6 +121,7 @@ func readSMF(b []byte) (*song, error) {
 			continue
 		}
 
+		// Step 3.2: Read the delta time and the status byte.
 		delta, ok := vlq()
 		if !ok && !trackCut {
 			return nil, errMIDIEnd
@@ -118,6 +134,7 @@ func readSMF(b []byte) (*song, error) {
 		}
 		c := b[pos]
 		pos++
+		// Step 3.3: Read the data of the event.
 		var st, d1, typ byte
 		var n uint32
 		var data []byte
@@ -163,12 +180,14 @@ func readSMF(b []byte) (*song, error) {
 			}
 		}
 
+		// Step 3.4: Skip the events of tracks past the header count.
 		if int(tr) > ntracks-1 {
 			continue
 		}
 		if tr < 0 {
 			return nil, errors.New("more than 32767 track chunks")
 		}
+		// Step 3.5: Close the track at its end-of-track event.
 		if c == 0xFF && typ == 0x2F {
 			if !closed {
 				closed = true
@@ -178,6 +197,7 @@ func readSMF(b []byte) (*song, error) {
 			abs = 0
 			continue
 		}
+		// Step 3.6: Add the delta time and keep tempo events.
 		abs += int64(delta)
 		if c == 0xFF && typ == 0x51 {
 			s.tempos = append(s.tempos, tempo{tick: abs, bpm: tempoBPM(n, data)})
@@ -187,6 +207,7 @@ func readSMF(b []byte) (*song, error) {
 		}
 		trAbs += int64(delta)
 		s.checkLength(int(tr), trAbs)
+		// Step 3.7: Keep track names, note starts and note ends.
 		ch, key := st&0x0F, d1&0x7F
 		switch {
 		case c == 0xFF && typ == 0x03:
@@ -206,12 +227,16 @@ func readSMF(b []byte) (*song, error) {
 	}
 }
 
+// checkLength sets s.long to track when ticks reaches 2^32 and no track
+// did before.
 func (s *song) checkLength(track int, ticks int64) {
 	if ticks > math.MaxUint32 && s.long < 0 {
 		s.long = track
 	}
 }
 
+// endTrack ends at ticks each note from index first on that has no note
+// off.
 func (s *song) endTrack(first int, ticks int64) {
 	for i := first; i < len(s.spans); i++ {
 		if s.spans[i].offTick < 0 {
@@ -220,6 +245,9 @@ func (s *song) endTrack(first int, ticks int64) {
 	}
 }
 
+// finish sorts the tempo events by tick, gives each its time in
+// microseconds and returns s. At equal ticks, the later event in the file
+// wins.
 func (s *song) finish() *song {
 	slices.SortStableFunc(s.tempos, func(a, b tempo) int { return cmp.Compare(a.tick, b.tick) })
 	var lastTick, lastUS int64
@@ -239,6 +267,8 @@ func (s *song) finish() *song {
 	return s
 }
 
+// timeAt returns the time of tick in microseconds by the tempo map. The
+// tempo is 120 BPM before the first tempo event.
 func (s *song) timeAt(tick int64) int64 {
 	p := s.tempos.at(tick - 1)
 	if p < 0 {
@@ -247,10 +277,15 @@ func (s *song) timeAt(tick int64) int64 {
 	return s.tempos[p].us + s.ticksUS(s.tempos[p].bpm, tick-s.tempos[p].tick)
 }
 
+// ticksUS returns the length of ticks at bpm in microseconds. It wraps
+// ticks to 32 bits and rounds as gomidi MetricTicks.Duration does.
 func (s *song) ticksUS(bpm float64, ticks int64) int64 {
 	return time.Duration(int64(math.Round(60000000000 * float64(uint32(ticks)) / (bpm * float64(s.tpq))))).Microseconds()
 }
 
+// tempoBPM returns the tempo in BPM of a tempo event with n data bytes.
+// As gomidi does, it reads the 3 bytes after the first length byte, with
+// zeros after short data. It returns 0 when n is 0.
 func tempoBPM(n uint32, data []byte) float64 {
 	if n == 0 {
 		return 0

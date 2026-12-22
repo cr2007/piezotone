@@ -15,18 +15,23 @@ import (
 	"gitlab.com/gomidi/midi/v2/smf"
 )
 
+// readWithGomidi reads b with gomidi after the repairs of checkTracks. It
+// returns the notes and track names that readSMF must give, and the gomidi
+// file for its tempo map.
 func readWithGomidi(b []byte) (spans []span, names map[int]string, s *smf.SMF, err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			err = fmt.Errorf("bad file: %v", p)
 		}
 	}()
+	// Step 1: Read the repaired file with gomidi.
 	if s, err = smf.ReadFrom(bytes.NewReader(checkTracks(b))); err != nil {
 		return nil, nil, nil, err
 	}
 	if _, ok := s.TimeFormat.(smf.MetricTicks); !ok {
 		return nil, nil, nil, errors.New("SMPTE time")
 	}
+	// Step 2: Collect the notes and the name of each track.
 	names = map[int]string{}
 	for ti, tr := range s.Tracks {
 		var abs int64
@@ -61,6 +66,7 @@ func readWithGomidi(b []byte) (spans []span, names map[int]string, s *smf.SMF, e
 }
 
 func FuzzReadSMF(f *testing.F) {
+	// Step 1: Add the test file, cut copies and odd events as seeds.
 	s := testSMF(&testing.T{})
 	f.Add(s)
 	f.Add(s[:len(s)/2])
@@ -78,6 +84,7 @@ func FuzzReadSMF(f *testing.F) {
 	f.Add(encodeSMF(&testing.T{}, 0, tr, tr))
 	f.Add([]byte("MThd\x00\x00\x00\x06\x00\x00\x00\x01\x00\x60MTrk\x00\x00\x00\x0b\x00\x90\x3c\x64\x00\xff\x05\x01x\x60\x3c\x00"))
 	f.Add([]byte("MThd\x00\x00\x00\x06\x00\x01\x00\x02\x00\x60XXXX\x00\x00\x00\x01\x00MTrk\x00\x00\x00\x04\x00\x90\x3c\x64MTrk\x00\x00\x00\x03\x60\x3c\x00MTrk\x01"))
+	// Step 2: Compare the errors, notes, names and times of both readers.
 	f.Fuzz(func(t *testing.T, b []byte) {
 		spans, names, old, oldErr := readWithGomidi(b)
 		s, err := readSMF(b)
@@ -103,6 +110,11 @@ func FuzzReadSMF(f *testing.F) {
 	})
 }
 
+// checkTracks returns b with the repairs of readSMF made in the bytes, so
+// that gomidi reads it as readSMF does. Running status after a meta or
+// sysex event gets the last status byte of its track. A track that the
+// file cuts gets the length that is left. An event that claims more bytes
+// than the file has ends the file.
 func checkTracks(b []byte) []byte {
 	if len(b) < 14 || string(b[:4]) != "MThd" || binary.BigEndian.Uint32(b[4:]) != 6 {
 		return b
@@ -128,6 +140,10 @@ func checkTracks(b []byte) []byte {
 	return append(out, b[pos:]...)
 }
 
+// walkTrack copies the events of the track chunk from pos to end. It
+// returns them with the repaired status bytes, the position after them,
+// and cut when an event claims more bytes than the file has. status is
+// the running status, which goes on across tracks.
 func walkTrack(b []byte, pos, end int, status *byte) (trk []byte, next int, cut bool) {
 	vlq := func() (v uint32, ok bool) {
 		for pos < len(b) {
@@ -146,12 +162,14 @@ func walkTrack(b []byte, pos, end int, status *byte) (trk []byte, next int, cut 
 		}
 		return 2
 	}
+	// Step 1: Copy the events up to the end of the chunk.
 	var trackStatus byte
 	for pos < end {
 		j := pos
 		if _, deltaOK := vlq(); !deltaOK || pos == len(b) {
 			break
 		}
+		// Step 1.1: Skip the event; add a lost track status byte.
 		c := b[pos]
 		pos++
 		switch {

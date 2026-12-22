@@ -11,8 +11,10 @@ import (
 	"strings"
 )
 
+// drumChannel is General MIDI channel 10, counted from 0.
 const drumChannel = 9
 
+// maxMIDIMS is the latest event time that [FromMIDI] accepts: 24 h in ms.
 const maxMIDIMS = 24 * 3600 * 1000
 
 // MIDIOptions picks the notes to play. A value of -1 means "any". When both
@@ -22,6 +24,8 @@ type MIDIOptions struct {
 	Channel int // 0 to 15
 }
 
+// A span is one note of a MIDI file. An offTick of -1 means that no
+// note off has ended it yet.
 type span struct {
 	track, ch, key  int
 	onTick, offTick int64
@@ -30,9 +34,11 @@ type span struct {
 type noteKey struct{ ch, key uint8 }
 
 // FromMIDI reads a standard MIDI file and returns one voice: when notes
-// overlap, the highest note sounds (the skyline rule). docs/adr/0002 gives
-// the rules of the MIDI reader.
+// overlap, the highest note sounds (the skyline rule). o selects the
+// track and channel; see [MIDIOptions]. docs/adr/0002 gives the rules of
+// the MIDI reader.
 func FromMIDI(r io.Reader, o MIDIOptions) ([]Note, error) {
+	// Step 1: Read and parse the file.
 	b, err := io.ReadAll(r)
 	if err != nil {
 		return nil, fmt.Errorf("piezotone: read MIDI: %w", err)
@@ -44,6 +50,7 @@ func FromMIDI(r io.Reader, o MIDIOptions) ([]Note, error) {
 	if s.long >= 0 {
 		return nil, fmt.Errorf("piezotone: MIDI track %d is longer than 2^32 ticks", s.long)
 	}
+	// Step 2: Select the notes of the track and channel.
 	if o.Track < 0 && o.Channel < 0 {
 		o.Track, o.Channel = pick(s.spans, s.names)
 	}
@@ -60,6 +67,7 @@ func FromMIDI(r io.Reader, o MIDIOptions) ([]Note, error) {
 		return nil, fmt.Errorf("piezotone: no notes in MIDI track %d, channel %d (-1 is any)", o.Track, o.Channel)
 	}
 
+	// Step 3: Give each start and end tick a time in whole ms.
 	var times []int64
 	for _, sp := range sel {
 		times = append(times, sp.onTick, sp.offTick)
@@ -75,6 +83,7 @@ func FromMIDI(r io.Reader, o MIDIOptions) ([]Note, error) {
 			return nil, errors.New("piezotone: the MIDI tempo events give times that are negative, go back or pass 24 h")
 		}
 	}
+	// Step 4: Keep the highest note at each time.
 	notes := skyline(sel, times, ms)
 	if len(notes) == 0 {
 		return nil, errors.New("piezotone: all MIDI notes are shorter than 1 ms")
@@ -82,20 +91,29 @@ func FromMIDI(r io.Reader, o MIDIOptions) ([]Note, error) {
 	return timed(notes), nil
 }
 
+// skyline returns the melody of sel: from each tick of times to the next,
+// the highest sounding key, or a rest. ms gives the time of each tick.
+// The same note or rest over several ticks gives one step, and a step of
+// 0 ms is dropped. skyline sorts sel by start tick.
 func skyline(sel []span, times []int64, ms []int) []step {
+	// Step 1: Sort the notes by start tick.
 	slices.SortStableFunc(sel, func(a, b span) int { return cmp.Compare(a.onTick, b.onTick) })
 	var notes []step
 	var held heldKeys
 	next, last := 0, -1
+	// Step 2: Walk the ticks in time order.
 	for i, t := range times[:len(times)-1] {
+		// Step 2.1: Hold the notes that start at this tick.
 		for ; next < len(sel) && sel[next].onTick <= t; next++ {
 			held.add(sel[next].key, int32(next))
 		}
+		// Step 2.2: Find the highest note; skip a step of 0 ms.
 		top := held.top(sel, t)
 		d := ms[i+1] - ms[i]
 		if d == 0 {
 			continue
 		}
+		// Step 2.3: Extend the last step, or add a note or a rest.
 		if len(notes) > 0 && top == last {
 			notes[len(notes)-1].ms += d
 			continue
@@ -110,16 +128,22 @@ func skyline(sel []span, times []int64, ms []int) []step {
 	return notes
 }
 
+// heldKeys holds the notes that have started, as indexes into sel, by
+// key. Bit k of any is set while byKey[k] may hold a note.
 type heldKeys struct {
 	any   [2]uint64
 	byKey [128][]int32
 }
 
+// add holds note j at key.
 func (h *heldKeys) add(key int, j int32) {
 	h.byKey[key] = append(h.byKey[key], j)
 	h.any[key>>6] |= 1 << (key & 63)
 }
 
+// top returns the index in sel of the highest note that sounds at tick
+// t, or -1 when no note sounds. At equal keys, the note that started
+// last wins. top drops the notes that ended at or before t.
 func (h *heldKeys) top(sel []span, t int64) int {
 	for w := len(h.any) - 1; w >= 0; w-- {
 		for h.any[w] != 0 {
@@ -140,13 +164,22 @@ func (h *heldKeys) top(sel []span, t int64) int {
 	return -1
 }
 
+// leadWords are the parts of a track name that mark a lead part.
 var leadWords = []string{"vocal", "voice", "melody", "lead", "sing", "vox"}
 
+// A part is one track and channel of a MIDI file.
 type part struct{ track, ch int }
 
+// pick returns the track and channel of the tune by the first rule
+// that a part meets: a lead name, a high single line, not drums, any part.
+// The part with the most notes wins; at a tie, the lower track and
+// channel. It returns -1, -1 when there are no notes. docs/adr/0001
+// gives the rules.
 func pick(spans []span, names map[int]string) (track, ch int) {
+	// Step 1: Sort the notes by track and channel.
 	byPart := slices.Clone(spans)
 	slices.SortFunc(byPart, func(a, b span) int { return cmp.Or(cmp.Compare(a.track, b.track), cmp.Compare(a.ch, b.ch)) })
+	// Step 2: Define the rules, from strongest to weakest.
 	notDrums := func(p part, _ []span) bool { return p.ch != drumChannel }
 	namedLead := func(p part, s []span) bool {
 		name := strings.ToLower(names[p.track])
@@ -157,6 +190,7 @@ func pick(spans []span, names map[int]string) (track, ch int) {
 		return notDrums(p, s) && len(s) >= 20 && monophony(s) >= 0.9 && meanKey(s) >= 60
 	}
 	anyPart := func(part, []span) bool { return true }
+	// Step 3: Return the largest part that meets the first rule met.
 	for _, rule := range []func(part, []span) bool{namedLead, highSingleLine, notDrums, anyPart} {
 		best, n := part{-1, -1}, 0
 		for rest := byPart; len(rest) > 0; {
@@ -178,16 +212,20 @@ func pick(spans []span, names map[int]string) (track, ch int) {
 	return -1, -1
 }
 
+// monophony returns the share of the sounding time of s in which only one
+// note sounds, from 0 to 1. It returns 0 when no note has a length.
 func monophony(s []span) float64 {
 	type edge struct {
 		at int64
 		d  int
 	}
+	// Step 1: List the start and end of each note in time order.
 	ev := make([]edge, 0, 2*len(s))
 	for _, sp := range s {
 		ev = append(ev, edge{sp.onTick, 1}, edge{sp.offTick, -1})
 	}
 	slices.SortFunc(ev, func(a, b edge) int { return cmp.Compare(a.at, b.at) })
+	// Step 2: Add up the time with one note and with any note.
 	var one, some int64
 	n := 0
 	for i, e := range ev {
@@ -205,6 +243,7 @@ func monophony(s []span) float64 {
 	return float64(one) / float64(some)
 }
 
+// meanKey returns the mean key of the notes in s.
 func meanKey(s []span) float64 {
 	sum := 0
 	for _, sp := range s {

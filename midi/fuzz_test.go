@@ -12,6 +12,7 @@ import (
 func FuzzWriteRoundTrip(f *testing.F) {
 	f.Add([]byte{69, 0, 200, 128, 0, 50, 69, 0, 7})
 	f.Fuzz(func(t *testing.T, b []byte) {
+		// Step 1: Turn each 3 bytes into a note of 1 ms or more.
 		var in []piezotone.Note
 		for ; len(b) >= 3; b = b[3:] {
 			m := int(b[0] % 129)
@@ -22,10 +23,12 @@ func FuzzWriteRoundTrip(f *testing.F) {
 				in = append(in, piezotone.Note{MIDI: m, Duration: time.Duration(ms) * time.Millisecond})
 			}
 		}
+		// Step 2: Write the notes.
 		var w bytes.Buffer
 		if err := Write(&w, in); err != nil {
 			t.Fatal(err)
 		}
+		// Step 3: Drop the outer rests and join the rests that touch.
 		for len(in) > 0 && in[0].MIDI == piezotone.Rest {
 			in = in[1:]
 		}
@@ -43,6 +46,7 @@ func FuzzWriteRoundTrip(f *testing.F) {
 			}
 			at += n.Duration
 		}
+		// Step 4: Read the file back and compare.
 		got, err := piezotone.FromMIDI(&w, piezotone.MIDIOptions{Track: -1, Channel: -1})
 		if len(wantRestsJoined) == 0 {
 			if err == nil {
