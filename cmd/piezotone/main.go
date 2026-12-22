@@ -51,10 +51,14 @@ const hint = `Speech, noise and drums have no stable pitch.
 For a rough pitch, try -voicing 2.5 to 2.
 A piezo plays square-wave tones only.`
 
+// main runs the command with the process arguments and exits with its status.
 func main() { os.Exit(cli(os.Args[1:], os.Stdout, os.Stderr)) }
 
 var errFlagPrinted = errors.New("the flag package printed the error")
 
+// cli runs the command and returns its exit status: 0 for success or help,
+// 2 for an error. It prints the error to stderr, and a hint when the input
+// gives no notes.
 func cli(args []string, stdout, stderr io.Writer) int {
 	err := run(args, stdout, stderr)
 	switch {
@@ -70,7 +74,10 @@ func cli(args []string, stdout, stderr io.Writer) int {
 	return 2
 }
 
+// run reads one MIDI or audio file and writes its melody in the -format to
+// stdout or to the -o file. It prints the warnings to stderr.
 func run(args []string, stdout, stderr io.Writer) error {
+	// Step 1: Parse the flags and check the arguments.
 	fs := flag.NewFlagSet("piezotone", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() { fmt.Fprint(stderr, usage); fs.PrintDefaults() }
@@ -94,6 +101,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if !knownFormat {
 		return fmt.Errorf("unknown format %q; use opendisplay, rtttl or midi", *format)
 	}
+	// Step 2: Read the file and find its notes.
 	data, err := os.ReadFile(fs.Arg(0))
 	if err != nil {
 		return err
@@ -111,7 +119,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-
+	// Step 3: Write the notes in the output format.
 	var out bytes.Buffer
 	var warns []string
 	switch *format {
@@ -136,6 +144,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	case "midi":
 		err = midi.Write(&out, notes)
 	}
+	// Step 4: Print the warnings, then write the output.
 	for _, w := range warns {
 		fmt.Fprintln(stderr, "piezotone:", w)
 	}
