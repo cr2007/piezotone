@@ -45,5 +45,6 @@ Drums (`PCMOptions.Drums`):
 ## Consequences
 
 - It does not work for music in which no one voice is clearly the loudest.
+- FromPCM keeps the salience grid (float64) and the short spectrum (float32) for the whole input. It cannot stream: the TLA+ spec `Stream` shows that 5 stages need values of the whole input or of a whole voiced run (ADR 0007). On 29 min at 44.1 kHz the CLI peaks at 1.04 GiB.
 - FromPCM uses up to GOMAXPROCS threads. A caller that wants less CPU time sets GOMAXPROCS: with 2, the CPU time grows 4% and the wall time drops 38%.
 - A change to a rule needs the local `melody-check` skill (benchmark and a real file) and, for a change people hear, a blind listening test.
