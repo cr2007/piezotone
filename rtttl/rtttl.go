@@ -84,11 +84,10 @@ func Encode(notes []piezotone.Note, o Options) (string, []string) {
 		m := n.MIDI
 		if m != piezotone.Rest {
 			m += 12 * shift
-			f := m + 12*octavesIntoRange(m)
-			if f != m {
+			if fold := octavesIntoRange(m); fold != 0 {
+				m += 12 * fold
 				folded++
 			}
-			m = f
 		}
 		for _, l := range lengths(n.Duration, bpm) {
 			toks = append(toks, token{m, l.dur, l.dot})

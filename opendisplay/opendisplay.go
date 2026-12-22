@@ -129,9 +129,8 @@ func shiftIntoRange(notes []Step) ([]Step, []string) {
 	for _, n := range notes {
 		if !n.Rest {
 			n.Index += indexesPerOctave * octaves
-			shifted := n.Index
-			n.Index += indexesPerOctave * octavesIntoRange(n.Index)
-			if n.Index != shifted {
+			if fold := octavesIntoRange(n.Index); fold != 0 {
+				n.Index += indexesPerOctave * fold
 				folded++
 			}
 		}
