@@ -191,7 +191,7 @@ func TestSlideMedianMatchesInsertDelete(t *testing.T) {
 					src[i] = float64(rng.IntN(levels)) / 7
 				}
 				got, want := make([]float64, len(src)), make([]float64, len(src))
-				slideMedian(got, src, cols, count, 8)
+				slideMedian(src, cols, count, 8, func(i int, row []float64) { copy(got[i*cols:], row) })
 				for c := range min(cols, len(src)) {
 					slideMedianByInsertDelete(want[c:], src[c:], cols, count, 8)
 				}

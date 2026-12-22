@@ -539,14 +539,13 @@ func fixSpikes(steps []step) []step {
 func drumOnsets(L grid) []bool {
 	n, nb := L.rows, L.cols
 	const medianHalf, margin = 8, 3
-	harmonicPart := newGrid(n, nb)
-	slideMedian(harmonicPart.v, L.v, nb, n, medianHalf)
 	env := make([]float64, n)
 	percussivePart, cur, prev := make([]float64, nb), make([]float64, nb), make([]float64, nb)
-	for t := range n {
-		slideMedian(percussivePart, L.row(t), 1, nb, medianHalf)
+	keepPercussive := func(k int, m []float64) { percussivePart[k] = m[0] }
+	slideMedian(L.v, nb, n, medianHalf, func(t int, harmonicPart []float64) {
+		slideMedian(L.row(t), 1, nb, medianHalf, keepPercussive)
 		for k := range nb {
-			h, p := math.Expm1(harmonicPart.v[t*nb+k]), math.Expm1(percussivePart[k])
+			h, p := math.Expm1(harmonicPart[k]), math.Expm1(percussivePart[k])
 			m := 0.0
 			if p+h > 0 {
 				m = p * p / (p*p + margin*margin*h*h)
@@ -557,7 +556,7 @@ func drumOnsets(L grid) []bool {
 			}
 		}
 		cur, prev = prev, cur
-	}
+	})
 	lo, hi := slices.Min(env), slices.Max(env)
 	pk := make([]bool, n)
 	if hi <= lo {
@@ -626,9 +625,10 @@ func (g grid) row(i int) []float64 { return g.v[i*g.cols : (i+1)*g.cols] }
 
 func (g grid) sub(a, b int) grid { return grid{g.v[a*g.cols : b*g.cols], b - a, g.cols} }
 
-func slideMedian(dst, src []float64, cols, count, half int) {
+func slideMedian(src []float64, cols, count, half int, each func(i int, row []float64)) {
 	w := 2*half + 1
-	wins := make([]float64, cols*w)
+	buf := make([]float64, cols*w+cols)
+	wins, row := buf[:cols*w], buf[cols*w:]
 	size := 0
 	for j := range min(half, count) {
 		for c := range cols {
@@ -655,10 +655,10 @@ func slideMedian(dst, src []float64, cols, count, half int) {
 			}
 			size--
 		}
-		row := dst[i*cols:][:cols]
 		for c := range cols {
 			row[c] = wins[c*w+size/2]
 		}
+		each(i, row)
 	}
 }
 
