@@ -16,7 +16,7 @@ Pitch, per 10 ms frame (`hopMS`):
 - Salience (Salamon and Gomez, IEEE TASLP 20(6), 2012; harmonic summation, Klapuri, ISMIR 2006): each local maximum within 40 dB of the highest peak is a partial. Parabolic interpolation on the log magnitude gives its exact frequency and amplitude. It adds to each semitone of which it can be partial h (h = 1 to `partials`), weighted by `partialDecay`^(h-1) and by cos^2 of the distance in semitones, up to one semitone.
 - A frame is silent when its RMS over 25 ms is more than `SilenceDB` below the loudest frame. It is unvoiced when the best salience is less than `Voicing` times the mean. A frame with no partial in range has contrast 0, not 0/0.
 - Viterbi over each run of voiced frames: the path with the largest summed log salience minus `jumpCostPerSemitone` per semitone of change. The back pointers are uint8: there are at most 127 candidates.
-- A median of 5 frames removes one-frame glitches. A segment shorter than `MinNoteMS` joins the segment before it. A short note at the start joins the next segment; a short rest at the start stays. The last segment gets the tail of the audio that the frames do not cover.
+- A median of 5 frames removes one-frame glitches. A segment shorter than `MinNoteMS` joins the segment before it. A short note at the start joins the next segment; a short rest at the start stays. The frames cover the whole audio: the frame count rounds up, so the melody can end up to 9 ms after the audio.
 - Notes stop at MIDI 127 and output semitones only. Quarter tones lower the error in cents but sound wrong.
 
 Note starts, from a short spectrum (the largest power of two up to 25 ms, 23 ms at 44.1 kHz), log(1 + 100|X|/size):

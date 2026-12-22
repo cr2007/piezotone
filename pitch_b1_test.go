@@ -35,7 +35,7 @@ func TestSegmentJoinsSegmentsShorterThanMinNote(t *testing.T) {
 		{"a melody of one short note keeps the note", labelRuns([2]int{69, 2}), []step{{69, 20}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := segment(c.labels, 6, hopMS*len(c.labels)); !slices.Equal(got, c.want) {
+			if got := segment(c.labels, 6); !slices.Equal(got, c.want) {
 				t.Errorf("segment = %v, want %v", got, c.want)
 			}
 		})

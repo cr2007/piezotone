@@ -137,7 +137,7 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 		}
 	}
 	minF := max(1, o.MinNoteMS/hopMS)
-	steps := segment(median(midiPerFrame, 5), minF, len(samples)*1000/rate)
+	steps := segment(median(midiPerFrame, 5), minF)
 	L := shortLogSpec(samples, n, rate)
 	onsets := onsetPeaks(L)
 	steps = splitRepeats(steps, L, rate, minF)
@@ -337,7 +337,7 @@ func median(labels []int, win int) []int {
 	return out
 }
 
-func segment(labels []int, minFrames, totalMS int) []step {
+func segment(labels []int, minFrames int) []step {
 	type seg struct{ label, frames int }
 	var segs []seg
 	for _, l := range labels {
@@ -364,14 +364,8 @@ func segment(labels []int, minFrames, totalMS int) []step {
 		}
 	}
 	var notes []step
-	used := 0
 	for _, s := range out {
-		ms := s.frames * hopMS
-		notes = append(notes, step{s.label, ms})
-		used += ms
-	}
-	if tailMS := totalMS - used; len(notes) > 0 && tailMS > 0 {
-		notes[len(notes)-1].ms += tailMS
+		notes = append(notes, step{s.label, s.frames * hopMS})
 	}
 	return notes
 }
