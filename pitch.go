@@ -222,17 +222,29 @@ func viterbi(frames grid[float64]) []int {
 	nc := frames.cols
 	score := slices.Clone(frames.row(0))
 	next := make([]float64, nc)
+	left, right := make([]int, nc), make([]int, nc)
 	bestPrev := make([]uint8, frames.rows*nc)
+	jump := func(c, p int) float64 { return score[p] - jumpCostPerSemitone*math.Abs(float64(c-p)) }
 	for t := 1; t < frames.rows; t++ {
 		row := frames.row(t)
 		for c := range nc {
-			best, arg := math.Inf(-1), 0
-			for p := range nc {
-				if s := score[p] - jumpCostPerSemitone*math.Abs(float64(c-p)); s > best {
-					best, arg = s, p
-				}
+			left[c] = c
+			if c > 0 && jump(c, left[c-1]) >= jump(c, c) {
+				left[c] = left[c-1]
 			}
-			next[c], bestPrev[t*nc+c] = best+row[c], uint8(arg)
+		}
+		for c := nc - 1; c >= 0; c-- {
+			right[c] = c
+			if c < nc-1 && jump(c, right[c+1]) > jump(c, c) {
+				right[c] = right[c+1]
+			}
+		}
+		for c := range nc {
+			arg := left[c]
+			if jump(c, right[c]) > jump(c, arg) {
+				arg = right[c]
+			}
+			next[c], bestPrev[t*nc+c] = jump(c, arg)+row[c], uint8(arg)
 		}
 		score, next = next, score
 	}

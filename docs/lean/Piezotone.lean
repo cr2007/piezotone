@@ -1079,4 +1079,303 @@ theorem viterbi_optimal (n : Nat) (k : Int) (e : Nat → Nat → Int) (T : Nat) 
   have h2 := hb.2.2 (σ T) (hσ T (Nat.le_refl T))
   omega
 
+/-! ## 6. Viterbi in three linear passes (planned Go code)
+
+The planned `viterbi` replaces the inner search over all previous columns with three passes:
+`left[c]` (forward), `right[c]` (backward) and one compare. The theorems below prove that in
+exact integer arithmetic the three passes give the same back pointer and the same DP value as
+the old loop, for every `nc ≥ 1`, every column, every integer `k` and every score.
+
+The proof uses one fact that float64 can break: in exact arithmetic
+`jump(c, p) = jump(c - 1, p) - k` for all `p < c` (and `jump(c, p) = jump(c + 1, p) - k` for all
+`p > c`). So the best `p < c` for column `c` is the best `p < c` for column `c - 1`, and the
+forward pass can reuse `left[c - 1]`. With float64 rounding, the two sides of this equation can
+differ in the last bit, so on a near-tie the reused index can differ from the index that the old
+loop finds. -/
+
+/-- Models the planned Go code. `jump(c, p) = score[p] - jumpCostPerSemitone*math.Abs(float64(c-p))`
+in the planned `viterbi`, with an integer `k`. -/
+def viterbiJump (k : Int) (score : Nat → Int) (c p : Nat) : Int := score p - jumpCost k c p
+
+/-- Models the planned Go code. The forward pass:
+`left[c] = c; if c > 0 && jump(c, left[c-1]) >= jump(c, c) { left[c] = left[c-1] }`. -/
+def viterbiLeft (j : Nat → Nat → Int) : Nat → Nat
+  | 0 => 0
+  | c + 1 => if j (c + 1) (viterbiLeft j c) ≥ j (c + 1) (c + 1) then viterbiLeft j c else c + 1
+
+/-- Models the planned Go code. The backward pass:
+`right[c] = c; if c < nc-1 && jump(c, right[c+1]) > jump(c, c) { right[c] = right[c+1] }`. -/
+def viterbiRight (j : Nat → Nat → Int) (nc c : Nat) : Nat :=
+  if c + 1 < nc then
+    if j c (viterbiRight j nc (c + 1)) > j c c then viterbiRight j nc (c + 1) else c
+  else c
+termination_by nc - c
+
+/-- Models the planned Go code. `arg := left[c]; if jump(c, right[c]) > jump(c, arg) { arg = right[c] }`. -/
+def viterbiArg3 (j : Nat → Nat → Int) (nc c : Nat) : Nat :=
+  if j c (viterbiRight j nc c) > j c (viterbiLeft j c) then viterbiRight j nc c else viterbiLeft j c
+
+/-- Proof helper, not Go code. `a` is the smallest index below `n` that reaches the largest `f p`. -/
+def IsFirstMax (f : Nat → Int) (n a : Nat) : Prop :=
+  a < n ∧ (∀ p, p < n → f p ≤ f a) ∧ (∀ p, p < a → f p < f a)
+
+theorem jumpCost_succ_left (k : Int) (c p : Nat) (h : p ≤ c) :
+    jumpCost k (c + 1) p = jumpCost k c p + k := by
+  unfold jumpCost
+  have : ((((c + 1 : Nat) : Int) - (p : Int)).natAbs : Int) = (((c : Int) - (p : Int)).natAbs : Int) + 1 := by
+    omega
+  rw [this, Int.mul_add, Int.mul_one]
+
+theorem jumpCost_succ_right (k : Int) (c p : Nat) (h : c + 1 ≤ p) :
+    jumpCost k c p = jumpCost k (c + 1) p + k := by
+  unfold jumpCost
+  have : (((c : Int) - (p : Int)).natAbs : Int) = ((((c + 1 : Nat) : Int) - (p : Int)).natAbs : Int) + 1 := by
+    omega
+  rw [this, Int.mul_add, Int.mul_one]
+
+/-- The exact-arithmetic fact: moving the column by one changes every jump from the other side by
+the same `k`. Float64 rounding can break it. -/
+theorem viterbiJump_shift (k : Int) (score : Nat → Int) :
+    (∀ c p, p ≤ c → viterbiJump k score (c + 1) p = viterbiJump k score c p - k) ∧
+      (∀ c p, c + 1 ≤ p → viterbiJump k score c p = viterbiJump k score (c + 1) p - k) := by
+  refine ⟨fun c p h => ?_, fun c p h => ?_⟩
+  · unfold viterbiJump
+    rw [jumpCost_succ_left k c p h]
+    omega
+  · unfold viterbiJump
+    rw [jumpCost_succ_right k c p h]
+    omega
+
+/-- The forward pass gives the smallest index in `[0, c]` that reaches the largest jump. -/
+theorem viterbiLeft_spec (j : Nat → Nat → Int) (k : Int)
+    (hs : ∀ c p, p ≤ c → j (c + 1) p = j c p - k) (c : Nat) :
+    viterbiLeft j c ≤ c ∧ (∀ p, p ≤ c → j c p ≤ j c (viterbiLeft j c)) ∧
+      (∀ p, p < viterbiLeft j c → j c p < j c (viterbiLeft j c)) := by
+  induction c with
+  | zero =>
+    refine ⟨Nat.le_refl 0, fun p hp => ?_, fun p hp => ?_⟩
+    · have : p = 0 := by omega
+      subst this
+      exact Int.le_refl _
+    · simp [viterbiLeft] at hp
+  | succ c ih =>
+    obtain ⟨hl, hb, hf⟩ := ih
+    have hL := hs c (viterbiLeft j c) hl
+    simp only [viterbiLeft]
+    split
+    · rename_i hge
+      refine ⟨by omega, fun p hp => ?_, fun p hp => ?_⟩
+      · rcases Nat.lt_or_ge p (c + 1) with hp' | hp'
+        · have := hs c p (by omega)
+          have := hb p (by omega)
+          omega
+        · have : p = c + 1 := by omega
+          subst this
+          omega
+      · have := hs c p (by omega)
+        have := hf p hp
+        omega
+    · rename_i hlt
+      refine ⟨Nat.le_refl _, fun p hp => ?_, fun p hp => ?_⟩
+      · rcases Nat.lt_or_ge p (c + 1) with hp' | hp'
+        · have := hs c p (by omega)
+          have := hb p (by omega)
+          omega
+        · have : p = c + 1 := by omega
+          subst this
+          exact Int.le_refl _
+      · have := hs c p (by omega)
+        have := hb p (by omega)
+        omega
+
+/-- The backward pass gives the smallest index in `[c, nc)` that reaches the largest jump. -/
+theorem viterbiRight_spec (j : Nat → Nat → Int) (k : Int)
+    (hs : ∀ c p, c + 1 ≤ p → j c p = j (c + 1) p - k) (nc c : Nat) (hc : c < nc) :
+    c ≤ viterbiRight j nc c ∧ viterbiRight j nc c < nc ∧
+      (∀ p, c ≤ p → p < nc → j c p ≤ j c (viterbiRight j nc c)) ∧
+      (∀ p, c ≤ p → p < viterbiRight j nc c → j c p < j c (viterbiRight j nc c)) := by
+  rw [viterbiRight]
+  split
+  · rename_i hnext
+    obtain ⟨hr1, hr2, hb, hf⟩ := viterbiRight_spec j k hs nc (c + 1) hnext
+    have hR := hs c (viterbiRight j nc (c + 1)) hr1
+    split
+    · rename_i hgt
+      refine ⟨by omega, hr2, fun p hp1 hp2 => ?_, fun p hp1 hp2 => ?_⟩
+      · rcases Nat.lt_or_ge c p with hp' | hp'
+        · have := hs c p (by omega)
+          have := hb p (by omega) hp2
+          omega
+        · have : p = c := by omega
+          subst this
+          omega
+      · rcases Nat.lt_or_ge c p with hp' | hp'
+        · have := hs c p (by omega)
+          have := hf p (by omega) hp2
+          omega
+        · have : p = c := by omega
+          subst this
+          omega
+    · rename_i hle
+      refine ⟨Nat.le_refl c, hc, fun p hp1 hp2 => ?_, fun p hp1 hp2 => by omega⟩
+      rcases Nat.lt_or_ge c p with hp' | hp'
+      · have := hs c p (by omega)
+        have := hb p (by omega) hp2
+        omega
+      · have : p = c := by omega
+        subst this
+        exact Int.le_refl _
+  · refine ⟨Nat.le_refl c, hc, fun p hp1 hp2 => ?_, fun p hp1 hp2 => by omega⟩
+    have : p = c := by omega
+    subst this
+    exact Int.le_refl _
+termination_by nc - c
+
+/-- The three passes give the smallest index below `nc` that reaches the largest jump. It needs
+only the shift fact, so it holds for every integer `k`. -/
+theorem viterbiArg3_isFirstMax (j : Nat → Nat → Int) (k : Int)
+    (hl : ∀ c p, p ≤ c → j (c + 1) p = j c p - k) (hr : ∀ c p, c + 1 ≤ p → j c p = j (c + 1) p - k)
+    (nc c : Nat) (hc : c < nc) : IsFirstMax (j c) nc (viterbiArg3 j nc c) := by
+  obtain ⟨l1, lb, lf⟩ := viterbiLeft_spec j k hl c
+  obtain ⟨r1, r2, rb, rf⟩ := viterbiRight_spec j k hr nc c hc
+  unfold viterbiArg3
+  split
+  · rename_i hgt
+    refine ⟨r2, fun p hp => ?_, fun p hp => ?_⟩
+    · rcases Nat.lt_or_ge p c with hp' | hp'
+      · have := lb p (by omega)
+        omega
+      · exact rb p hp' hp
+    · rcases Nat.lt_or_ge p c with hp' | hp'
+      · have := lb p (by omega)
+        omega
+      · exact rf p hp' hp
+  · rename_i hle
+    refine ⟨by omega, fun p hp => ?_, lf⟩
+    rcases Nat.lt_or_ge c p with hp' | hp'
+    · have := rb p (by omega) hp
+      omega
+    · exact lb p hp'
+
+theorem isFirstMax_unique (f g : Nat → Int) (n a b : Nat) (hfg : ∀ p, p < n → f p = g p)
+    (ha : IsFirstMax f n a) (hb : IsFirstMax g n b) : a = b := by
+  obtain ⟨ha1, ha2, ha3⟩ := ha
+  obtain ⟨hb1, hb2, hb3⟩ := hb
+  rcases Nat.lt_trichotomy a b with h | h | h
+  · have := hb3 a h
+    have := ha2 b hb1
+    have := hfg a ha1
+    have := hfg b hb1
+    omega
+  · exact h
+  · have := ha3 b h
+    have := hb2 a ha1
+    have := hfg a ha1
+    have := hfg b hb1
+    omega
+
+theorem viterbiBest_isFirstMax (f : Nat → Int) (n : Nat) (hn : 1 ≤ n) :
+    IsFirstMax f n (viterbiBest f n).1 := by
+  obtain ⟨h1, h2, h3⟩ := viterbiBest_spec f n
+  refine ⟨by omega, fun p hp => h1 ▸ h3 p hp, fun p hp => h1 ▸ viterbiBest_first f n p hp⟩
+
+/-- Theorem 6a. For every `nc ≥ 1`, every column `c < nc`, every integer `k` and every score, the
+three passes give the same back pointer as the old loop: the smallest `p` with the largest
+`jump(c, p)`. -/
+theorem viterbiArg3_eq_viterbiBest (k : Int) (score : Nat → Int) (nc c : Nat) (hn : 1 ≤ nc)
+    (hc : c < nc) :
+    viterbiArg3 (viterbiJump k score) nc c = (viterbiBest (viterbiJump k score c) nc).1 :=
+  isFirstMax_unique _ _ nc _ _ (fun _ _ => rfl)
+    (viterbiArg3_isFirstMax _ k (viterbiJump_shift k score).1 (viterbiJump_shift k score).2 nc c hc)
+    (viterbiBest_isFirstMax _ nc hn)
+
+/-- Models the planned Go code. `score` after time `t`: `next[c] = jump(c, arg) + row[c]` with `arg`
+from the three passes. -/
+def viterbiScore3 (n : Nat) (k : Int) (e : Nat → Nat → Int) : Nat → Nat → Int
+  | 0 => e 0
+  | t + 1 => fun c =>
+    viterbiJump k (viterbiScore3 n k e t) c (viterbiArg3 (viterbiJump k (viterbiScore3 n k e t)) n c) + e (t + 1) c
+
+/-- Models the planned Go code. `bestPrev[(t+1)*nc+c] = uint8(arg)` with `arg` from the three passes. -/
+def viterbiPrev3 (n : Nat) (k : Int) (e : Nat → Nat → Int) (t c : Nat) : Nat :=
+  viterbiArg3 (viterbiJump k (viterbiScore3 n k e t)) n c
+
+theorem viterbiBest_congr (f g : Nat → Int) (n m : Nat) (hn : 1 ≤ n) (hm : m ≤ n)
+    (hfg : ∀ p, p < n → f p = g p) : viterbiBest f m = viterbiBest g m := by
+  induction m with
+  | zero => simp [viterbiBest, hfg 0 (by omega)]
+  | succ m ih =>
+    simp only [viterbiBest, ih (by omega), hfg m (by omega)]
+
+/-- Theorem 6b. The DP values and the back pointers of the three passes equal those of the old loop,
+at every time and in every column. -/
+theorem viterbiScore3_eq (n : Nat) (k : Int) (e : Nat → Nat → Int) (hn : 1 ≤ n) (t : Nat) :
+    ∀ c, c < n → viterbiScore3 n k e t c = viterbiScore n k e t c ∧
+      viterbiPrev3 n k e t c = viterbiPrev n k e t c := by
+  induction t with
+  | zero =>
+    intro c hc
+    refine ⟨rfl, ?_⟩
+    unfold viterbiPrev3 viterbiPrev
+    exact isFirstMax_unique _ _ n _ _
+      (fun p hp => by simp only [viterbiJump, viterbiScore3, viterbiScore])
+      (viterbiArg3_isFirstMax _ k (viterbiJump_shift k _).1 (viterbiJump_shift k _).2 n c hc)
+      (viterbiBest_isFirstMax _ n hn)
+  | succ t ih =>
+    have hjump : ∀ c p, p < n →
+        viterbiJump k (viterbiScore3 n k e t) c p = viterbiScore n k e t p - jumpCost k c p := by
+      intro c p hp
+      simp only [viterbiJump, (ih p hp).1]
+    have harg : ∀ c, c < n → viterbiArg3 (viterbiJump k (viterbiScore3 n k e t)) n c =
+        (viterbiBest (fun p => viterbiScore n k e t p - jumpCost k c p) n).1 := fun c hc =>
+      isFirstMax_unique _ _ n _ _ (hjump c)
+        (viterbiArg3_isFirstMax _ k (viterbiJump_shift k _).1 (viterbiJump_shift k _).2 n c hc)
+        (viterbiBest_isFirstMax _ n hn)
+    have hscore : ∀ c, c < n → viterbiScore3 n k e (t + 1) c = viterbiScore n k e (t + 1) c := by
+      intro c hc
+      have hb := (viterbiBest_spec (fun p => viterbiScore n k e t p - jumpCost k c p) n).2.1
+      simp only [viterbiScore3, viterbiScore, harg c hc,
+        (viterbiBest_spec (fun p => viterbiScore n k e t p - jumpCost k c p) n).1]
+      rw [hjump c _ (by omega)]
+    intro c hc
+    refine ⟨hscore c hc, ?_⟩
+    unfold viterbiPrev3 viterbiPrev
+    exact isFirstMax_unique _ _ n _ _
+      (fun p hp => by simp only [viterbiJump, hscore p hp])
+      (viterbiArg3_isFirstMax _ k (viterbiJump_shift k _).1 (viterbiJump_shift k _).2 n c hc)
+      (viterbiBest_isFirstMax _ n hn)
+
+/-- Models the planned Go code. The back-pointer loop over `bestPrev` of the three passes. -/
+def viterbiTrace3 (n : Nat) (k : Int) (e : Nat → Nat → Int) (T cT t : Nat) : Nat :=
+  if t < T then viterbiPrev3 n k e t (viterbiTrace3 n k e T cT (t + 1)) else cT
+termination_by T - t
+
+/-- Models the planned Go code. The planned `viterbi`: the first column with the highest final score,
+then the back-pointer loop. -/
+def viterbi3 (n : Nat) (k : Int) (e : Nat → Nat → Int) (T : Nat) : Nat → Nat :=
+  viterbiTrace3 n k e T (viterbiBest (viterbiScore3 n k e T) n).1
+
+theorem viterbiTrace3_eq (n : Nat) (k : Int) (e : Nat → Nat → Int) (hn : 1 ≤ n) (T cT t : Nat)
+    (hc : cT < n) : viterbiTrace3 n k e T cT t = viterbiTrace n k e T cT t := by
+  rw [viterbiTrace3, viterbiTrace]
+  split
+  · rw [viterbiTrace3_eq n k e hn T cT (t + 1) hc]
+    exact (viterbiScore3_eq n k e hn t _ (viterbiTrace_lt n k e T cT (t + 1) hn hc)).2
+  · rfl
+termination_by T - t
+
+/-- Theorem 6c. The planned `viterbi` gives the same path as the old one, so `viterbi_optimal` holds
+for it too. -/
+theorem viterbi3_eq_viterbi (n : Nat) (k : Int) (e : Nat → Nat → Int) (T : Nat) (hn : 1 ≤ n) :
+    viterbi3 n k e T = viterbi n k e T := by
+  have hpick : viterbiBest (viterbiScore3 n k e T) n = viterbiBest (viterbiScore n k e T) n :=
+    viterbiBest_congr _ _ n n hn (Nat.le_refl n) (fun p hp => (viterbiScore3_eq n k e hn T p hp).1)
+  have hc : (viterbiBest (viterbiScore n k e T) n).1 < n := by
+    have := (viterbiBest_spec (viterbiScore n k e T) n).2.1
+    omega
+  funext t
+  unfold viterbi3 viterbi
+  rw [hpick]
+  exact viterbiTrace3_eq n k e hn T _ t hc
+
 end Piezotone

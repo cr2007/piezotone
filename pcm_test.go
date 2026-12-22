@@ -409,3 +409,55 @@ func TestFromPCMMoreThan30MinAt48kHzIsAnError(t *testing.T) {
 		t.Errorf("15 min at 96 kHz: %v, want errTooLong: memory grows with the samples, not with the minutes", err)
 	}
 }
+
+func viterbiQuadratic(frames grid[float64]) []int {
+	nc := frames.cols
+	score := slices.Clone(frames.row(0))
+	next := make([]float64, nc)
+	bestPrev := make([]uint8, frames.rows*nc)
+	for t := 1; t < frames.rows; t++ {
+		row := frames.row(t)
+		for c := range nc {
+			best, arg := math.Inf(-1), 0
+			for p := range nc {
+				if s := score[p] - jumpCostPerSemitone*math.Abs(float64(c-p)); s > best {
+					best, arg = s, p
+				}
+			}
+			next[c], bestPrev[t*nc+c] = best+row[c], uint8(arg)
+		}
+		score, next = next, score
+	}
+	path := make([]int, frames.rows)
+	path[len(path)-1] = slices.Index(score, slices.Max(score))
+	for t := frames.rows - 1; t > 0; t-- {
+		path[t-1] = int(bestPrev[t*nc+path[t]])
+	}
+	return path
+}
+
+func pathScore(g grid[float64], path []int) float64 {
+	s := g.row(0)[path[0]]
+	for i := 1; i < len(path); i++ {
+		s += g.row(i)[path[i]] - jumpCostPerSemitone*math.Abs(float64(path[i]-path[i-1]))
+	}
+	return s
+}
+
+func TestViterbiFindsAPathAsGoodAsTheQuadraticSearch(t *testing.T) {
+	r := rand.New(rand.NewPCG(17, 18))
+	for trial := range 3000 {
+		g := newGrid[float64](1+r.IntN(40), 1+r.IntN(80))
+		levels := []int{3, 20, 1 << 20}[trial%3]
+		for i := range g.v {
+			g.v[i] = -float64(r.IntN(levels)) / 8
+		}
+		got, want := viterbi(g), viterbiQuadratic(g)
+		if d := math.Abs(pathScore(g, got) - pathScore(g, want)); d > 1e-9 {
+			t.Fatalf("trial %d: path score %g, the quadratic search %g", trial, pathScore(g, got), pathScore(g, want))
+		}
+		if noTies := levels == 1<<20; noTies && !slices.Equal(got, want) {
+			t.Fatalf("trial %d, %d x %d grid with no ties: path %v, want %v", trial, g.rows, g.cols, got, want)
+		}
+	}
+}
