@@ -2,6 +2,7 @@ package piezotone
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 	"math"
 	"math/rand/v2"
@@ -416,5 +417,91 @@ func TestSkylineMatchesScan(t *testing.T) {
 		if got := skyline(slices.Clone(sel), times, ms); !slices.Equal(got, want) {
 			t.Fatalf("trial %d: spans %v\ngot  %v\nwant %v", trial, sel, got, want)
 		}
+	}
+}
+
+func TestFromMIDIMetaEventsDoNotChangeTheNotes(t *testing.T) {
+	const text, endOfTrack = "\x00\xff\x01\x00", "\x00\xff\x2f\x00"
+	r := rand.New(rand.NewPCG(7, 8))
+	for trial := range 200 {
+		var plain, withMeta strings.Builder
+		status := byte(0)
+		for range 2 + r.IntN(20) {
+			ev := []byte{byte(r.IntN(100)), 0x90 | byte(r.IntN(2)), byte(48 + r.IntN(24)), byte(r.IntN(2) * 100)}
+			if r.IntN(3) == 0 {
+				ev[1] &^= 0x10
+			}
+			if r.IntN(2) == 0 {
+				withMeta.WriteString(text)
+			}
+			if ev[1] == status {
+				ev = append(ev[:1], ev[2:]...)
+			} else {
+				status = ev[1]
+			}
+			plain.Write(ev)
+			withMeta.Write(ev)
+		}
+		oneTrack := func(trk string) string {
+			return "MThd\x00\x00\x00\x06\x00\x00\x00\x01\x00\x60MTrk" + string(binary.BigEndian.AppendUint32(nil, uint32(len(trk)))) + trk
+		}
+		want, wantErr := FromMIDI(strings.NewReader(oneTrack(plain.String()+endOfTrack)), MIDIOptions{Track: -1, Channel: -1})
+		got, err := FromMIDI(strings.NewReader(oneTrack(withMeta.String()+endOfTrack)), MIDIOptions{Track: -1, Channel: -1})
+		if short(got) != short(want) || fmt.Sprint(err) != fmt.Sprint(wantErr) {
+			t.Fatalf("trial %d: text events change the notes from %s (%v) to %s (%v); running status must stay after a meta event", trial, short(want), wantErr, short(got), err)
+		}
+	}
+}
+
+func TestFromMIDITimesMatchTheTicks(t *testing.T) {
+	const ppq, endOfTrack = 96, "\x00\xff\x2f\x00"
+	r := rand.New(rand.NewPCG(13, 14))
+	checked := 0
+	vlq := func(v uint32) string {
+		b := []byte{byte(v & 0x7f)}
+		for v >>= 7; v > 0; v >>= 7 {
+			b = append([]byte{byte(v&0x7f) | 0x80}, b...)
+		}
+		return string(b)
+	}
+	for trial := range 300 {
+		var trk strings.Builder
+		var want []string
+		var ticks uint64
+		for k := range 1 + r.IntN(6) {
+			var gap uint64
+			longestDelta, parts := uint32(0x0FFFFFFF), r.IntN(4)
+			if pastTwoTo32Ticks := trial%3 == 0 && k == 1; pastTwoTo32Ticks {
+				parts = 17
+			}
+			for range parts {
+				part := uint32(r.IntN(2000))
+				if parts == 17 {
+					part = longestDelta
+				}
+				gap += uint64(part)
+				trk.WriteString(vlq(part) + "\xff\x01\x00")
+			}
+			length := uint32(1 + r.IntN(4*ppq))
+			trk.WriteString("\x00\x90" + string(rune(60+k)) + "\x64" + vlq(length) + "\x80" + string(rune(60+k)) + "\x00")
+			ms := func(t uint64) int64 { return int64(math.Round(float64(t) * 500 / ppq)) }
+			if gap > 0 && k > 0 {
+				want = append(want, fmt.Sprintf("R:%d", ms(ticks+gap)-ms(ticks)))
+			}
+			ticks += gap
+			want = append(want, fmt.Sprintf("%d:%d", 60+k, ms(ticks+uint64(length))-ms(ticks)))
+			ticks += uint64(length)
+		}
+		smf := "MThd\x00\x00\x00\x06\x00\x00\x00\x01\x00" + string(rune(ppq)) + "MTrk" + string(binary.BigEndian.AppendUint32(nil, uint32(trk.Len()+len(endOfTrack)))) + trk.String() + endOfTrack
+		notes, err := FromMIDI(strings.NewReader(smf), MIDIOptions{Track: -1, Channel: -1})
+		if err == nil {
+			checked++
+		}
+		if err == nil && short(notes) != strings.Join(want, " ") {
+			t.Fatalf("trial %d: FromMIDI = %s, want %s at 120 BPM, or an error", trial, short(notes), strings.Join(want, " "))
+		}
+	}
+	if checked < 150 {
+		t.Errorf("only %d of 300 files gave notes; the test needs more", checked)
 	}
 }
