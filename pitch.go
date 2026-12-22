@@ -409,15 +409,15 @@ func onsetPeaks(L grid[float32]) []bool {
 	}
 	const maxFrames, meanFrames, minRise = 3, 10, 0.05
 	for i := range f {
-		m, c, ok := 0.0, 0, true
+		m, c, isLocalMax := 0.0, 0, true
 		for j := max(0, i-meanFrames); j <= min(n-1, i+meanFrames); j++ {
 			m += f[j]
 			c++
 			if j >= i-maxFrames && j <= i+maxFrames && f[j] > f[i] {
-				ok = false
+				isLocalMax = false
 			}
 		}
-		pk[i] = ok && f[i]/top > m/float64(c)/top+minRise
+		pk[i] = isLocalMax && f[i]/top > m/float64(c)/top+minRise
 	}
 	return pk
 }
@@ -503,8 +503,11 @@ func absorbScoops(steps []step) []step {
 	var out []step
 	for k := 0; k < len(steps); k++ {
 		s := steps[k]
-		if k+1 < len(steps) && s.midi != Rest && s.ms <= scoopMS {
-			if nx := steps[k+1]; nx.midi != Rest && iabs(nx.midi-s.midi) <= 2 && nx.ms >= 2*s.ms {
+		shortWithNext := k+1 < len(steps) && s.midi != Rest && s.ms <= scoopMS
+		if shortWithNext {
+			nx := steps[k+1]
+			scoopsIntoNext := nx.midi != Rest && iabs(nx.midi-s.midi) <= 2 && nx.ms >= 2*s.ms
+			if scoopsIntoNext {
 				steps[k+1].ms += s.ms
 				continue
 			}
@@ -529,10 +532,13 @@ func fixSpikes(steps []step) []step {
 		}
 		for _, d := range []int{-1, 1} {
 			p, q := nb(i, d), nb(i, -d)
-			if p == Rest || (q != Rest && s.midi-q < 12) {
+			nearOtherNeighbor := q != Rest && s.midi-q < 12
+			if p == Rest || nearOtherNeighbor {
 				continue
 			}
-			if interval := s.midi - p; interval == 12 || interval == 19 || interval == 24 {
+			interval := s.midi - p
+			isPartial := interval == 12 || interval == 19 || interval == 24
+			if isPartial {
 				steps[i].midi = p
 				break
 			}
@@ -571,15 +577,17 @@ func drumOnsets(L grid[float32]) []bool {
 	last := -waitFrames - 1
 	for t := range n {
 		e := env[t] / hi
-		m, c, ok := 0.0, 0, true
+		m, c, isLocalMax := 0.0, 0, true
 		for j := max(0, t-avgFrames); j <= min(n-1, t+avgFrames); j++ {
 			m += env[j] / hi
 			c++
 			if j >= t-preMaxFrames && j <= t && env[j] > env[t] {
-				ok = false
+				isLocalMax = false
 			}
 		}
-		if ok && e >= m/float64(c)+delta && t-last > waitFrames {
+		aboveMean := e >= m/float64(c)+delta
+		waited := t-last > waitFrames
+		if isLocalMax && aboveMean && waited {
 			pk[t], last = true, t
 		}
 	}
@@ -602,7 +610,8 @@ func addDrums(steps []step, pk []bool) []step {
 				out = append(out, step{s.midi, at - drumStrikeGapMS - cur}, step{Rest, drumStrikeGapMS})
 				cur = at
 			}
-			if s.midi == Rest && at >= cur && at+drumTickMS < t+s.ms {
+			insideRest := s.midi == Rest && at >= cur && at+drumTickMS < t+s.ms
+			if insideRest {
 				if at > cur {
 					out = append(out, step{Rest, at - cur})
 				}

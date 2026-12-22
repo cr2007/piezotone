@@ -34,8 +34,9 @@ func IsMIDI(b []byte) bool { return bytes.HasPrefix(b, []byte("MThd")) }
 // can go past it. It stops with an error after 30 min of compressed audio, or
 // after 30 min of 48 kHz samples at a higher rate.
 func Decode(b []byte) ([]float32, int, error) {
+	isWAV := len(b) >= 12 && string(b[:4]) == "RIFF" && string(b[8:12]) == "WAVE"
 	switch {
-	case len(b) >= 12 && string(b[:4]) == "RIFF" && string(b[8:12]) == "WAVE":
+	case isWAV:
 		return ReadWAV(bytes.NewReader(b))
 	case bytes.HasPrefix(b, []byte("fLaC")):
 		return decodeFLAC(b)
@@ -112,7 +113,9 @@ func lameTag(frame []byte) (skip, pad int, ok bool) {
 	if len(frame) < off+24 {
 		return 0, 0, true
 	}
-	if v := string(frame[off : off+4]); v != "LAME" && v != "Lavf" && v != "Lavc" {
+	encoder := string(frame[off : off+4])
+	hasLAMETag := encoder == "LAME" || encoder == "Lavf" || encoder == "Lavc"
+	if !hasLAMETag {
 		return 0, 0, true
 	}
 	x := frame[off+21:]

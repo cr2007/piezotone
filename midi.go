@@ -54,7 +54,8 @@ func FromMIDI(r io.Reader, o MIDIOptions) ([]Note, error) {
 	for _, sp := range s.spans {
 		inTrack := o.Track < 0 || sp.track == o.Track
 		inChannel := o.Channel < 0 || sp.ch == o.Channel
-		if inTrack && inChannel && sp.offTick > sp.onTick {
+		hasLength := sp.offTick > sp.onTick
+		if inTrack && inChannel && hasLength {
 			sel = append(sel, sp)
 		}
 	}
@@ -71,7 +72,9 @@ func FromMIDI(r io.Reader, o MIDIOptions) ([]Note, error) {
 	ms := make([]int, len(times))
 	for i, tick := range times {
 		ms[i] = int(math.Round(float64(s.timeAt(tick)) / 1000))
-		if ms[i] < 0 || ms[i] > maxMIDIMS || i > 0 && ms[i] < ms[i-1] {
+		outOfRange := ms[i] < 0 || ms[i] > maxMIDIMS
+		goesBack := i > 0 && ms[i] < ms[i-1]
+		if outOfRange || goesBack {
 			return nil, errors.New("piezotone: the MIDI tempo events give times that are negative, go back or pass 24 h")
 		}
 	}
@@ -164,7 +167,8 @@ var errMIDIEnd = errors.New("the file ends inside a track chunk")
 func readSMF(b []byte) (*song, error) {
 	var h [14]byte
 	copy(h[:], b)
-	if len(b) < 13 || string(h[:4]) != "MThd" || binary.BigEndian.Uint32(h[4:]) != 6 {
+	hasHeaderChunk := len(b) >= 13 && string(h[:4]) == "MThd" && binary.BigEndian.Uint32(h[4:]) == 6
+	if !hasHeaderChunk {
 		return nil, errors.New("no MThd chunk of 6 bytes")
 	}
 	if f := binary.BigEndian.Uint16(h[8:]); f > 2 {

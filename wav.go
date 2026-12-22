@@ -70,7 +70,9 @@ func ReadWAV(r io.Reader) ([]float32, int, error) {
 
 func pcmSamples(b []byte, format, bits int) ([]float32, error) {
 	w := bits / 8
-	if (format != waveFormatPCM && format != waveFormatFloat) || bits%8 != 0 || w < 1 {
+	knownFormat := format == waveFormatPCM || format == waveFormatFloat
+	wholeBytes := bits%8 == 0 && w >= 1
+	if !knownFormat || !wholeBytes {
 		return nil, fmt.Errorf("piezotone: WAV format %d with %d bits is not supported; use integer PCM or float", format, bits)
 	}
 	s := make([]float32, len(b)/w)

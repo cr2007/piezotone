@@ -224,7 +224,9 @@ func mostCommonLengthAndOctave(toks []token) (dur, oct int) {
 func mostCommon(count map[int]int, def int) int {
 	best, n := def, 0
 	for k, c := range count {
-		if c > n || c == n && k < best {
+		moreCommon := c > n
+		tieWithSmaller := c == n && k < best
+		if moreCommon || tieWithSmaller {
 			best, n = k, c
 		}
 	}

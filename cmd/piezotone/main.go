@@ -90,7 +90,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		fs.Usage()
 		return errors.New("give one FILE")
 	}
-	if *format != "opendisplay" && *format != "rtttl" && *format != "midi" {
+	knownFormat := *format == "opendisplay" || *format == "rtttl" || *format == "midi"
+	if !knownFormat {
 		return fmt.Errorf("unknown format %q; use opendisplay, rtttl or midi", *format)
 	}
 	data, err := os.ReadFile(fs.Arg(0))

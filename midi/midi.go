@@ -17,7 +17,8 @@ func Write(w io.Writer, notes []piezotone.Note) error {
 	var restTicks uint32
 	for _, n := range notes {
 		ms := uint32(n.Duration.Milliseconds())
-		if n.MIDI == piezotone.Rest || n.MIDI < 0 || n.MIDI > 127 {
+		silent := n.MIDI == piezotone.Rest || n.MIDI < 0 || n.MIDI > 127
+		if silent {
 			restTicks += ms
 			continue
 		}
