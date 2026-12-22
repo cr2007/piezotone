@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"math"
 	"math/cmplx"
+	"runtime"
 	"slices"
+	"sync"
+	"sync/atomic"
 )
 
 // PCMOptions tunes FromPCM. Zero values use the defaults in brackets.
@@ -83,50 +86,60 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 	nn := &NoNotesError{Seconds: float64(len(samples)) / float64(rate), Frames: n, Voicing: o.Voicing}
 	logSal := newGrid(n, nc)
 	voiced := make([]bool, n)
-	spec := newMagFFT(size)
-	frame := make([]float64, size)
-	mag := make([]float64, size/2)
-	sal := make([]float64, nc)
-	for i := range n {
-		silent := rms[i] <= floor || peak == 0
-		if silent {
-			continue
-		}
-		for j := range frame {
-			frame[j] = float64(padded[size/2+frameSample(i, rate)+j]) * win[j]
-		}
-		top := spec.run(frame, mag)
-		clear(sal)
-		for j := 1; j < len(mag)-1; j++ {
-			isPeak := mag[j] > mag[j-1] && mag[j] >= mag[j+1]
-			within40dB := mag[j] >= top/100
-			if !isPeak || !within40dB {
-				continue
+	var mu sync.Mutex
+	inBlocks(n, func() func(from, to int) {
+		spec := newMagFFT(size)
+		frame := make([]float64, size)
+		mag := make([]float64, size/2)
+		sal := make([]float64, nc)
+		return func(from, to int) {
+			framesVoiced, bestContrast := 0, 0.0
+			for i := from; i < to; i++ {
+				silent := rms[i] <= floor || peak == 0
+				if silent {
+					continue
+				}
+				for j := range frame {
+					frame[j] = float64(padded[size/2+frameSample(i, rate)+j]) * win[j]
+				}
+				top := spec.run(frame, mag)
+				clear(sal)
+				for j := 1; j < len(mag)-1; j++ {
+					isPeak := mag[j] > mag[j-1] && mag[j] >= mag[j+1]
+					within40dB := mag[j] >= top/100
+					if !isPeak || !within40dB {
+						continue
+					}
+					offset, logAmp := parabolicPeak(math.Log(mag[j-1]+1e-12), math.Log(mag[j]+1e-12), math.Log(mag[j+1]+1e-12))
+					pitch := 69 + 12*math.Log2((float64(j)+offset)*float64(rate)/float64(size)/440)
+					addPartial(sal, lo, pitch, math.Exp(logAmp))
+				}
+				best, sum := 0.0, 0.0
+				for _, v := range sal {
+					best, sum = max(best, v), sum+v
+				}
+				noPartialInRange := best == 0
+				if noPartialInRange {
+					continue
+				}
+				contrast := best / (sum / float64(nc))
+				bestContrast = max(bestContrast, contrast)
+				if contrast < o.Voicing {
+					continue
+				}
+				framesVoiced++
+				voiced[i] = true
+				row := logSal.row(i)
+				for c, s := range sal {
+					row[c] = math.Log(s/best + 1e-6)
+				}
 			}
-			offset, logAmp := parabolicPeak(math.Log(mag[j-1]+1e-12), math.Log(mag[j]+1e-12), math.Log(mag[j+1]+1e-12))
-			pitch := 69 + 12*math.Log2((float64(j)+offset)*float64(rate)/float64(size)/440)
-			addPartial(sal, lo, pitch, math.Exp(logAmp))
+			mu.Lock()
+			nn.Voiced += framesVoiced
+			nn.BestContrast = max(nn.BestContrast, bestContrast)
+			mu.Unlock()
 		}
-		best, sum := 0.0, 0.0
-		for _, v := range sal {
-			best, sum = max(best, v), sum+v
-		}
-		noPartialInRange := best == 0
-		if noPartialInRange {
-			continue
-		}
-		contrast := best / (sum / float64(nc))
-		nn.BestContrast = max(nn.BestContrast, contrast)
-		if contrast < o.Voicing {
-			continue
-		}
-		nn.Voiced++
-		voiced[i] = true
-		row := logSal.row(i)
-		for c, s := range sal {
-			row[c] = math.Log(s/best + 1e-6)
-		}
-	}
+	})
 
 	midiPerFrame := make([]int, n)
 	for i := range midiPerFrame {
@@ -338,20 +351,24 @@ func segment(labels []int, minFrames, totalMS int) []step {
 func shortLogSpec(padded []float32, size, n, rate int) grid {
 	ss := largestPow2UpTo(rate * 25 / 1000)
 	win := hann(ss)
-	spec := newMagFFT(ss)
-	frame := make([]float64, ss)
 	L := newGrid(n, ss/2)
-	for i := range n {
-		c := size + frameSample(i, rate) - ss/2
-		for j := range frame {
-			frame[j] = float64(padded[c+j]) * win[j]
+	inBlocks(n, func() func(from, to int) {
+		spec := newMagFFT(ss)
+		frame := make([]float64, ss)
+		return func(from, to int) {
+			for i := from; i < to; i++ {
+				c := size + frameSample(i, rate) - ss/2
+				for j := range frame {
+					frame[j] = float64(padded[c+j]) * win[j]
+				}
+				row := L.row(i)
+				spec.run(frame, row)
+				for j := range row {
+					row[j] = math.Log1p(100 * row[j] / float64(ss))
+				}
+			}
 		}
-		row := L.row(i)
-		spec.run(frame, row)
-		for j := range row {
-			row[j] = math.Log1p(100 * row[j] / float64(ss))
-		}
-	}
+	})
 	return L
 }
 
@@ -652,6 +669,21 @@ func replaceSorted(s []float64, old, v float64) {
 		k++
 	}
 	s[k] = v
+}
+
+func inBlocks(n int, worker func() func(from, to int)) {
+	const framesPerBlock = 64
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range min(runtime.GOMAXPROCS(0), (n+framesPerBlock-1)/framesPerBlock) {
+		wg.Go(func() {
+			block := worker()
+			for from := int(next.Add(framesPerBlock) - framesPerBlock); from < n; from = int(next.Add(framesPerBlock) - framesPerBlock) {
+				block(from, min(from+framesPerBlock, n))
+			}
+		})
+	}
+	wg.Wait()
 }
 
 func frameSample(i, rate int) int { return i * rate * hopMS / 1000 }

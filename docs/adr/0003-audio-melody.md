@@ -39,9 +39,11 @@ Drums (`PCMOptions.Drums`):
 - Each rule off, one at a time (2026-12-03): without `fixSpikes` the real ringtone gets a 680 ms note 19 semitones too high; without the median a 280 ms rest in the ringtone goes; without `absorbScoops` vocadito drops by 0.03; without `splitRepeats` the benchmark drops by 0.01.
 - Rejected (2026-12-02, vocadito tuning half): no start snap (benchmark 0.75 to 0.63), snap 40 ms (0.64), scoop join 120 ms, a pitch median of 9.
 - Speed (7f8ac15): 30 s at 44.1 kHz in 0.28 s, 0.64 s with drums.
+- Frames are independent, so the spectrum of each frame and the short spectra run in blocks of 64 frames on GOMAXPROCS goroutines. Each worker has its own FFT buffers; the voiced count and the best contrast are joined after the workers, so the notes are the same bits (96 reference files, with and without drums). On a 4-core, 8-thread laptop: BenchmarkFromPCM 336 ms to 152 ms, 541 ms to 365 ms with drums (benchstat, n = 10, p < 0.001). CPU time for 20 runs: 6.9 s to 10.6 s with 8 threads, 7.3 s with 2 threads.
 - Tests: `pcm_test.go`, `onset_test.go`, `BenchmarkFromPCM`, the golden tests.
 
 ## Consequences
 
 - It does not work for music in which no one voice is clearly the loudest.
+- FromPCM uses up to GOMAXPROCS threads. A caller that wants less CPU time sets GOMAXPROCS: with 2, the CPU time grows 4% and the wall time drops 38%.
 - A change to a rule needs the local `melody-check` skill (benchmark and a real file) and, for a change people hear, a blind listening test.
