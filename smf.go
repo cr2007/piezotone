@@ -12,14 +12,14 @@ import (
 )
 
 // A song is what [readSMF] reads from a file: the notes, the track names
-// by track, the tempo map and the ticks per quarter note. long is the
+// by track, the tempo map and the ticks per quarter note. longTrack is the
 // first track that reaches 2^32 ticks, or -1.
 type song struct {
-	spans  []span
-	names  map[int]string
-	tempos tempos
-	tpq    uint16
-	long   int
+	spans     []span
+	names     map[int]string
+	tempos    tempos
+	tpq       uint16
+	longTrack int
 }
 
 // A tempo is one tempo event: its tick, its time in microseconds, and the
@@ -38,7 +38,7 @@ func (t tempos) at(tick int64) int {
 	return sort.Search(len(t), func(i int) bool { return t[i].tick > tick }) - 1
 }
 
-var errMIDIEnd = errors.New("the file ends inside a track chunk")
+var errEndsInTrack = errors.New("the file ends inside a track chunk")
 
 // readSMF reads the standard MIDI file b by the rules of gomidi v2.3.24
 // smf.ReadFrom, with the repairs that docs/adr/0002 gives. It returns an
@@ -54,24 +54,24 @@ func readSMF(b []byte) (*song, error) {
 	if f := binary.BigEndian.Uint16(h[8:]); f > 2 {
 		return nil, fmt.Errorf("SMF format %d", f)
 	}
-	div := binary.BigEndian.Uint16(h[12:])
-	if div&0x8000 != 0 {
+	division := binary.BigEndian.Uint16(h[12:])
+	if division&0x8000 != 0 {
 		return nil, errors.New("MIDI files with SMPTE time are not supported")
 	}
-	s := &song{names: map[int]string{}, tpq: cmp.Or(div, 960), long: -1}
-	ntracks := int(binary.BigEndian.Uint16(h[10:]))
+	s := &song{names: map[int]string{}, tpq: cmp.Or(division, 960), longTrack: -1}
+	trackCount := int(binary.BigEndian.Uint16(h[10:]))
 	// Step 2: Set up the read state.
 	var (
-		pos        = min(14, len(b))
-		end        = pos
-		trackCut   bool
-		tr         int16 = -1
-		status     byte
-		trStatus   byte
-		abs, trAbs int64
-		closed     bool
-		first      int
-		open       [16][128]int32
+		pos                  = min(14, len(b))
+		chunkEnd             = pos
+		trackCut             bool
+		track                int16 = -1
+		runningStatus        byte
+		trackStatus          byte
+		tempoTick, trackTick int64
+		trackEnded           bool
+		firstNote            int
+		openNotes            [16][128]int32
 	)
 	vlq := func() (v uint32, ok bool) {
 		for pos < len(b) {
@@ -84,39 +84,40 @@ func readSMF(b []byte) (*song, error) {
 		return 0, false
 	}
 	stop := func() (*song, error) {
-		s.endTrack(first, trAbs)
-		return s.finish(), nil
+		s.endTrack(firstNote, trackTick)
+		s.timeTempos()
+		return s, nil
 	}
 	// Step 3: Read events until the file ends.
 	for {
 		// Step 3.1: At the end of a chunk, start the next chunk.
-		if pos >= end {
+		if pos >= chunkEnd {
 			if pos == len(b) {
 				return stop()
 			}
-			var h [8]byte
-			pos += copy(h[:4], b[pos:])
+			var head [8]byte
+			pos += copy(head[:4], b[pos:])
 			if pos == len(b) {
 				return stop()
 			}
 			headerComplete := len(b)-pos >= 4
 			trackCut = false
-			pos += copy(h[4:], b[pos:])
-			n := int(binary.BigEndian.Uint32(h[4:]))
-			if string(h[:4]) != "MTrk" {
-				if n > len(b)-pos {
+			pos += copy(head[4:], b[pos:])
+			chunkLen := int(binary.BigEndian.Uint32(head[4:]))
+			if string(head[:4]) != "MTrk" {
+				if chunkLen > len(b)-pos {
 					return stop()
 				}
-				pos += n
-				end = pos
+				pos += chunkLen
+				chunkEnd = pos
 				continue
 			}
-			s.endTrack(first, trAbs)
-			tr++
-			trAbs, closed, first, open, trStatus = 0, false, len(s.spans), [16][128]int32{}, 0
-			end = pos + n
-			if headerComplete && n >= len(b)-pos {
-				end, trackCut = len(b), true
+			s.endTrack(firstNote, trackTick)
+			track++
+			trackTick, trackEnded, firstNote, openNotes, trackStatus = 0, false, len(s.spans), [16][128]int32{}, 0
+			chunkEnd = pos + chunkLen
+			if headerComplete && chunkLen >= len(b)-pos {
+				chunkEnd, trackCut = len(b), true
 			}
 			continue
 		}
@@ -124,7 +125,7 @@ func readSMF(b []byte) (*song, error) {
 		// Step 3.2: Read the delta time and the status byte.
 		delta, ok := vlq()
 		if !ok && !trackCut {
-			return nil, errMIDIEnd
+			return nil, errEndsInTrack
 		}
 		if !ok {
 			return stop()
@@ -135,45 +136,45 @@ func readSMF(b []byte) (*song, error) {
 		c := b[pos]
 		pos++
 		// Step 3.3: Read the data of the event.
-		var st, d1, typ byte
-		var n uint32
+		var channelStatus, d1, metaType byte
+		var dataLen uint32
 		var data []byte
 		switch {
 		case c == 0xFF || c == 0xF0 || c == 0xF7:
-			status = 0
+			runningStatus = 0
 			if c == 0xFF {
 				if pos == len(b) {
 					return stop()
 				}
-				typ = b[pos]
+				metaType = b[pos]
 				pos++
 			}
-			if n, ok = vlq(); !ok {
-				return nil, errMIDIEnd
+			if dataLen, ok = vlq(); !ok {
+				return nil, errEndsInTrack
 			}
-			if claimsMoreThanTheFile := int64(n) > int64(len(b)-pos); claimsMoreThanTheFile {
+			if claimsMoreThanTheFile := int64(dataLen) > int64(len(b)-pos); claimsMoreThanTheFile {
 				return stop()
 			}
-			data = b[pos : pos+int(n)]
+			data = b[pos : pos+int(dataLen)]
 			pos += len(data)
 		case c >= 0x80 && c <= 0xEF:
-			status, trStatus = c, c
+			runningStatus, trackStatus = c, c
 			if pos == len(b) {
 				return stop()
 			}
-			st, d1 = c, b[pos]
+			channelStatus, d1 = c, b[pos]
 			pos++
-		case status != 0:
-			st, d1 = status, c
-		case trStatus != 0:
-			status, st, d1 = trStatus, trStatus, c
+		case runningStatus != 0:
+			channelStatus, d1 = runningStatus, c
+		case trackStatus != 0:
+			runningStatus, channelStatus, d1 = trackStatus, trackStatus, c
 		default:
 			pos = min(pos+1, len(b))
 		}
 		var d2 byte
-		if kind := st >> 4; kind != 0 && kind != 0xC && kind != 0xD {
+		if kind := channelStatus >> 4; kind != 0 && kind != 0xC && kind != 0xD {
 			if pos == len(b) {
-				st = 0
+				channelStatus = 0
 			} else {
 				d2 = b[pos]
 				pos++
@@ -181,57 +182,57 @@ func readSMF(b []byte) (*song, error) {
 		}
 
 		// Step 3.4: Skip the events of tracks past the header count.
-		if int(tr) > ntracks-1 {
+		if int(track) > trackCount-1 {
 			continue
 		}
-		if tr < 0 {
+		if track < 0 {
 			return nil, errors.New("more than 32767 track chunks")
 		}
-		// Step 3.5: Close the track at its end-of-track event.
-		if c == 0xFF && typ == 0x2F {
-			if !closed {
-				closed = true
-				trAbs += int64(delta)
-				s.checkLength(int(tr), trAbs)
+		// Step 3.5: End the track at its end-of-track event.
+		if c == 0xFF && metaType == 0x2F {
+			if !trackEnded {
+				trackEnded = true
+				trackTick += int64(delta)
+				s.checkLength(int(track), trackTick)
 			}
-			abs = 0
+			tempoTick = 0
 			continue
 		}
 		// Step 3.6: Add the delta time and keep tempo events.
-		abs += int64(delta)
-		if c == 0xFF && typ == 0x51 {
-			s.tempos = append(s.tempos, tempo{tick: abs, bpm: tempoBPM(n, data)})
+		tempoTick += int64(delta)
+		if c == 0xFF && metaType == 0x51 {
+			s.tempos = append(s.tempos, tempo{tick: tempoTick, bpm: tempoBPM(dataLen, data)})
 		}
-		if closed {
+		if trackEnded {
 			continue
 		}
-		trAbs += int64(delta)
-		s.checkLength(int(tr), trAbs)
+		trackTick += int64(delta)
+		s.checkLength(int(track), trackTick)
 		// Step 3.7: Keep track names, note starts and note ends.
-		ch, key := st&0x0F, d1&0x7F
+		ch, key := channelStatus&0x0F, d1&0x7F
 		switch {
-		case c == 0xFF && typ == 0x03:
-			s.names[int(tr)] = string(data)
-		case st>>4 == 0x9 && d2&0x7F > 0:
-			if i := open[ch][key]; i > 0 {
-				s.spans[i-1].offTick = trAbs
+		case c == 0xFF && metaType == 0x03:
+			s.names[int(track)] = string(data)
+		case channelStatus>>4 == 0x9 && d2&0x7F > 0:
+			if i := openNotes[ch][key]; i > 0 {
+				s.spans[i-1].offTick = trackTick
 			}
-			open[ch][key] = int32(len(s.spans) + 1)
-			s.spans = append(s.spans, span{int(tr), int(ch), int(key), trAbs, -1})
-		case st>>4 == 0x8 || st>>4 == 0x9:
-			if i := open[ch][key]; i > 0 {
-				s.spans[i-1].offTick = trAbs
-				open[ch][key] = 0
+			openNotes[ch][key] = int32(len(s.spans) + 1)
+			s.spans = append(s.spans, span{int(track), int(ch), int(key), trackTick, -1})
+		case channelStatus>>4 == 0x8 || channelStatus>>4 == 0x9:
+			if i := openNotes[ch][key]; i > 0 {
+				s.spans[i-1].offTick = trackTick
+				openNotes[ch][key] = 0
 			}
 		}
 	}
 }
 
-// checkLength sets s.long to track when ticks reaches 2^32 and no track
-// did before.
+// checkLength sets s.longTrack to track when ticks reaches 2^32 and no
+// track did before.
 func (s *song) checkLength(track int, ticks int64) {
-	if ticks > math.MaxUint32 && s.long < 0 {
-		s.long = track
+	if ticks > math.MaxUint32 && s.longTrack < 0 {
+		s.longTrack = track
 	}
 }
 
@@ -245,10 +246,9 @@ func (s *song) endTrack(first int, ticks int64) {
 	}
 }
 
-// finish sorts the tempo events by tick, gives each its time in
-// microseconds and returns s. At equal ticks, the later event in the file
-// wins.
-func (s *song) finish() *song {
+// timeTempos sorts the tempo events by tick and gives each its time in
+// microseconds. At equal ticks, the later event in the file wins.
+func (s *song) timeTempos() {
 	slices.SortStableFunc(s.tempos, func(a, b tempo) int { return cmp.Compare(a.tick, b.tick) })
 	var lastTick, lastUS int64
 	for i := range s.tempos {
@@ -264,7 +264,6 @@ func (s *song) finish() *song {
 		t.us = us + s.ticksUS(bpm, t.tick-lastTick)
 		lastTick, lastUS = t.tick, t.us
 	}
-	return s
 }
 
 // timeAt returns the time of tick in microseconds by the tempo map. The

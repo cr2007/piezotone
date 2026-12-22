@@ -89,7 +89,7 @@ func FuzzReadSMF(f *testing.F) {
 	f.Fuzz(func(t *testing.T, b []byte) {
 		spans, names, old, oldErr := readWithGomidi(b)
 		s, err := readSMF(b)
-		if err == nil && s.long >= 0 {
+		if err == nil && s.longTrack >= 0 {
 			err = errors.New("too long")
 		}
 		if (err == nil) != (oldErr == nil) {

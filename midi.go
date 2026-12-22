@@ -45,8 +45,8 @@ func FromMIDI(r io.Reader, o MIDIOptions) ([]Note, error) {
 	if err != nil {
 		return nil, fmt.Errorf("piezotone: read MIDI: %w", err)
 	}
-	if s.long >= 0 {
-		return nil, fmt.Errorf("piezotone: MIDI track %d is longer than 2^32 ticks", s.long)
+	if s.longTrack >= 0 {
+		return nil, fmt.Errorf("piezotone: MIDI track %d is longer than 2^32 ticks", s.longTrack)
 	}
 	// Step 2: Select the notes of the track and channel.
 	if o.Track < 0 && o.Channel < 0 {
