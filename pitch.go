@@ -63,7 +63,8 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 		return nil, &NoNotesError{PeakDB: math.Inf(-1), RMSDB: math.Inf(-1), Voicing: o.Voicing}
 	}
 
-	lo, hi := max(1, int(math.Ceil(69+12*math.Log2(o.MinHz/440)))), min(127, int(math.Floor(69+12*math.Log2(o.MaxHz/440))))
+	lo := max(1, int(math.Ceil(midiOf(o.MinHz))))
+	hi := min(127, int(math.Floor(midiOf(o.MaxHz))))
 	if lo > hi || MIDIHz(lo) >= float64(rate)/2 {
 		return nil, errors.New("piezotone: the pitch range is empty at this sample rate")
 	}
@@ -187,7 +188,7 @@ func harmonicSalience(spec magFFT, frame, mag, sal []float64, lo, rate int) (bes
 			continue
 		}
 		offset, logAmp := parabolicPeak(math.Log(mag[j-1]+1e-12), math.Log(mag[j]+1e-12), math.Log(mag[j+1]+1e-12))
-		pitch := 69 + 12*math.Log2((float64(j)+offset)*float64(rate)/float64(len(frame))/440)
+		pitch := midiOf((float64(j) + offset) * float64(rate) / float64(len(frame)))
 		addPartial(sal, lo, pitch, math.Exp(logAmp))
 	}
 	sum := 0.0

@@ -23,6 +23,8 @@ type Note struct {
 // MIDIHz is the frequency of a MIDI note number in equal temperament.
 func MIDIHz(m int) float64 { return 440 * math.Pow(2, float64(m-69)/12) }
 
+func midiOf(hz float64) float64 { return 69 + 12*math.Log2(hz/440) }
+
 type step struct{ midi, ms int }
 
 func timed(steps []step) []Note {
