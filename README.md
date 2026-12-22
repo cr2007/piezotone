@@ -145,8 +145,8 @@ go test ./...
   the diff. `go run testdata/gen.go` in `cmd/piezotone` writes the inputs again (it needs ffmpeg).
 - The fuzz tests cover the parsers and the output formats, for example
   `go test -fuzz FuzzFromMIDI -fuzztime 60s .`
-- `go test -run '^$' -bench FromPCM .` times 30 s of audio: about 0.3 s, or 0.65 s with drums,
-  on one core of a 2-core laptop.
+- `go test -run '^$' -bench FromPCM .` times 26 s of audio: about 0.15 s, or 0.37 s with drums,
+  on a 4-core, 8-thread laptop. FromPCM uses up to GOMAXPROCS threads.
 
 ## Agent skill
 

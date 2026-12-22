@@ -38,7 +38,7 @@ Drums (`PCMOptions.Drums`):
 - Benchmark (7 songs rendered from MIDI, mir_eval note F-measure): 0.62 to 0.75 with the lead on top, 0.31 to 0.38 in dense mixes (dff5047).
 - Each rule off, one at a time (2026-12-03): without `fixSpikes` the real ringtone gets a 680 ms note 19 semitones too high; without the median a 280 ms rest in the ringtone goes; without `absorbScoops` vocadito drops by 0.03; without `splitRepeats` the benchmark drops by 0.01.
 - Rejected (2026-12-02, vocadito tuning half): no start snap (benchmark 0.75 to 0.63), snap 40 ms (0.64), scoop join 120 ms, a pitch median of 9.
-- Speed (7f8ac15): 30 s at 44.1 kHz in 0.28 s, 0.64 s with drums.
+- Speed (7f8ac15): the benchmark (26 s at 44.1 kHz) in 0.28 s, 0.64 s with drums.
 - Frames are independent, so the spectrum of each frame and the short spectra run in blocks of 64 frames on GOMAXPROCS goroutines. Each worker has its own FFT buffers; the voiced count and the best contrast are joined after the workers, so the notes are the same bits (96 reference files, with and without drums). On a 4-core, 8-thread laptop: BenchmarkFromPCM 336 ms to 152 ms, 541 ms to 365 ms with drums (benchstat, n = 10, p < 0.001). CPU time for 20 runs: 6.9 s to 10.6 s with 8 threads, 7.3 s with 2 threads.
 - Tests: `pcm_test.go`, `onset_test.go`, `BenchmarkFromPCM`, the golden tests.
 
