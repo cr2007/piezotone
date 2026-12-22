@@ -31,8 +31,6 @@ type span struct {
 	onTick, offTick int64
 }
 
-type noteKey struct{ ch, key uint8 }
-
 // FromMIDI reads a standard MIDI file and returns one voice: when notes
 // overlap, the highest note sounds (the skyline rule). o selects the
 // track and channel; see [MIDIOptions]. docs/adr/0002 gives the rules of

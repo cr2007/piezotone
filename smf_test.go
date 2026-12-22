@@ -32,6 +32,7 @@ func readWithGomidi(b []byte) (spans []span, names map[int]string, s *smf.SMF, e
 		return nil, nil, nil, errors.New("SMPTE time")
 	}
 	// Step 2: Collect the notes and the name of each track.
+	type noteKey struct{ ch, key uint8 }
 	names = map[int]string{}
 	for ti, tr := range s.Tracks {
 		var abs int64
