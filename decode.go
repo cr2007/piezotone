@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 
 	"github.com/jfreymuth/oggvorbis"
 	"github.com/mewkiz/flac"
@@ -16,8 +17,12 @@ const maxAudioMinutes, maxRateForTheLimit = 30, 48000
 
 var errTooLong = fmt.Errorf("piezotone: the audio is longer than %d min, or %d min at %d Hz for a higher rate", maxAudioMinutes, maxAudioMinutes, maxRateForTheLimit)
 
-func tooLong(samples, rate int) bool {
-	return samples > maxAudioMinutes*60*min(rate, maxRateForTheLimit)
+func tooLong(samples, rate int) bool { return samples > maxSamples(rate) }
+
+func maxSamples(rate int) int { return maxAudioMinutes * 60 * min(rate, maxRateForTheLimit) }
+
+func withRoomFor(claimed int64, rate int) []float32 {
+	return make([]float32, 0, min(max(claimed, 0), int64(maxSamples(rate)+1)))
 }
 
 // IsMIDI reports whether b starts like a standard MIDI file.
@@ -126,7 +131,7 @@ func decodeFLAC(b []byte) ([]float32, int, error) {
 	}
 	scale := 1 / float32(int64(1)<<(st.Info.BitsPerSample-1))
 	rate := int(st.Info.SampleRate)
-	var out []float32
+	out := withRoomFor(int64(min(st.Info.NSamples, math.MaxInt64)), rate)
 	for {
 		f, err := st.ParseNext()
 		if err == io.EOF {
@@ -164,6 +169,7 @@ func decodeOgg(b []byte) (s []float32, rate int, err error) {
 		return nil, 0, fmt.Errorf("piezotone: Ogg Vorbis: sample rate %d Hz", rate)
 	}
 	buf := make([]float32, 4096*channels)
+	s = withRoomFor(r.Length(), rate)
 	for {
 		n, err := r.Read(buf)
 		s = append(s, mono(buf[:n], channels)...)
