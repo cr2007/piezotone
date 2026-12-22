@@ -152,11 +152,12 @@ func (h *heldKeys) top(sel []span, t int64) int {
 				h.any[w] &^= 1 << (key & 63)
 				continue
 			}
-			latest := len(held) - 1
-			for latest > 0 && sel[held[latest-1]].onTick == sel[held[len(held)-1]].onTick {
-				latest--
+			lastStart := sel[held[len(held)-1]].onTick
+			i := len(held) - 1
+			for i > 0 && sel[held[i-1]].onTick == lastStart {
+				i--
 			}
-			return int(held[latest])
+			return int(held[i])
 		}
 	}
 	return -1
@@ -214,31 +215,32 @@ func pick(spans []span, names map[int]string) (track, ch int) {
 // note sounds, from 0 to 1. It returns 0 when no note has a length.
 func monophony(s []span) float64 {
 	type edge struct {
-		at int64
-		d  int
+		at     int64
+		change int
 	}
 	// Step 1: List the start and end of each note in time order.
-	ev := make([]edge, 0, 2*len(s))
+	edges := make([]edge, 0, 2*len(s))
 	for _, sp := range s {
-		ev = append(ev, edge{sp.onTick, 1}, edge{sp.offTick, -1})
+		edges = append(edges, edge{sp.onTick, 1}, edge{sp.offTick, -1})
 	}
-	slices.SortFunc(ev, func(a, b edge) int { return cmp.Compare(a.at, b.at) })
+	slices.SortFunc(edges, func(a, b edge) int { return cmp.Compare(a.at, b.at) })
 	// Step 2: Add up the time with one note and with any note.
-	var one, some int64
-	n := 0
-	for i, e := range ev {
-		if n > 0 {
-			some += e.at - ev[i-1].at
-			if n == 1 {
-				one += e.at - ev[i-1].at
+	var single, sounding int64
+	held := 0
+	for i, e := range edges {
+		if held > 0 {
+			gap := e.at - edges[i-1].at
+			sounding += gap
+			if held == 1 {
+				single += gap
 			}
 		}
-		n += e.d
+		held += e.change
 	}
-	if some == 0 {
+	if sounding == 0 {
 		return 0
 	}
-	return float64(one) / float64(some)
+	return float64(single) / float64(sounding)
 }
 
 // meanKey returns the mean key of the notes in s.
