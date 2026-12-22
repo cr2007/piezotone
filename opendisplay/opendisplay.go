@@ -49,6 +49,8 @@ func Melody(notes []Step) string {
 	return strings.Join(tok, " ")
 }
 
+// noteName returns the melody name of n: "R" for a rest, the note and octave
+// with "+" for a quarter tone, or the bare index below C0.
 func noteName(n Step) string {
 	switch {
 	case n.Rest:
@@ -87,6 +89,8 @@ func Fit(notes []piezotone.Note, o FitOptions) ([]Step, []string) {
 	return fit(steps, o)
 }
 
+// fit does the work of [Fit] on steps. Zero limits in o become
+// [MaxNotesSealed] and [MaxPlayMS].
 func fit(notes []Step, o FitOptions) ([]Step, []string) {
 	if o.MaxNotes <= 0 {
 		o.MaxNotes = MaxNotesSealed
@@ -102,7 +106,11 @@ func fit(notes []Step, o FitOptions) ([]Step, []string) {
 
 const indexesPerOctave = 24
 
+// shiftIntoRange moves the melody by whole octaves so that its weighted median
+// is in range, then moves each note that is still out of range by octaves into
+// range. The warnings tell what moved.
 func shiftIntoRange(notes []Step) ([]Step, []string) {
+	// Step 1: Move the melody by the octaves of its median.
 	var warns []string
 	octaves := 0
 	if med, ok := weightedMedianIndex(notes); ok {
@@ -115,6 +123,7 @@ func shiftIntoRange(notes []Step) ([]Step, []string) {
 		}
 		warns = append(warns, fmt.Sprintf("moved the melody %s by %d octave(s) into 400 to 12000 Hz", dir, abs(octaves)))
 	}
+	// Step 2: Fold each note that is still out of range.
 	folded := 0
 	var out []Step
 	for _, n := range notes {
@@ -134,6 +143,8 @@ func shiftIntoRange(notes []Step) ([]Step, []string) {
 	return out, warns
 }
 
+// octavesIntoRange returns the fewest whole octaves that move index into
+// [MinIndex] to [MaxIndex]: positive for up, negative for down.
 func octavesIntoRange(index int) int {
 	switch {
 	case index < MinIndex:
@@ -144,14 +155,18 @@ func octavesIntoRange(index int) int {
 	return 0
 }
 
+// onGrid puts the note boundaries on the 5 ms grid. It drops notes that become
+// 0 ms, merges rests that touch and puts a 5 ms rest between two equal notes.
 func onGrid(notes []Step) ([]Step, []string) {
 	var warns []string
 	t, end, short := 0, 0, 0
 	var q []Step
 	for _, n := range notes {
+		// Step 1: Round the end of the note to the grid.
 		t += n.MS
 		boundary := int(math.Round(float64(t)/UnitMS)) * UnitMS
 		n.MS, end = boundary-end, boundary
+		// Step 2: Drop, merge, separate or keep the note.
 		var prev Step
 		hasPrev := len(q) > 0
 		if hasPrev {
@@ -173,20 +188,25 @@ func onGrid(notes []Step) ([]Step, []string) {
 			q = append(q, n)
 		}
 	}
+	// Step 3: Warn about the dropped notes.
 	if short > 0 {
 		warns = append(warns, fmt.Sprintf("dropped %d note(s) shorter than %d ms", short, UnitMS))
 	}
 	return q, warns
 }
 
+// splitAndCut splits notes longer than [MaxNoteMS] and cuts the melody at
+// o.MaxNotes steps and o.MaxMS. The warning tells what the cut dropped.
 func splitAndCut(notes []Step, o FitOptions) ([]Step, []string) {
 	var res []Step
 	total, cutNotes, cutMS := 0, 0, 0
 	for _, n := range notes {
 		for n.MS > 0 {
+			// Step 1: Take the next piece of at most MaxNoteMS.
 			piece := n
 			piece.MS = min(n.MS, MaxNoteMS)
 			n.MS -= piece.MS
+			// Step 2: Drop or shorten a piece past the limits.
 			if len(res) >= o.MaxNotes || total >= o.MaxMS {
 				cutNotes++
 				cutMS += piece.MS
@@ -200,6 +220,7 @@ func splitAndCut(notes []Step, o FitOptions) ([]Step, []string) {
 			res = append(res, piece)
 		}
 	}
+	// Step 3: Warn about the cut.
 	if cutMS == 0 {
 		return res, nil
 	}
@@ -207,6 +228,7 @@ func splitAndCut(notes []Step, o FitOptions) ([]Step, []string) {
 		float64(cutMS)/1000, cutNotes, o.MaxNotes, o.MaxMS/1000)}
 }
 
+// trimRests returns n without the rests at its start and end.
 func trimRests(n []Step) []Step {
 	for len(n) > 0 && n[0].Rest {
 		n = n[1:]
@@ -217,8 +239,11 @@ func trimRests(n []Step) []Step {
 	return n
 }
 
+// abs returns the absolute value of x.
 func abs(x int) int { return max(x, -x) }
 
+// weightedMedianIndex returns the duration-weighted median index of the
+// pitched notes, and reports whether notes has a pitched note.
 func weightedMedianIndex(notes []Step) (int, bool) {
 	var ps []Step
 	total := 0
