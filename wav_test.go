@@ -76,7 +76,7 @@ func riffFile(magic, form string, fmtBody, data []byte) []byte {
 	return slices.Concat([]byte(magic), []byte{0, 0, 0, 0}, []byte(form), wavChunk("fmt ", fmtBody), data)
 }
 
-func TestReadWAV(t *testing.T) {
+func TestReadWAVMixesEachBitDepthToMono(t *testing.T) {
 	stereo := []float32{0.5, 0.5, -0.5, -0.25, 1, 0, 0, -1}
 	wantMean := []float32{0.5, -0.375, 0.5, -0.5}
 	tests := []struct {
@@ -107,7 +107,7 @@ func TestReadWAV(t *testing.T) {
 	}
 }
 
-func TestReadWAVErrors(t *testing.T) {
+func TestReadWAVRefusesBadFiles(t *testing.T) {
 	good := writeWAV([]float32{0.1, 0.2}, 44100, 1, 16, waveFormatPCM, false)
 	adpcm := bytes.Clone(good)
 	const formatTagOffset, waveFormatADPCM = 20, 2
@@ -125,7 +125,7 @@ func TestReadWAVErrors(t *testing.T) {
 	}
 }
 
-func TestReadWAVHeaders(t *testing.T) {
+func TestReadWAVAcceptsOnlyValidHeaders(t *testing.T) {
 	pcm16 := wavChunk("data", []byte{0x00, 0x40, 0x00, 0x80})
 	halfAndMinusOne := []float32{0.5, -1}
 	float64Data := wavChunk("data", binary.LittleEndian.AppendUint64(binary.LittleEndian.AppendUint64(nil, math.Float64bits(0.25)), math.Float64bits(-0.5)))

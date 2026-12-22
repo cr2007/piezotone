@@ -124,7 +124,7 @@ func TestEncodeMovesAHugeNoteInOneStep(t *testing.T) {
 	}
 }
 
-func TestEncodeNameOfContinuationBytesOnly(t *testing.T) {
+func TestEncodeNameOfContinuationBytesOnlyIsEmpty(t *testing.T) {
 	tune, _ := Encode(nil, Options{Name: strings.Repeat("\x80", 12)})
 	if head, _, _ := strings.Cut(tune, ":"); head != "" {
 		t.Errorf("name %q, want an empty name: no letter starts in the first 10 bytes", head)

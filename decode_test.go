@@ -36,7 +36,7 @@ func encodeMP3(t *testing.T, s []float32, rate int) []byte {
 	return out
 }
 
-func TestDecodeMP3(t *testing.T) {
+func TestDecodeMP3KeepsTheRateAndTheNotes(t *testing.T) {
 	ref := refNotes(t)
 	for _, rate := range []int{44100, 48000} {
 		samples, got, err := Decode(encodeMP3(t, synth(ref, rate, true), rate))
@@ -183,7 +183,7 @@ func lameExtension(encoder string, delay, padding int) []byte {
 	return append(b, byte(delay>>4), byte(delay<<4|padding>>8), byte(padding))
 }
 
-func TestLameTag(t *testing.T) {
+func TestLameTagReadsTheDelayAndPadding(t *testing.T) {
 	const delay, padding, decoderDelay = 576, 1000, 529
 	lame := lameExtension("LAME", delay, padding)
 	for _, c := range []struct {
@@ -294,7 +294,7 @@ func TestDecodeBadOggHeaderIsAnError(t *testing.T) {
 	}
 }
 
-func TestDecodeOggWith65Channels(t *testing.T) {
+func TestDecodeOggWith65ChannelsKeepsAllSamples(t *testing.T) {
 	ogg, err := os.ReadFile("testdata/sine440-mono.ogg")
 	if err != nil {
 		t.Fatal(err)

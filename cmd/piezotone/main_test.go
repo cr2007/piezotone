@@ -54,7 +54,7 @@ func TestRunOpenDisplayMovesLowNotesUpTwoOctaves(t *testing.T) {
 	}
 }
 
-func TestRunMIDIFile(t *testing.T) {
+func TestRunMIDIFormatWritesNotesThatReadBack(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "out.mid")
 	if err := run([]string{"-format", "midi", "-o", out, songFile(t)}, new(bytes.Buffer), new(bytes.Buffer)); err != nil {
 		t.Fatal(err)
@@ -70,7 +70,7 @@ func TestRunMIDIFile(t *testing.T) {
 	}
 }
 
-func TestRunErrors(t *testing.T) {
+func TestRunRefusesBadArgumentsAndFiles(t *testing.T) {
 	bad := filepath.Join(t.TempDir(), "x.txt")
 	os.WriteFile(bad, []byte("not audio"), 0o600)
 	for _, args := range [][]string{{}, {"a", "b"}, {bad}, {"/no/such/file"}, {"-format", "wav", bad}} {

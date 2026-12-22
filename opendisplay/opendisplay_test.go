@@ -82,7 +82,7 @@ func TestMelodyNamesRoundTrip(t *testing.T) {
 	}
 }
 
-func TestMIDIIndex(t *testing.T) {
+func TestMIDIIndexIsTheNearestIndex(t *testing.T) {
 	for m := 60; m < 128; m++ {
 		if got := int(math.Round(24 * math.Log2(piezotone.MIDIHz(m)/13.75))); got != MIDIIndex(m) {
 			t.Errorf("MIDI %d: nearest index to its frequency %d, MIDIIndex %d", m, got, MIDIIndex(m))
@@ -90,7 +90,7 @@ func TestMIDIIndex(t *testing.T) {
 	}
 }
 
-func TestFitNotes(t *testing.T) {
+func TestFitMapsMIDINotesToSteps(t *testing.T) {
 	var notes []piezotone.Note
 	var start time.Duration
 	for _, s := range [][2]int{{79, 250}, {72, 250}, {74, 250}, {piezotone.Rest, 250}, {76, 500}, {76, 250}} {
@@ -108,7 +108,7 @@ func TestFitNotes(t *testing.T) {
 	}
 }
 
-func TestMelodyString(t *testing.T) {
+func TestMelodyWritesNameAndLength(t *testing.T) {
 	got := Melody([]Step{{Index: 120, MS: 200}, {Rest: true, MS: 50}, {Index: 117, MS: 5}, {Index: 128, MS: 1275}})
 	want := "A4:200 R:50 G4+:5 C#5:1275"
 	if got != want {
@@ -158,7 +158,7 @@ func TestFit(t *testing.T) {
 	}
 }
 
-func TestFitLimits(t *testing.T) {
+func TestFitCutsAtMaxNotesSealed(t *testing.T) {
 	var in []Step
 	for i := range 300 {
 		in = append(in, Step{Index: 60 + i%200, MS: 150})
