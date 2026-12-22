@@ -1,7 +1,10 @@
 package piezotone
 
 import (
+	"bytes"
+	"encoding/binary"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -138,6 +141,67 @@ func TestDecodeMP3TagsDoNotChangeTheSamples(t *testing.T) {
 		got, _, err := Decode(b)
 		if err != nil || !slices.Equal(got, want) {
 			t.Errorf("%s: %d samples, %v; want the %d samples of the file without the tag", name, len(got), err, len(want))
+		}
+	}
+}
+
+func oggCRC(page []byte) uint32 {
+	var c uint32
+	for _, b := range page {
+		c ^= uint32(b) << 24
+		for range 8 {
+			c = c<<1 ^ 0x04c11db7*(c>>31)
+		}
+	}
+	return c
+}
+
+func patchOggPage(t *testing.T, b []byte, last bool, patch func(page []byte)) []byte {
+	t.Helper()
+	b = slices.Clone(b)
+	at := 0
+	if last {
+		at = bytes.LastIndex(b, []byte("OggS"))
+	}
+	page := b[at:]
+	size := 27 + int(page[26])
+	for _, s := range page[27:size] {
+		size += int(s)
+	}
+	page = page[:size]
+	patch(page)
+	binary.LittleEndian.PutUint32(page[22:], 0)
+	binary.LittleEndian.PutUint32(page[22:], oggCRC(page))
+	return b
+}
+
+func TestDecodeBadOggHeaderIsAnError(t *testing.T) {
+	ogg, err := os.ReadFile("testdata/sine440-mono.ogg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Decode(patchOggPage(t, ogg, false, func([]byte) {})); err != nil {
+		t.Fatalf("the page patch breaks a good file: %v", err)
+	}
+	const vorbisHeader = 28 + 7
+	for name, c := range map[string]struct {
+		last  bool
+		patch func(page []byte)
+	}{
+		"0 channels":                          {false, func(p []byte) { p[vorbisHeader+4] = 0 }},
+		"sample rate 0":                       {false, func(p []byte) { binary.LittleEndian.PutUint32(p[vorbisHeader+5:], 0) }},
+		"last granule before the last sample": {true, func(p []byte) { binary.LittleEndian.PutUint64(p[6:], 0) }},
+	} {
+		s, rate, err := func() (s []float32, rate int, err error) {
+			defer func() {
+				if p := recover(); p != nil {
+					err = fmt.Errorf("panic: %v", p)
+				}
+			}()
+			return Decode(patchOggPage(t, ogg, c.last, c.patch))
+		}()
+		if err == nil || strings.HasPrefix(err.Error(), "panic") || errors.Is(err, errTooLong) {
+			t.Errorf("%s: %d samples at %d Hz, %v; want a decode error", name, len(s), rate, err)
 		}
 	}
 }

@@ -143,14 +143,21 @@ func decodeFLAC(b []byte) ([]float32, int, error) {
 	return out, rate, nil
 }
 
-func decodeOgg(b []byte) ([]float32, int, error) {
+func decodeOgg(b []byte) (s []float32, rate int, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			s, rate, err = nil, 0, fmt.Errorf("piezotone: Ogg Vorbis: bad file: %v", p)
+		}
+	}()
 	r, err := oggvorbis.NewReader(bytes.NewReader(b))
 	if err != nil {
 		return nil, 0, fmt.Errorf("piezotone: Ogg Vorbis: %w", err)
 	}
-	channels, rate := r.Channels(), r.SampleRate()
+	channels := r.Channels()
+	if rate = r.SampleRate(); rate <= 0 {
+		return nil, 0, fmt.Errorf("piezotone: Ogg Vorbis: sample rate %d Hz", rate)
+	}
 	buf := make([]float32, 4096*channels)
-	var s []float32
 	for {
 		n, err := r.Read(buf)
 		s = append(s, buf[:n]...)
