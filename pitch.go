@@ -425,26 +425,30 @@ func onsetPeaks(L grid[float32]) []bool {
 func snapStarts(steps []step, pk []bool, minF int) []step {
 	f := 0
 	for k := range steps {
-		n := steps[k].ms / hopMS
-		if k > 0 && steps[k].midi != Rest {
-			best := -1
-			for d := -snapBackMS / hopMS; d <= 0; d++ {
-				if i := f + d; i >= 0 && i < len(pk) && pk[i] {
-					best = i
-				}
-			}
-			if best >= 0 && best != f {
-				shift := best - f
-				prev := steps[k-1].ms/hopMS + shift
-				if prev >= minF || (steps[k-1].midi == Rest && prev >= 1) {
-					steps[k-1].ms += shift * hopMS
-					steps[k].ms -= shift * hopMS
-					n -= shift
-					f += shift
-				}
+		start := f
+		f += steps[k].ms / hopMS
+		if k == 0 || steps[k].midi == Rest {
+			continue
+		}
+		best := -1
+		for d := -snapBackMS / hopMS; d <= 0; d++ {
+			i := start + d
+			isOnset := i >= 0 && i < len(pk) && pk[i]
+			if isOnset {
+				best = i
 			}
 		}
-		f += n
+		if best < 0 || best == start {
+			continue
+		}
+		shift := best - start
+		prev := steps[k-1].ms/hopMS + shift
+		prevKeepsMinNote := prev >= minF
+		prevRestKeepsAFrame := steps[k-1].midi == Rest && prev >= 1
+		if prevKeepsMinNote || prevRestKeepsAFrame {
+			steps[k-1].ms += shift * hopMS
+			steps[k].ms -= shift * hopMS
+		}
 	}
 	return steps
 }
