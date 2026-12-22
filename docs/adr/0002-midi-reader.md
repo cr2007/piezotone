@@ -25,8 +25,9 @@ FromMIDI used `smf.ReadFrom` of gitlab.com/gomidi/midi/v2 v2.3.24. FuzzFromMIDI 
   - a track ignores the events after its end-of-track event, but its tempo events still count, from tick 0;
   - the end of the file is an error only inside a track chunk; an event can pass the end of its chunk, and the next chunk starts after it;
   - a header with 1 byte of its division gets a zero byte; a division of 0 is 960 ticks per quarter note;
-  - tempo events sort with `sort.Sort` (not stable), and the tempo of an event with too little data is read with zeros after the data;
+  - the tempo of an event with too little data is read with zeros after the data;
   - tick times wrap to 32 bits, as `MetricTicks.Duration` does.
+- Tempo events sort by tick with a stable sort, so at equal ticks the later event in the file wins. gomidi uses `sort.Sort`, which is not stable: with 13 or more tempo events its order at equal ticks depends on the sort. On 300 random files with tempo events in 2 tracks, the stable order matched mido in 300 files and the gomidi order in 75. The 17,256 Lakh files give the same notes with both (`TestFromMIDILaterTempoAtTheSameTickWins`).
 - FromMIDI refuses a track longer than 2^32 ticks, and event times that are negative, go back or pass 24 h.
 - SMPTE time is not supported: 1 of the 17,243 Lakh files uses it.
 - A note on with velocity 0 is a note off. A note with no note off ends at the end of its track.

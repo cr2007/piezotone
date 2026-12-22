@@ -2,6 +2,7 @@ package piezotone
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/binary"
 	"fmt"
 	"math"
@@ -523,5 +524,59 @@ func TestFromMIDIManyHeldNotesOnOneChannelOfAllTracks(t *testing.T) {
 	notes, err := FromMIDI(bytes.NewReader(b), MIDIOptions{Track: -1, Channel: 0})
 	if took := time.Since(start); err != nil || took > 300*time.Millisecond {
 		t.Errorf("20480 held notes in a %d KB file: %d notes, %v, in %v; want under 300 ms: the skyline must not scan all held notes at each event", len(b)>>10, len(notes), err, took)
+	}
+}
+
+func TestFromMIDILaterTempoAtTheSameTickWins(t *testing.T) {
+	r := rand.New(rand.NewPCG(21, 22))
+	const ppq = 480
+	for trial := range 200 {
+		type change struct {
+			tick int64
+			bpm  float64
+		}
+		var changes []change
+		var tracks []smf.Track
+		for range 2 {
+			var tr smf.Track
+			var tick int64
+			for range 4 + r.IntN(12) {
+				d := int64(r.IntN(2) * ppq)
+				tick += d
+				bpm := float64(40 + r.IntN(200))
+				tr.Add(uint32(d), smf.MetaTempo(bpm))
+				changes = append(changes, change{tick, bpm})
+			}
+			tr.Close(0)
+			tracks = append(tracks, tr)
+		}
+		slices.SortStableFunc(changes, func(a, b change) int { return cmp.Compare(a.tick, b.tick) })
+		var lead smf.Track
+		var want []int
+		msAt := func(tick int64) float64 {
+			ms, at, bpm := 0.0, int64(0), 120.0
+			for _, c := range changes {
+				if c.tick >= tick {
+					break
+				}
+				ms += float64(c.tick-at) * 60000 / (bpm * ppq)
+				at, bpm = c.tick, c.bpm
+			}
+			return ms + float64(tick-at)*60000/(bpm*ppq)
+		}
+		for k := range 16 {
+			lead.Add(0, midi.NoteOn(0, uint8(60+k), 100))
+			lead.Add(ppq, midi.NoteOff(0, uint8(60+k)))
+			want = append(want, int(math.Round(msAt(int64(k+1)*ppq))-math.Round(msAt(int64(k)*ppq))))
+		}
+		lead.Close(0)
+		notes, err := FromMIDI(bytes.NewReader(encodeSMF(t, ppq, append(tracks, lead)...)), MIDIOptions{Track: 2, Channel: 0})
+		sameWithin1ms := err == nil && len(notes) == len(want)
+		for i := 0; sameWithin1ms && i < len(want); i++ {
+			sameWithin1ms = abs(int(notes[i].Duration.Milliseconds())-want[i]) <= 1
+		}
+		if !sameWithin1ms {
+			t.Fatalf("trial %d: FromMIDI = %s, %v; want lengths %v ms: at equal ticks, the tempo event that comes later in the file wins", trial, short(notes), err, want)
+		}
 	}
 }

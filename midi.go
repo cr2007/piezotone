@@ -151,10 +151,6 @@ type tempo struct {
 
 type tempos []tempo
 
-func (t tempos) Len() int           { return len(t) }
-func (t tempos) Less(i, j int) bool { return t[i].tick < t[j].tick }
-func (t tempos) Swap(i, j int)      { t[i], t[j] = t[j], t[i] }
-
 func (t tempos) at(tick int64) int {
 	return sort.Search(len(t), func(i int) bool { return t[i].tick > tick }) - 1
 }
@@ -360,7 +356,7 @@ func (s *song) endTrack(first int, ticks int64) {
 }
 
 func (s *song) finish() *song {
-	sort.Sort(s.tempos)
+	slices.SortStableFunc(s.tempos, func(a, b tempo) int { return cmp.Compare(a.tick, b.tick) })
 	var lastTick, lastUS int64
 	for i := range s.tempos {
 		t := &s.tempos[i]
