@@ -70,15 +70,17 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 	}
 	size := largestPow2UpTo(rate / 10)
 	n := (len(samples)*1000 + rate*hopMS - 1) / (rate * hopMS)
-	padded := make([]float32, size+len(samples)+size)
-	copy(padded[size:], samples)
-	for i, v := range padded[size : size+len(samples)] {
-		if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
-			padded[size+i] = 0
+	notFinite := func(v float32) bool { return math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) }
+	if slices.ContainsFunc(samples, notFinite) {
+		samples = slices.Clone(samples)
+		for i, v := range samples {
+			if notFinite(v) {
+				samples[i] = 0
+			}
 		}
 	}
 
-	rms := frameRMS(padded, size, n, rate, rate*25/1000)
+	rms := frameRMS(samples, n, rate, rate*25/1000)
 	peak := slices.Max(rms)
 	floor := peak * math.Pow(10, o.SilenceDB/20)
 
@@ -101,9 +103,7 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 				if silent {
 					continue
 				}
-				for j := range frame {
-					frame[j] = float64(padded[size/2+frameSample(i, rate)+j]) * win[j]
-				}
+				windowed(frame, samples, frameSample(i, rate)-size/2, win)
 				best, contrast := harmonicSalience(spec, frame, mag, sal, lo, rate)
 				noPartialInRange := best == 0
 				if noPartialInRange {
@@ -138,7 +138,7 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 	}
 	minF := max(1, o.MinNoteMS/hopMS)
 	steps := segment(median(midiPerFrame, 5), minF, len(samples)*1000/rate)
-	L := shortLogSpec(padded, size, n, rate)
+	L := shortLogSpec(samples, n, rate)
 	onsets := onsetPeaks(L)
 	steps = splitRepeats(steps, L, rate, minF)
 	steps = absorbScoops(steps)
@@ -149,7 +149,7 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 	}
 	if !slices.ContainsFunc(steps, func(s step) bool { return s.midi != Rest }) {
 		var e float64
-		for _, v := range padded[size : size+len(samples)] {
+		for _, v := range samples {
 			e += float64(v) * float64(v)
 			nn.PeakDB = max(nn.PeakDB, math.Abs(float64(v)))
 		}
@@ -362,7 +362,7 @@ func segment(labels []int, minFrames, totalMS int) []step {
 	return notes
 }
 
-func shortLogSpec(padded []float32, size, n, rate int) grid {
+func shortLogSpec(samples []float32, n, rate int) grid {
 	ss := largestPow2UpTo(rate * 25 / 1000)
 	win := hann(ss)
 	L := newGrid(n, ss/2)
@@ -372,10 +372,7 @@ func shortLogSpec(padded []float32, size, n, rate int) grid {
 		frame := make([]float64, ss)
 		return func(from, to int) {
 			for i := from; i < to; i++ {
-				c := size + frameSample(i, rate) - ss/2
-				for j := range frame {
-					frame[j] = float64(padded[c+j]) * win[j]
-				}
+				windowed(frame, samples, frameSample(i, rate)-ss/2, win)
 				row := L.row(i)
 				spec.run(frame, row)
 				for j := range row {
@@ -701,6 +698,21 @@ func inBlocks(n int, worker func() func(from, to int)) {
 	wg.Wait()
 }
 
+func windowed(frame []float64, samples []float32, start int, win []float64) {
+	if inside := start >= 0 && start+len(frame) <= len(samples); inside {
+		for j, v := range samples[start : start+len(frame)] {
+			frame[j] = float64(v) * win[j]
+		}
+		return
+	}
+	for j := range frame {
+		frame[j] = 0
+		if k := start + j; k >= 0 && k < len(samples) {
+			frame[j] = float64(samples[k]) * win[j]
+		}
+	}
+}
+
 func frameSample(i, rate int) int { return i * rate * hopMS / 1000 }
 
 func largestPow2UpTo(limit int) int {
@@ -719,12 +731,12 @@ func hann(n int) []float64 {
 	return w
 }
 
-func frameRMS(padded []float32, size, n, rate, width int) []float64 {
+func frameRMS(samples []float32, n, rate, width int) []float64 {
 	rms := make([]float64, n)
 	for i := range rms {
-		c := size + frameSample(i, rate)
+		c := frameSample(i, rate)
 		e := 0.0
-		for _, v := range padded[c-width/2 : c+width/2] {
+		for _, v := range samples[max(0, c-width/2):min(len(samples), c+width/2)] {
 			e += float64(v) * float64(v)
 		}
 		rms[i] = math.Sqrt(e / float64(width))
