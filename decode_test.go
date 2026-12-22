@@ -94,18 +94,13 @@ func TestDecodeFFmpeg(t *testing.T) {
 	}
 }
 
-func TestDecodeUnknown(t *testing.T) {
-	if _, _, err := Decode([]byte("hello, world")); err == nil {
-		t.Error("no error")
-	}
-}
-
-func TestDecodeShortFile(t *testing.T) {
+func TestDecodeFindsTheFormatFromTheFirstBytes(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		b    []byte
 		want string
 	}{
+		{"text", []byte("hello, world"), "unknown file format"},
 		{"empty file", nil, "unknown file format"},
 		{"RIFF WAVE header of 12 bytes is a WAV file", []byte("RIFF\x04\x00\x00\x00WAVE"), "no data chunk"},
 	} {
