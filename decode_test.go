@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -119,5 +120,24 @@ func TestDecodeStopsAfter30Min(t *testing.T) {
 				t.Errorf("Decode of 30 min 1 s of silence: %v, want errTooLong", err)
 			}
 		})
+	}
+}
+
+func TestDecodeMP3TagsDoNotChangeTheSamples(t *testing.T) {
+	file := encodeMP3(t, synth(refNotes(t), 44100, true), 44100)
+	want, _, err := Decode(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id3v1 := append([]byte("TAG"), make([]byte, 125)...)
+	id3v2 := append([]byte("ID3\x04\x00\x00\x00\x00\x00\x0a"), make([]byte, 10)...)
+	for name, b := range map[string][]byte{
+		"ID3v1 tag at the end":   append(slices.Clone(file), id3v1...),
+		"ID3v2 tag at the start": append(slices.Clone(id3v2), file...),
+	} {
+		got, _, err := Decode(b)
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("%s: %d samples, %v; want the %d samples of the file without the tag", name, len(got), err, len(want))
+		}
 	}
 }
