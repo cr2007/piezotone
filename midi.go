@@ -179,7 +179,6 @@ func readSMF(b []byte) (*song, error) {
 	var (
 		pos        = min(14, len(b))
 		end        = pos
-		isTrack    bool
 		trackCut   bool
 		tr         int16 = -1
 		status     byte
@@ -200,15 +199,11 @@ func readSMF(b []byte) (*song, error) {
 		return 0, false
 	}
 	stop := func() (*song, error) {
-		if isTrack && pos < end {
-			return nil, errMIDIEnd
-		}
 		s.endTrack(first, trAbs)
 		return s.finish(), nil
 	}
 	for {
 		if pos >= end {
-			isTrack = false
 			if pos == len(b) {
 				return stop()
 			}
@@ -229,7 +224,6 @@ func readSMF(b []byte) (*song, error) {
 				end = pos
 				continue
 			}
-			isTrack = true
 			s.endTrack(first, trAbs)
 			tr++
 			trAbs, closed, first, open, trStatus = 0, false, len(s.spans), [16][128]int32{}, 0
@@ -245,7 +239,6 @@ func readSMF(b []byte) (*song, error) {
 			return nil, errMIDIEnd
 		}
 		if !ok {
-			isTrack = false
 			return stop()
 		}
 		if pos == len(b) {
@@ -270,13 +263,9 @@ func readSMF(b []byte) (*song, error) {
 				return nil, errMIDIEnd
 			}
 			if claimsMoreThanTheFile := int64(n) > int64(len(b)-pos); claimsMoreThanTheFile {
-				isTrack = false
 				return stop()
 			}
-			if n > 0 && pos == len(b) {
-				return stop()
-			}
-			data = b[pos : pos+min(int(n), len(b)-pos)]
+			data = b[pos : pos+int(n)]
 			pos += len(data)
 		case c >= 0x80 && c <= 0xEF:
 			status, trStatus = c, c
@@ -451,15 +440,13 @@ func monophony(s []span) float64 {
 	}
 	ev := make([]edge, 0, 2*len(s))
 	for _, sp := range s {
-		if sp.offTick > sp.onTick {
-			ev = append(ev, edge{sp.onTick, 1}, edge{sp.offTick, -1})
-		}
+		ev = append(ev, edge{sp.onTick, 1}, edge{sp.offTick, -1})
 	}
 	slices.SortFunc(ev, func(a, b edge) int { return cmp.Compare(a.at, b.at) })
 	var one, some int64
 	n := 0
 	for i, e := range ev {
-		if i > 0 && n > 0 {
+		if n > 0 {
 			some += e.at - ev[i-1].at
 			if n == 1 {
 				one += e.at - ev[i-1].at
