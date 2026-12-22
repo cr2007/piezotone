@@ -45,6 +45,8 @@ func TestCommentFormCatchesBadComments(t *testing.T) {
 		want      int
 	}{
 		{"a function with a doc comment and ordered steps passes", "package p\n\n// F returns 1.\nfunc F() int {\n\t// Step 1: Start.\n\tx := 0\n\t// Step 1.1: Add.\n\tx++\n\t// Step 2: Return.\n\treturn x\n}\n", 0},
+		{"a function needs a doc comment", "package p\n\nfunc F() {}\n", 1},
+		{"a doc comment starts with the function name", "package p\n\n// Returns nothing.\nfunc F() {}\n", 1},
 		{"a free comment in a body fails", "package p\n\n// F does nothing.\nfunc F() {\n\t// because of a workaround\n}\n", 1},
 		{"steps start at 1 and go up in order", "package p\n\n// F does nothing.\nfunc F() {\n\t// Step 2: Two.\n\t// Step 1: One.\n}\n", 2},
 		{"a step number has no gap", "package p\n\n// F does nothing.\nfunc F() {\n\t// Step 1: One.\n\t// Step 3: Three.\n}\n", 1},
@@ -70,6 +72,7 @@ func commentProblemsIn(t *testing.T, path string, src any) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	isTest := strings.HasSuffix(path, "_test.go")
 	allowed := map[*ast.CommentGroup]bool{f.Doc: true}
 	var problems []string
 	report := func(pos token.Pos, format string, args ...any) {
@@ -82,6 +85,14 @@ func commentProblemsIn(t *testing.T, path string, src any) []string {
 			allowed[decl.Doc] = true
 			if decl.Body != nil {
 				bodies = append(bodies, decl.Body)
+			}
+			if isTest {
+				continue
+			}
+			name := decl.Name.Name
+			startsWithName := decl.Doc != nil && strings.HasPrefix(decl.Doc.Text(), name+" ")
+			if !startsWithName {
+				report(decl.Pos(), "func %s needs a doc comment that starts with %q", name, name)
 			}
 		case *ast.GenDecl:
 			allowed[decl.Doc] = true
