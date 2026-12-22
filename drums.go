@@ -66,19 +66,19 @@ func drumOnsets(L grid[float32]) []bool {
 	return pk
 }
 
-// addDrums puts the drum hits pk into steps. A hit inside a held note,
+// addDrums puts the drum hits into steps. A hit inside a held note,
 // more than 80 ms after its start and 60 ms before its end, strikes the
 // note again after drumStrikeGapMS of rest. A hit in a rest becomes a
 // tick of drumTickMS at [TickMIDI].
-func addDrums(steps []step, pk []bool) []step {
+func addDrums(steps []step, hits []bool) []step {
 	var out []step
 	t := 0
 	for _, s := range steps {
 		// Step 1: Cut the step at each hit inside it.
 		cur := t
-		for i := (t + hopMS - 1) / hopMS; i < len(pk) && i*hopMS < t+s.ms; i++ {
+		for i := (t + hopMS - 1) / hopMS; i < len(hits) && i*hopMS < t+s.ms; i++ {
 			at := i * hopMS
-			if !pk[i] {
+			if !hits[i] {
 				continue
 			}
 			// Step 1.1: Strike a held note again after a short rest.

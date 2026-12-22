@@ -99,10 +99,10 @@ func onsetPeaks(L grid[float32]) []bool {
 }
 
 // snapStarts moves the start of each pitched note back to the nearest
-// onset in pk up to snapBackMS before it. It moves a start only when the
+// onset up to snapBackMS before it. It moves a start only when the
 // step before keeps minF frames, or one frame for a rest. It changes
 // steps in place.
-func snapStarts(steps []step, pk []bool, minF int) []step {
+func snapStarts(steps []step, onsets []bool, minF int) []step {
 	f := 0
 	for k := range steps {
 		start := f
@@ -114,7 +114,7 @@ func snapStarts(steps []step, pk []bool, minF int) []step {
 		best := -1
 		for d := -snapBackMS / hopMS; d <= 0; d++ {
 			i := start + d
-			isOnset := i >= 0 && i < len(pk) && pk[i]
+			isOnset := i >= 0 && i < len(onsets) && onsets[i]
 			if isOnset {
 				best = i
 			}

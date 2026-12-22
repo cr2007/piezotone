@@ -76,7 +76,7 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 	// Step 5: Find the salience of each frame in parallel blocks.
 	nc := hi - lo + 1
 	win := hann(size)
-	nn := &NoNotesError{Seconds: float64(len(samples)) / float64(rate), Frames: n, Voicing: o.Voicing}
+	noNotes := &NoNotesError{Seconds: float64(len(samples)) / float64(rate), Frames: n, Voicing: o.Voicing}
 	logSal := newGrid[float64](n, nc)
 	voiced := make([]bool, n)
 	var mu sync.Mutex
@@ -114,8 +114,8 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 			}
 			// Step 5.3: Add the counts of the block to the error.
 			mu.Lock()
-			nn.Voiced += framesVoiced
-			nn.BestContrast = max(nn.BestContrast, bestContrast)
+			noNotes.Voiced += framesVoiced
+			noNotes.BestContrast = max(noNotes.BestContrast, bestContrast)
 			mu.Unlock()
 		}
 	})
@@ -142,14 +142,14 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 	}
 	// Step 9: With no pitched note, give the loudness in the error.
 	if !slices.ContainsFunc(steps, func(s step) bool { return s.midi != Rest }) {
-		var e float64
+		var energy, peakSample float64
 		for _, v := range samples {
-			e += float64(v) * float64(v)
-			nn.PeakDB = max(nn.PeakDB, math.Abs(float64(v)))
+			energy += float64(v) * float64(v)
+			peakSample = max(peakSample, math.Abs(float64(v)))
 		}
-		nn.RMSDB = 20 * math.Log10(math.Sqrt(e/float64(max(1, len(samples)))))
-		nn.PeakDB = 20 * math.Log10(nn.PeakDB)
-		return nil, nn
+		noNotes.RMSDB = 20 * math.Log10(math.Sqrt(energy/float64(len(samples))))
+		noNotes.PeakDB = 20 * math.Log10(peakSample)
+		return nil, noNotes
 	}
 	return timed(steps), nil
 }
