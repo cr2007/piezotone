@@ -212,3 +212,19 @@ func TestFromPCMShortMinNoteWithANoteInTheFirstFrames(t *testing.T) {
 		}
 	}
 }
+
+func TestFromPCMNoteStartsDoNotDriftAtRatesThatAreNotAMultipleOf100Hz(t *testing.T) {
+	var ref []tone
+	for k := range 20 {
+		ref = append(ref, tone{float64(60 + k), 500}, tone{Rest, 500})
+	}
+	for _, rate := range []int{44100, 22050, 11025, 16000} {
+		notes, err := FromPCM(synth(ref, rate, true), rate, PCMOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if errs := onsetErrors(ref, notes); slices.Max(errs) > 15 {
+			t.Errorf("%d Hz: onset errors %v ms, want all within 15 ms: a frame is 10 ms, not %d samples", rate, errs, rate*hopMS/1000)
+		}
+	}
+}

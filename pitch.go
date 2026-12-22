@@ -65,8 +65,7 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 		return nil, errors.New("piezotone: the pitch range is empty at this sample rate")
 	}
 	size := largestPow2UpTo(rate / 10)
-	hop := rate * hopMS / 1000
-	n := (len(samples) + hop - 1) / hop
+	n := (len(samples)*1000 + rate*hopMS - 1) / (rate * hopMS)
 	padded := make([]float32, size+len(samples)+size)
 	copy(padded[size:], samples)
 	for i, v := range padded[size : size+len(samples)] {
@@ -75,7 +74,7 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 		}
 	}
 
-	rms := frameRMS(padded, size, hop, n, rate*25/1000)
+	rms := frameRMS(padded, size, n, rate, rate*25/1000)
 	peak := slices.Max(rms)
 	floor := peak * math.Pow(10, o.SilenceDB/20)
 
@@ -94,7 +93,7 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 			continue
 		}
 		for j := range frame {
-			frame[j] = float64(padded[size/2+i*hop+j]) * win[j]
+			frame[j] = float64(padded[size/2+frameSample(i, rate)+j]) * win[j]
 		}
 		top := spec.run(frame, mag)
 		clear(sal)
@@ -140,7 +139,7 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 	}
 	minF := max(1, o.MinNoteMS/hopMS)
 	steps := segment(median(midiPerFrame, 5), minF, len(samples)*1000/rate)
-	L := shortLogSpec(padded, size, hop, n, rate)
+	L := shortLogSpec(padded, size, n, rate)
 	onsets := onsetPeaks(L)
 	steps = splitRepeats(steps, L, rate, minF)
 	steps = absorbScoops(steps)
@@ -336,14 +335,14 @@ func segment(labels []int, minFrames, totalMS int) []step {
 	return notes
 }
 
-func shortLogSpec(padded []float32, size, hop, n, rate int) grid {
+func shortLogSpec(padded []float32, size, n, rate int) grid {
 	ss := largestPow2UpTo(rate * 25 / 1000)
 	win := hann(ss)
 	spec := newMagFFT(ss)
 	frame := make([]float64, ss)
 	L := newGrid(n, ss/2)
 	for i := range n {
-		c := size + i*hop - ss/2
+		c := size + frameSample(i, rate) - ss/2
 		for j := range frame {
 			frame[j] = float64(padded[c+j]) * win[j]
 		}
@@ -655,6 +654,8 @@ func replaceSorted(s []float64, old, v float64) {
 	s[k] = v
 }
 
+func frameSample(i, rate int) int { return i * rate * hopMS / 1000 }
+
 func largestPow2UpTo(limit int) int {
 	p := 1
 	for p*2 <= limit {
@@ -671,10 +672,10 @@ func hann(n int) []float64 {
 	return w
 }
 
-func frameRMS(padded []float32, size, hop, n, width int) []float64 {
+func frameRMS(padded []float32, size, n, rate, width int) []float64 {
 	rms := make([]float64, n)
 	for i := range rms {
-		c := size + i*hop
+		c := size + frameSample(i, rate)
 		e := 0.0
 		for _, v := range padded[c-width/2 : c+width/2] {
 			e += float64(v) * float64(v)
