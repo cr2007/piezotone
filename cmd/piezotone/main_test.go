@@ -94,3 +94,23 @@ func TestRunNoCutByDefault(t *testing.T) {
 		t.Errorf("%d steps, want all 130: opendisplay buzz plays several frames", n)
 	}
 }
+
+func TestCLIExitCodesAndMessages(t *testing.T) {
+	short := midiFile(t, []uint8{69}, 1)
+	for _, c := range []struct {
+		name   string
+		args   []string
+		code   int
+		stderr string
+	}{
+		{"help is not an error", []string{"-h"}, 0, "Usage:"},
+		{"a bad flag prints its error once", []string{"-nosuch", "x"}, 2, "flag provided but not defined: -nosuch\n"},
+		{"warnings print when the buzzer can play no note", []string{short}, 2, "dropped 1 note(s) shorter than 5 ms"},
+	} {
+		var errOut bytes.Buffer
+		code := cli(c.args, new(bytes.Buffer), &errOut)
+		if code != c.code || !strings.Contains(errOut.String(), c.stderr) || strings.Count(errOut.String(), "not defined") > 1 {
+			t.Errorf("%s: exit %d, stderr %q; want exit %d and %q once", c.name, code, errOut.String(), c.code, c.stderr)
+		}
+	}
+}

@@ -51,17 +51,23 @@ const hint = `Speech, noise and drums have no stable pitch.
 For a rough pitch, try -voicing 2.5 to 2.
 A piezo plays square-wave tones only.`
 
-func main() {
-	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
-		if !errors.Is(err, flag.ErrHelp) {
-			fmt.Fprintln(os.Stderr, "piezotone:", strings.TrimPrefix(err.Error(), "piezotone: "))
-		}
-		var nn *piezotone.NoNotesError
-		if errors.As(err, &nn) {
-			fmt.Fprintln(os.Stderr, hint)
-		}
-		os.Exit(2)
+func main() { os.Exit(cli(os.Args[1:], os.Stdout, os.Stderr)) }
+
+var errFlagPrinted = errors.New("the flag package printed the error")
+
+func cli(args []string, stdout, stderr io.Writer) int {
+	err := run(args, stdout, stderr)
+	switch {
+	case err == nil, errors.Is(err, flag.ErrHelp):
+		return 0
+	case !errors.Is(err, errFlagPrinted):
+		fmt.Fprintln(stderr, "piezotone:", strings.TrimPrefix(err.Error(), "piezotone: "))
 	}
+	var nn *piezotone.NoNotesError
+	if errors.As(err, &nn) {
+		fmt.Fprintln(stderr, hint)
+	}
+	return 2
 }
 
 func run(args []string, stdout, stderr io.Writer) error {
@@ -78,7 +84,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	maxNotes := fs.Int("max-notes", 0, "opendisplay: cut the melody at `N` notes and 30 s, for an opendisplay CLI that sends one frame (104 notes encrypted, 119 plain); 0 keeps all")
 	name := fs.String("name", "", "rtttl: tune `NAME`, at most 10 characters (default: the file name)")
 	if err := fs.Parse(args); err != nil {
-		return err
+		return errors.Join(errFlagPrinted, err)
 	}
 	if fs.NArg() != 1 {
 		fs.Usage()
@@ -116,7 +122,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		}
 		steps, warns = opendisplay.Fit(notes, fo)
 		if len(steps) == 0 {
-			return errors.New("found no notes that the buzzer can play")
+			err = errors.New("found no notes that the buzzer can play")
 		}
 		fmt.Fprintln(&out, opendisplay.Melody(steps))
 	case "rtttl":
