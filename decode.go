@@ -126,7 +126,7 @@ func decodeFLAC(b []byte) ([]float32, int, error) {
 	if err != nil {
 		return nil, 0, fmt.Errorf("piezotone: FLAC: %w", err)
 	}
-	if st.Info.BitsPerSample < 4 || st.Info.BitsPerSample > 32 {
+	if st.Info.BitsPerSample < 4 {
 		return nil, 0, fmt.Errorf("piezotone: FLAC: %d bits per sample", st.Info.BitsPerSample)
 	}
 	scale := 1 / float32(int64(1)<<(st.Info.BitsPerSample-1))
