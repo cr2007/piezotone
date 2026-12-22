@@ -12,11 +12,13 @@ import (
 	mp3 "github.com/tphakala/go-mp3"
 )
 
-const maxAudioMinutes = 30
+const maxAudioMinutes, maxRateForTheLimit = 30, 48000
 
-var errTooLong = fmt.Errorf("piezotone: the audio is longer than %d min", maxAudioMinutes)
+var errTooLong = fmt.Errorf("piezotone: the audio is longer than %d min, or %d min at %d Hz for a higher rate", maxAudioMinutes, maxAudioMinutes, maxRateForTheLimit)
 
-func tooLong(samples, rate int) bool { return samples > maxAudioMinutes*60*rate }
+func tooLong(samples, rate int) bool {
+	return samples > maxAudioMinutes*60*min(rate, maxRateForTheLimit)
+}
 
 // IsMIDI reports whether b starts like a standard MIDI file.
 func IsMIDI(b []byte) bool { return bytes.HasPrefix(b, []byte("MThd")) }
@@ -24,7 +26,8 @@ func IsMIDI(b []byte) bool { return bytes.HasPrefix(b, []byte("MThd")) }
 // Decode reads a WAV, MP3, FLAC or Ogg Vorbis file. It finds the format from
 // the first bytes, mixes the channels down to mono and returns the samples
 // and the sample rate. Integer PCM is in [-1, 1]; float WAV and lossy data
-// can go past it. It stops with an error after 30 min of compressed audio.
+// can go past it. It stops with an error after 30 min of compressed audio, or
+// after 30 min of 48 kHz samples at a higher rate.
 func Decode(b []byte) ([]float32, int, error) {
 	switch {
 	case len(b) >= 12 && string(b[:4]) == "RIFF" && string(b[8:12]) == "WAVE":

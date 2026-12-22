@@ -402,3 +402,10 @@ func TestFromPCMQuieterChordKeepsTheMelody(t *testing.T) {
 		t.Errorf("mean F-measure %.3f over %d melodies over a chord 12 dB lower, want 0.95 or more", mean, trials)
 	}
 }
+
+func TestFromPCMMoreThan30MinAt48kHzIsAnError(t *testing.T) {
+	const rate = 96000
+	if _, err := FromPCM(make([]float32, 30*60*48000+1), rate, PCMOptions{}); !errors.Is(err, errTooLong) {
+		t.Errorf("15 min at 96 kHz: %v, want errTooLong: memory grows with the samples, not with the minutes", err)
+	}
+}

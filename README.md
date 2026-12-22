@@ -41,7 +41,8 @@ opendisplay buzz -melody "$(piezotone song.mid)"
   pitch. A clear tone gives 5 or more; white noise stays below 3. For a rough pitch, try `-voicing 2.5`
   to `2`.
 - **No timbre.** A piezo plays square-wave tones only. The output keeps pitch and rhythm only.
-- **At most 30 min of audio.** The analysis uses about 50 MB of memory for each minute. A
+- **At most 30 min of audio**, and at most 30 min of 48 kHz samples (86.4 million) at a higher rate:
+  15 min at 96 kHz. The memory grows with the samples: about 50 MB for each minute at 44.1 kHz. A
   compressed file can hold hours of silence in a few MB, so piezotone stops longer audio with an error.
 
 ## Formats

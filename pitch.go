@@ -41,7 +41,7 @@ const (
 // over a quieter backing chord or bass. It does not work for music in which
 // no one voice is clearly the loudest. When it finds no pitched note, the
 // error is a *NoNotesError. A sample that is NaN or infinite counts as 0.
-// Audio longer than 30 min is an error.
+// Audio longer than 30 min, or 30 min of 48 kHz samples at a higher rate, is an error.
 // docs/adr/0003 gives the steps, their sources and the evidence.
 func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 	const minRateForOneSamplePerHop = 1000 / hopMS
