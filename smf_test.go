@@ -147,7 +147,9 @@ func checkTracks(b []byte) []byte {
 
 // walkTrack copies the events of the track chunk from pos to end. It
 // returns them with the repaired status bytes, the position after them,
-// and cut when an event claims more bytes than the file has. status is
+// and cut when the track ends the file: an event claims more bytes than
+// the file has, or the file ends inside or right after a delta time,
+// which is then dropped. status is
 // the running status, which goes on across tracks.
 func walkTrack(b []byte, pos, end int, status *byte) (trk []byte, next int, cut bool) {
 	vlq := func() (v uint32, ok bool) {
@@ -172,7 +174,7 @@ func walkTrack(b []byte, pos, end int, status *byte) (trk []byte, next int, cut 
 	for pos < end {
 		j := pos
 		if _, deltaOK := vlq(); !deltaOK || pos == len(b) {
-			break
+			return trk, len(b), true
 		}
 		// Step 1.1: Skip the event; add a lost track status byte.
 		c := b[pos]
