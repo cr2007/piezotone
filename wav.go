@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 )
 
 const (
@@ -17,7 +18,8 @@ const (
 // ReadWAV reads a RIFF WAVE file with integer PCM (8, 16, 24 or 32 bit) or
 // float samples (32 or 64 bit), in any channel count. It mixes the channels
 // down to mono and returns the samples and the sample rate. Integer PCM is in
-// [-1, 1]; float samples are as in the file.
+// [-1, 1]; float samples are as in the file. It stops with an error at the
+// first frame past the 30 min limit.
 func ReadWAV(r io.Reader) ([]float32, int, error) {
 	// Step 1: Check the RIFF WAVE header.
 	var hdr [12]byte
@@ -51,19 +53,22 @@ func ReadWAV(r io.Reader) ([]float32, int, error) {
 				format = subformatTag
 			}
 		case "data":
-			// Step 2.2: Convert the data to mono samples.
+			// Step 2.2: Read the data up to the length limit, then mix to mono.
 			if channels == 0 || rate == 0 {
 				return nil, 0, errors.New("piezotone: WAV data chunk before a valid fmt chunk")
 			}
-			data, err := io.ReadAll(io.LimitReader(r, size))
+			if err := wavFormatError(format, bits); err != nil {
+				return nil, 0, err
+			}
+			bytesPastTheLimit := int64(maxSamples(rate)+1) * int64(channels) * int64(bits/8)
+			data, err := io.ReadAll(io.LimitReader(r, min(size, bytesPastTheLimit)))
 			if err != nil {
 				return nil, 0, err
 			}
-			s, err := pcmSamples(data, format, bits)
-			if err != nil {
-				return nil, 0, err
+			if int64(len(data)) == bytesPastTheLimit {
+				return nil, 0, errTooLong
 			}
-			return mono(s, channels), rate, nil
+			return mono(pcmSamples(data, format, bits/8), channels), rate, nil
 		default:
 			// Step 2.3: Skip the chunk and its pad byte.
 			if _, err := io.CopyN(io.Discard, r, size+size%2); err != nil {
@@ -73,17 +78,20 @@ func ReadWAV(r io.Reader) ([]float32, int, error) {
 	}
 }
 
-// pcmSamples converts little-endian WAV sample bytes of format and bits to
-// float32. Integer PCM goes to [-1, 1].
-func pcmSamples(b []byte, format, bits int) ([]float32, error) {
-	// Step 1: Refuse a format or bit depth that is not supported.
-	w := bits / 8
-	knownFormat := format == waveFormatPCM || format == waveFormatFloat
-	wholeBytes := bits%8 == 0 && w >= 1
-	if !knownFormat || !wholeBytes {
-		return nil, fmt.Errorf("piezotone: WAV format %d with %d bits is not supported; use integer PCM or float", format, bits)
+// wavFormatError returns an error for a format and bit depth that
+// [pcmSamples] cannot convert, or nil.
+func wavFormatError(format, bits int) error {
+	isInt := format == waveFormatPCM && slices.Contains([]int{8, 16, 24, 32}, bits)
+	isFloat := format == waveFormatFloat && (bits == 32 || bits == 64)
+	if isInt || isFloat {
+		return nil
 	}
-	// Step 2: Convert each sample.
+	return fmt.Errorf("piezotone: WAV format %d with %d bits is not supported; use integer PCM of 8 to 32 bits, or float", format, bits)
+}
+
+// pcmSamples converts little-endian WAV samples of w bytes, in a format that
+// [wavFormatError] accepts, to float32. Integer PCM goes to [-1, 1].
+func pcmSamples(b []byte, format, w int) []float32 {
 	s := make([]float32, len(b)/w)
 	for i := range s {
 		p := b[i*w:]
@@ -100,11 +108,9 @@ func pcmSamples(b []byte, format, bits int) ([]float32, error) {
 			s[i] = math.Float32frombits(binary.LittleEndian.Uint32(p))
 		case format == waveFormatFloat && w == 8:
 			s[i] = float32(math.Float64frombits(binary.LittleEndian.Uint64(p)))
-		default:
-			return nil, fmt.Errorf("piezotone: WAV format %d with %d bits is not supported", format, bits)
 		}
 	}
-	return s, nil
+	return s
 }
 
 // mono returns the mean of the channels of each frame of the interleaved

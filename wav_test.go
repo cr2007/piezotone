@@ -3,8 +3,12 @@ package piezotone
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
 	"math"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -125,6 +129,20 @@ func TestReadWAVRefusesBadFiles(t *testing.T) {
 	}
 }
 
+func TestReadWAVRefusesAFormatBeforeItReadsTheData(t *testing.T) {
+	const formatTagOffset, bitsOffset, minutes = 20, 34, 16
+	for _, c := range []struct{ format, bits byte }{{waveFormatPCM, 12}, {waveFormatPCM, 64}, {waveFormatFloat, 16}, {2, 16}} {
+		b := writeWAV(nil, 8000, 1, 16, waveFormatPCM, false)
+		b[formatTagOffset], b[bitsOffset] = c.format, c.bits
+		data := &zeroReader{left: minutes * 60 * 8000 * 2}
+		binary.LittleEndian.PutUint32(b[len(b)-4:], minutes*60*8000*2)
+		_, _, err := ReadWAV(io.MultiReader(bytes.NewReader(b), data))
+		if want := fmt.Sprintf("WAV format %d with %d bits is not supported", c.format, c.bits); err == nil || !strings.Contains(err.Error(), want) || data.read > 0 {
+			t.Errorf("%d min of format %d with %d bits: error %v after %d data bytes, want %q before the data", minutes, c.format, c.bits, err, data.read, want)
+		}
+	}
+}
+
 func TestReadWAVAcceptsOnlyValidHeaders(t *testing.T) {
 	pcm16 := wavChunk("data", []byte{0x00, 0x40, 0x00, 0x80})
 	halfAndMinusOne := []float32{0.5, -1}
@@ -148,6 +166,50 @@ func TestReadWAVAcceptsOnlyValidHeaders(t *testing.T) {
 		got, _, err := ReadWAV(bytes.NewReader(c.file))
 		if c.want == nil && err == nil || c.want != nil && (err != nil || !slices.Equal(got, c.want)) {
 			t.Errorf("%s: %v, %v; want %v (nil: an error)", c.name, got, err, c.want)
+		}
+	}
+}
+
+// zeroReader gives left zero bytes and counts the bytes that it gave.
+type zeroReader struct{ left, read int64 }
+
+// Read fills p with zeros up to the bytes that are left.
+func (z *zeroReader) Read(p []byte) (int, error) {
+	if z.left == 0 {
+		return 0, io.EOF
+	}
+	n := int(min(int64(len(p)), z.left))
+	clear(p[:n])
+	z.left -= int64(n)
+	z.read += int64(n)
+	return n, nil
+}
+
+func TestReadWAVStopsAtTheLengthLimit(t *testing.T) {
+	const rate, channels, bits, block = 1000, 2, 16, 32 << 10
+	frameBytes := int64(channels * bits / 8)
+	limitFrames := int64(30 * 60 * rate)
+	hdr := riffFile("RIFF", "WAVE", wavFmt(waveFormatPCM, channels, rate, bits), []byte("data\xff\xff\xff\xff"))
+	for _, c := range []struct {
+		name   string
+		frames int64
+	}{
+		{"exactly 30 min", limitFrames},
+		{"31 min", 31 * 60 * rate},
+	} {
+		z := &zeroReader{left: c.frames * frameBytes}
+		s, _, err := ReadWAV(io.MultiReader(bytes.NewReader(hdr), z))
+		if c.frames <= limitFrames {
+			if err != nil || int64(len(s)) != c.frames {
+				t.Errorf("%s: %d samples, %v; want %d samples", c.name, len(s), err, c.frames)
+			}
+			continue
+		}
+		if !errors.Is(err, errTooLong) {
+			t.Errorf("%s: %v, want errTooLong", c.name, err)
+		}
+		if most := (limitFrames+1)*frameBytes + block; z.read > most {
+			t.Errorf("%s: read %d data bytes, want at most %d: a 2 h WAV must not fill the memory before the limit", c.name, z.read, most)
 		}
 	}
 }
