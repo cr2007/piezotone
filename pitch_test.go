@@ -27,7 +27,7 @@ func synth(tones []tone, rate int, square bool) []float32 {
 	var out []float32
 	phase := 0.0
 	for _, n := range tones {
-		for range n.ms * rate / 1000 {
+		for range int(int64(n.ms) * int64(rate) / 1000) {
 			v := 0.0
 			if n.midi != Rest {
 				phase += 2 * math.Pi * 440 * math.Pow(2, (n.midi-69)/12) / float64(rate)
@@ -389,6 +389,16 @@ func TestFromPCMLongerThan30MinIsAnError(t *testing.T) {
 	const rate = 1000
 	if _, err := FromPCM(make([]float32, 30*60*rate+1), rate, PCMOptions{}); !errors.Is(err, errTooLong) {
 		t.Errorf("30 min and 1 sample: %v, want errTooLong", err)
+	}
+}
+
+func TestFromPCMOneMinuteGivesAOneMinuteMelody(t *testing.T) {
+	notes, err := FromPCM(synth([]tone{{69, 60000}}, 44100, false), 44100, PCMOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last := notes[len(notes)-1]; last.Start+last.Duration != time.Minute {
+		t.Errorf("melody %s ends at %v; want 1m0s: sample times must not overflow a 32-bit int after about 48 s", short(notes), last.Start+last.Duration)
 	}
 }
 

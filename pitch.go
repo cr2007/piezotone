@@ -56,7 +56,7 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 		return nil, errors.New("piezotone: the pitch range is empty at this sample rate")
 	}
 	size := largestPow2UpTo(rate / 10)
-	n := (len(samples)*1000 + rate*hopMS - 1) / (rate * hopMS)
+	n := int((int64(len(samples))*1000 + int64(rate)*hopMS - 1) / (int64(rate) * hopMS))
 	// Step 3: Set each sample that is NaN or infinite to 0.
 	notFinite := func(v float32) bool { return math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) }
 	if slices.ContainsFunc(samples, notFinite) {

@@ -147,7 +147,7 @@ func windowed(frame []float64, samples []float32, start int, win []float64) {
 }
 
 // frameSample returns the index of the sample at the time of frame i.
-func frameSample(i, rate int) int { return i * rate * hopMS / 1000 }
+func frameSample(i, rate int) int { return int(int64(i) * int64(rate) * hopMS / 1000) }
 
 // largestPow2UpTo returns the largest power of 2 that is not more than
 // limit, or 1 when limit is less than 2.
