@@ -275,9 +275,15 @@ func (s *song) timeAt(tick int64) int64 {
 }
 
 // ticksUS returns the length of ticks at bpm in microseconds. It wraps
-// ticks to 32 bits and rounds as gomidi MetricTicks.Duration does.
+// ticks to 32 bits and rounds as gomidi MetricTicks.Duration does. A
+// length of 2^63 ns or more, as at 0 BPM, is -2^63 ns on every platform,
+// as gomidi gives on amd64: Go leaves that conversion to the platform.
 func (s *song) ticksUS(bpm float64, ticks int64) int64 {
-	return time.Duration(int64(math.Round(60000000000 * float64(uint32(ticks)) / (bpm * float64(s.tpq))))).Microseconds()
+	ns := math.Round(60000000000 * float64(uint32(ticks)) / (bpm * float64(s.tpq)))
+	if fitsInt64 := ns < 1<<63; !fitsInt64 {
+		ns = math.MinInt64
+	}
+	return time.Duration(int64(ns)).Microseconds()
 }
 
 // tempoBPM returns the tempo in BPM of a tempo event with n data bytes.
