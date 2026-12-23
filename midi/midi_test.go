@@ -79,7 +79,7 @@ func TestWriteGivesTheBytesOfGomidi(t *testing.T) {
 		for range r.IntN(20) {
 			d := time.Duration(r.IntN(1<<22)) * time.Microsecond * 100
 			if r.IntN(50) == 0 {
-				d = time.Duration(r.Int64N(1<<33)) * time.Millisecond
+				d = time.Duration(r.Int64N(maxDelta+1)) * time.Millisecond
 			}
 			in = append(in, piezotone.Note{MIDI: r.IntN(140) - 6, Duration: d})
 		}
@@ -93,5 +93,41 @@ func TestWriteGivesTheBytesOfGomidi(t *testing.T) {
 		if !bytes.Equal(got.Bytes(), want.Bytes()) {
 			t.Fatalf("trial %d: %v\ngot  % x\nwant % x", trial, in, got.Bytes(), want.Bytes())
 		}
+	}
+}
+
+func TestWriteRefusesADeltaPastTheSMFLimit(t *testing.T) {
+	const maxDelta = 0x0FFFFFFF * time.Millisecond
+	ms := time.Millisecond
+	tests := []struct {
+		name  string
+		notes []piezotone.Note
+	}{
+		{"note one ms past the 4-byte VLQ", []piezotone.Note{{MIDI: 60, Duration: maxDelta + ms}}},
+		{"note past 2^32 ms", []piezotone.Note{{MIDI: 60, Duration: (1<<32 + 5) * ms}}},
+		{"rests that add up past the limit", []piezotone.Note{{MIDI: piezotone.Rest, Duration: maxDelta}, {MIDI: piezotone.Rest, Duration: ms}, {MIDI: 60, Duration: ms}}},
+		{"last rest past the limit", []piezotone.Note{{MIDI: 60, Duration: ms}, {MIDI: piezotone.Rest, Duration: maxDelta + ms}}},
+		{"negative duration", []piezotone.Note{{MIDI: 60, Duration: -ms}}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var b bytes.Buffer
+			if err := Write(&b, tc.notes); err == nil || b.Len() != 0 {
+				t.Errorf("wrote %d bytes, error %v; want no bytes and an error", b.Len(), err)
+			}
+		})
+	}
+	var b bytes.Buffer
+	if err := Write(&b, []piezotone.Note{{MIDI: piezotone.Rest, Duration: maxDelta}, {MIDI: 60, Duration: maxDelta}}); err != nil {
+		t.Errorf("a rest and a note of exactly the limit gave %v", err)
+	}
+}
+
+func TestWriteKeepsANoteShorterThanTheRestBeforeIt(t *testing.T) {
+	ms := time.Millisecond
+	in := []piezotone.Note{{MIDI: piezotone.Rest, Duration: 500 * ms}, {MIDI: 60, Start: 500 * ms, Duration: 10 * ms}}
+	var b bytes.Buffer
+	if err := Write(&b, in); err != nil {
+		t.Fatal(err)
 	}
 }
