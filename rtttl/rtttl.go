@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/cr2007/piezotone"
@@ -46,9 +47,9 @@ type token struct {
 // that put its duration-weighted median note in octaves 4 to 7, and folds the
 // other notes into range. The warnings tell what it changed.
 func Encode(notes []piezotone.Note, o Options) (string, []string) {
-	// Step 1: Remove colons, set the default name and cut to 10 bytes.
+	// Step 1: Drop colons and control characters, set the default, cut.
 	var warns []string
-	name := strings.ReplaceAll(o.Name, ":", "")
+	name := cleanName(o.Name)
 	if name == "" {
 		name = "piezotone"
 	}
@@ -125,6 +126,26 @@ func Encode(notes []piezotone.Note, o Options) (string, []string) {
 type length struct {
 	dur int
 	dot bool
+}
+
+// cleanName returns s without colons and control characters (C0, DEL and
+// C1), so that a file name cannot send escape codes to a terminal. It keeps
+// invalid UTF-8 bytes. When a kept byte forms a C1 control with the byte
+// before it, for example "\xc2" and "\x85" after a removed colon, it drops
+// that control too.
+func cleanName(s string) string {
+	out := make([]byte, 0, len(s))
+	for len(s) > 0 {
+		r, n := utf8.DecodeRuneInString(s)
+		if r != ':' && !unicode.IsControl(r) {
+			out = append(out, s[:n]...)
+			if last, m := utf8.DecodeLastRune(out); unicode.IsControl(last) {
+				out = out[:len(out)-m]
+			}
+		}
+		s = s[n:]
+	}
+	return string(out)
 }
 
 // lengths returns the RTTTL lengths that play d at bpm. A note longer than a

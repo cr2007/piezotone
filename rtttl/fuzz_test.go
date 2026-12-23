@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/cr2007/piezotone"
 )
@@ -28,14 +29,18 @@ func fuzzNotes(b []byte) []piezotone.Note {
 }
 
 func FuzzEncode(f *testing.F) {
-	f.Add([]byte{69, 0, 200, 128, 0, 50, 0, 1, 0}, 0)
-	f.Add([]byte{127, 255, 255}, 25)
-	f.Fuzz(func(t *testing.T, b []byte, bpm int) {
+	f.Add([]byte{69, 0, 200, 128, 0, 50, 0, 1, 0}, 0, "")
+	f.Add([]byte{127, 255, 255}, 25, "a\x1b[8m\nb")
+	f.Add([]byte{}, 0, "x\xc2:\x85y")
+	f.Fuzz(func(t *testing.T, b []byte, bpm int, name string) {
 		notes := fuzzNotes(b)
-		tune, _ := Encode(notes, Options{BPM: bpm % 1000})
+		tune, _ := Encode(notes, Options{Name: name, BPM: bpm % 1000})
 		head := strings.Split(tune, ":")
 		if len(head) != 3 || len(head[0]) > 10 {
 			t.Fatalf("bad sections in %q", tune)
+		}
+		if strings.ContainsFunc(head[0], unicode.IsControl) {
+			t.Fatalf("name %q gives a control character in %q", name, head[0])
 		}
 		for _, tok := range strings.Split(head[2], ",") {
 			if tok == "" && len(notes) == 0 {

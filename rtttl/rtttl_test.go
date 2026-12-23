@@ -136,6 +136,20 @@ func TestEncodeNameOfContinuationBytesOnlyIsEmpty(t *testing.T) {
 	}
 }
 
+func TestEncodeNameDropsControlCharacters(t *testing.T) {
+	for _, c := range []struct{ name, want string }{
+		{"a\x1b[8m\nb\u0085", "a[8mb"},
+		{"x\xc2:\x85y", "xy"},
+		{"x\xc2\x01\x85y", "xy"},
+		{"x\xc2\xc2\x01\x85\x85y", "xy"},
+	} {
+		tune, _ := Encode(nil, Options{Name: c.name})
+		if head, _, _ := strings.Cut(tune, ":"); head != c.want {
+			t.Errorf("name %q gives %q, want %q: a control character in a file name must not reach the terminal, also not one that two bytes form after a removal", c.name, head, c.want)
+		}
+	}
+}
+
 func TestEncodePicksTheTempo(t *testing.T) {
 	ms := time.Millisecond
 	for _, c := range []struct {
