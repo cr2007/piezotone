@@ -109,6 +109,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if !knownFormat {
 		return fmt.Errorf("unknown format %q; use opendisplay, rtttl or midi", *format)
 	}
+	if sameFile(*outFile, fs.Arg(0)) {
+		return fmt.Errorf("-o %q is the input file; give another output FILE", *outFile)
+	}
 	// Step 2: Read the file and find its notes.
 	data, err := readInput(fs.Arg(0))
 	if err != nil {
@@ -189,4 +192,11 @@ func readInput(name string) ([]byte, error) {
 	data := make([]byte, info.Size())
 	_, err = io.ReadFull(f, data)
 	return data, err
+}
+
+// sameFile reports whether the paths a and b name the same existing file.
+func sameFile(a, b string) bool {
+	fa, errA := os.Stat(a)
+	fb, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(fa, fb)
 }

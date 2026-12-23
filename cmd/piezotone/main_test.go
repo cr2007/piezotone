@@ -122,6 +122,26 @@ func TestRunRefusesAFileLargerThanTheInputLimit(t *testing.T) {
 	}
 }
 
+func TestCLIRefusesToOverwriteTheInput(t *testing.T) {
+	file := songFile(t)
+	link := filepath.Join(t.TempDir(), "link.mid")
+	if err := os.Link(file, link); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, out := range []string{file, link} {
+		if code := cli([]string{"-o", out, file}, new(bytes.Buffer), new(bytes.Buffer)); code == 0 {
+			t.Errorf("-o %s: exit 0, want an error: it names the input file", out)
+		}
+		if after, _ := os.ReadFile(file); !bytes.Equal(after, before) {
+			t.Fatalf("-o %s: the input changed from %d to %d bytes", out, len(before), len(after))
+		}
+	}
+}
+
 func TestRunNoCutByDefault(t *testing.T) {
 	var keys []uint8
 	for i := range 130 {

@@ -38,7 +38,7 @@ Args ==
 
 Format ==
     /\ stage = "format"
-    /\ IF format \in Formats THEN Go("read") ELSE Fail("format")
+    /\ IF format \in Formats THEN Go("read") \/ Fail("sameFile") ELSE Fail("format")
     /\ UNCHANGED <<format, output, stderr, exit>>
 
 Read ==
