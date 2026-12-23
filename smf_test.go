@@ -90,29 +90,54 @@ func FuzzReadSMF(f *testing.F) {
 	f.Add(oneTrackSMF("\x00\x90\x3c\x64\x00\xff\x05\x01x\x60\x3c\x00"))
 	f.Add([]byte("MThd\x00\x00\x00\x06\x00\x01\x00\x02\x00\x60XXXX\x00\x00\x00\x01\x00MTrk\x00\x00\x00\x04\x00\x90\x3c\x64MTrk\x00\x00\x00\x03\x60\x3c\x00MTrk\x01"))
 	// Step 2: Compare the errors, notes, names and times of both readers.
-	f.Fuzz(func(t *testing.T, b []byte) {
-		spans, names, old, oldErr := readWithGomidi(b)
-		s, err := readSMF(b)
-		if err == nil && s.longTrack >= 0 {
-			err = errors.New("too long")
+	f.Fuzz(compareReaders)
+}
+
+// compareReaders fails t when readSMF and gomidi on checkTracks(b) give a
+// different error, different notes, track names or note times.
+func compareReaders(t *testing.T, b []byte) {
+	spans, names, old, oldErr := readWithGomidi(b)
+	s, err := readSMF(b)
+	if err == nil && s.longTrack >= 0 {
+		err = errors.New("too long")
+	}
+	if (err == nil) != (oldErr == nil) {
+		t.Fatalf("readSMF error %v, gomidi error %v", err, oldErr)
+	}
+	if err != nil {
+		return
+	}
+	if !reflect.DeepEqual(s.spans, spans) || !maps.Equal(s.names, names) {
+		t.Fatalf("readSMF %v %v, gomidi %v %v", s.spans, s.names, spans, names)
+	}
+	for _, sp := range spans {
+		for _, tick := range []int64{sp.onTick, sp.offTick} {
+			if got, want := s.timeAt(tick), old.TimeAt(tick); got != want {
+				t.Fatalf("time at tick %d: %d us, gomidi %d us", tick, got, want)
+			}
 		}
-		if (err == nil) != (oldErr == nil) {
-			t.Fatalf("readSMF error %v, gomidi error %v", err, oldErr)
-		}
-		if err != nil {
-			return
-		}
-		if !reflect.DeepEqual(s.spans, spans) || !maps.Equal(s.names, names) {
-			t.Fatalf("readSMF %v %v, gomidi %v %v", s.spans, s.names, spans, names)
-		}
-		for _, sp := range spans {
-			for _, tick := range []int64{sp.onTick, sp.offTick} {
-				if got, want := s.timeAt(tick), old.TimeAt(tick); got != want {
-					t.Fatalf("time at tick %d: %d us, gomidi %d us", tick, got, want)
+	}
+}
+
+func TestReadSMFAgreesWithGomidiAtEveryChunkLengthAndCut(t *testing.T) {
+	const (
+		header = "MThd\x00\x00\x00\x06\x00\x01\x00\x02\x01\xe0"
+		lead   = "\x00\x90\x48\x64\x00\xff\x03\x02hi\x83\x60\x48\x00\x00\xf0\x02\x7e\xf7\x00\x90\x4a\x64\x80\x80\x80\x83\x60\x80\x4a\x00\x00\xff\x2f\x00"
+		bass   = "\x00\x91\x30\x64\x60\x81\x30\x00"
+	)
+	for leadLen := range len(lead) + 3 {
+		for bassLen := range len(bass) + 3 {
+			b := binary.BigEndian.AppendUint32([]byte(header+"MTrk"), uint32(leadLen))
+			b = binary.BigEndian.AppendUint32(append(b, lead+"MTrk"...), uint32(bassLen))
+			b = append(b, bass...)
+			for cut := 14; cut <= len(b); cut++ {
+				name := fmt.Sprintf("lead%d/bass%d/cut%d", leadLen, bassLen, cut)
+				if !t.Run(name, func(t *testing.T) { compareReaders(t, b[:cut]) }) {
+					return
 				}
 			}
 		}
-	})
+	}
 }
 
 // checkTracks returns b with the repairs of readSMF made in the bytes, so
