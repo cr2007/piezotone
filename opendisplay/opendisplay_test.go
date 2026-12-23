@@ -228,3 +228,100 @@ func TestFitWarningsTellWhatChanged(t *testing.T) {
 		}
 	}
 }
+
+func TestShiftIntoRangeMatchesTheOldCode(t *testing.T) {
+	r := rand.New(rand.NewPCG(7, 8))
+	for trial := range 20000 {
+		var steps []Step
+		for range r.IntN(10) {
+			s := Step{Index: r.IntN(400) - 80, MS: r.IntN(2000)}
+			switch r.IntN(8) {
+			case 0:
+				s = Step{Rest: true, MS: r.IntN(500)}
+			case 1:
+				s.Index = int(r.Int64()) >> r.IntN(64)
+			case 2:
+				s.MS = int(r.Int64()) >> r.IntN(64)
+			}
+			steps = append(steps, s)
+		}
+		checkShiftIntoRangeMatchesTheOldCode(t, trial, steps)
+	}
+}
+
+// checkShiftIntoRangeMatchesTheOldCode fails t when [shiftIntoRange] and
+// [oldShiftIntoRange] give different steps or warnings for steps.
+func checkShiftIntoRangeMatchesTheOldCode(t *testing.T, trial int, steps []Step) {
+	t.Helper()
+	got, gotWarns := shiftIntoRange(slices.Clone(steps))
+	want, wantWarns := oldShiftIntoRange(slices.Clone(steps))
+	if !slices.Equal(got, want) || !slices.Equal(gotWarns, wantWarns) {
+		t.Fatalf("trial %d: shiftIntoRange(%v) = %v %q; the old code gives %v %q", trial, steps, got, gotWarns, want, wantWarns)
+	}
+}
+
+// oldShiftIntoRange is shiftIntoRange before the octave rule moved to
+// internal/octaverule. It is the reference of the refactor.
+func oldShiftIntoRange(notes []Step) ([]Step, []string) {
+	// Step 1: Move the melody by the octaves of its median.
+	var warns []string
+	octaves := 0
+	if med, ok := oldWeightedMedianIndex(notes); ok {
+		octaves = oldOctavesIntoRange(med)
+	}
+	if octaves != 0 {
+		dir, by := "up", octaves
+		if octaves < 0 {
+			dir, by = "down", -octaves
+		}
+		warns = append(warns, fmt.Sprintf("moved the melody %s by %d octave(s) into 400 to 12000 Hz", dir, by))
+	}
+	// Step 2: Fold each note that is still out of range.
+	folded := 0
+	var out []Step
+	for _, n := range notes {
+		if !n.Rest {
+			n.Index += indexesPerOctave * octaves
+			if fold := oldOctavesIntoRange(n.Index); fold != 0 {
+				n.Index += indexesPerOctave * fold
+				folded++
+			}
+		}
+		out = append(out, n)
+	}
+	if folded > 0 {
+		warns = append(warns, fmt.Sprintf("moved %d note(s) by octaves into 400 to 12000 Hz", folded))
+	}
+	return out, warns
+}
+
+// oldOctavesIntoRange is the old octavesIntoRange of opendisplay.
+func oldOctavesIntoRange(index int) int {
+	switch {
+	case index < MinIndex:
+		return (MinIndex - index + indexesPerOctave - 1) / indexesPerOctave
+	case index > MaxIndex:
+		return -((index - MaxIndex + indexesPerOctave - 1) / indexesPerOctave)
+	}
+	return 0
+}
+
+// oldWeightedMedianIndex is the old weightedMedianIndex of opendisplay.
+func oldWeightedMedianIndex(notes []Step) (int, bool) {
+	var ps []Step
+	total := 0
+	for _, n := range notes {
+		if !n.Rest {
+			ps = append(ps, n)
+			total += n.MS
+		}
+	}
+	slices.SortStableFunc(ps, func(a, b Step) int { return a.Index - b.Index })
+	acc := 0
+	for _, n := range ps {
+		if acc += n.MS; 2*acc >= total {
+			return n.Index, true
+		}
+	}
+	return 0, false
+}

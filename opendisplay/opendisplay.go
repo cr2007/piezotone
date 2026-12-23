@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/cr2007/piezotone"
+	"github.com/cr2007/piezotone/internal/octaverule"
 )
 
 // Buzzer limits of OpenDisplay firmware 2.x. Source: go-opendisplay
@@ -106,16 +107,17 @@ func fit(notes []Step, o FitOptions) ([]Step, []string) {
 
 const indexesPerOctave = 24
 
-// shiftIntoRange moves the melody by whole octaves so that its weighted median
-// is in range, then moves each note that is still out of range by octaves into
-// range. The warnings tell what moved.
+// shiftIntoRange moves the notes into [MinIndex] to [MaxIndex] by the octave
+// rule of [octaverule.Move]. The warnings tell what moved.
 func shiftIntoRange(notes []Step) ([]Step, []string) {
-	// Step 1: Move the melody by the octaves of its median.
-	var warns []string
-	octaves := 0
-	if med, ok := weightedMedianIndex(notes); ok {
-		octaves = octavesIntoRange(med)
+	// Step 1: Move the pitched notes into range.
+	ps := make([]octaverule.Pitch, len(notes))
+	for i, n := range notes {
+		ps[i] = octaverule.Pitch{Value: n.Index, Weight: int64(n.MS), Rest: n.Rest}
 	}
+	octaves, folded := octaverule.Move(ps, octaverule.Range{Lo: MinIndex, Hi: MaxIndex, PerOctave: indexesPerOctave})
+	// Step 2: Collect the notes and the warnings.
+	var warns []string
 	if octaves != 0 {
 		dir, by := "up", octaves
 		if octaves < 0 {
@@ -123,35 +125,15 @@ func shiftIntoRange(notes []Step) ([]Step, []string) {
 		}
 		warns = append(warns, fmt.Sprintf("moved the melody %s by %d octave(s) into 400 to 12000 Hz", dir, by))
 	}
-	// Step 2: Fold each note that is still out of range.
-	folded := 0
-	var out []Step
-	for _, n := range notes {
-		if !n.Rest {
-			n.Index += indexesPerOctave * octaves
-			if fold := octavesIntoRange(n.Index); fold != 0 {
-				n.Index += indexesPerOctave * fold
-				folded++
-			}
-		}
-		out = append(out, n)
-	}
 	if folded > 0 {
 		warns = append(warns, fmt.Sprintf("moved %d note(s) by octaves into 400 to 12000 Hz", folded))
 	}
-	return out, warns
-}
-
-// octavesIntoRange returns the fewest whole octaves that move index into
-// [MinIndex] to [MaxIndex]: positive for up, negative for down.
-func octavesIntoRange(index int) int {
-	switch {
-	case index < MinIndex:
-		return (MinIndex - index + indexesPerOctave - 1) / indexesPerOctave
-	case index > MaxIndex:
-		return -((index - MaxIndex + indexesPerOctave - 1) / indexesPerOctave)
+	var out []Step
+	for i, n := range notes {
+		n.Index = ps[i].Value
+		out = append(out, n)
 	}
-	return 0
+	return out, warns
 }
 
 // onGrid puts the note boundaries on the 5 ms grid. It drops notes that become
@@ -236,25 +218,4 @@ func trimRests(n []Step) []Step {
 		n = n[:len(n)-1]
 	}
 	return n
-}
-
-// weightedMedianIndex returns the duration-weighted median index of the
-// pitched notes, and reports whether notes has a pitched note.
-func weightedMedianIndex(notes []Step) (int, bool) {
-	var ps []Step
-	total := 0
-	for _, n := range notes {
-		if !n.Rest {
-			ps = append(ps, n)
-			total += n.MS
-		}
-	}
-	slices.SortStableFunc(ps, func(a, b Step) int { return a.Index - b.Index })
-	acc := 0
-	for _, n := range ps {
-		if acc += n.MS; 2*acc >= total {
-			return n.Index, true
-		}
-	}
-	return 0, false
 }

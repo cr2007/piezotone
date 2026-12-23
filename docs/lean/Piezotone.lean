@@ -14,8 +14,8 @@ namespace Piezotone
 
 /-- Models the current Go code.
 A pitched note as the weighted median sees it: `(value, weight)`.
-Go: `Step{Index, MS}` in `opendisplay/opendisplay.go` and `Note{MIDI, Duration}` in
-`rtttl/rtttl.go`, after the loop that drops the rests. -/
+Go: `Pitch{Value, Weight}` in `internal/octaverule/octaverule.go`, after the loop that drops
+the rests. -/
 abbrev Item := Int × Int
 
 /-- Models the current Go code.
@@ -26,7 +26,7 @@ def insertByValue (x : Item) : List Item → List Item
   | y :: ys => if x.1 ≤ y.1 then x :: y :: ys else y :: insertByValue x ys
 
 /-- Models the current Go code.
-`slices.SortStableFunc(ps, func(a, b) int { return a.Index - b.Index })`.
+`slices.SortStableFunc(pitched, func(a, b) int { return a.Value - b.Value })`.
 A stable sort has exactly one result, so this insertion sort gives the same list as the Go sort. -/
 def sortStable : List Item → List Item
   | [] => []
@@ -34,30 +34,26 @@ def sortStable : List Item → List Item
 
 /-- Models the current Go code.
 The sum of the weights of the items whose value satisfies `p`.
-With `p = fun _ => true` it is `total` of `weightedMedianIndex` (`total += n.MS`). -/
+With `p = fun _ => true` it is `total` of `weightedMedian` (`total += p.Weight`). -/
 def weightOf (p : Int → Bool) : List Item → Int
   | [] => 0
   | (v, w) :: rest => (if p v then w else 0) + weightOf p rest
 
 /-- Models the current Go code.
-`total` in `weightedMedianIndex` and `weightedMedianMIDI`. -/
+`total` in `weightedMedian`. -/
 def totalWeight (xs : List Item) : Int := weightOf (fun _ => true) xs
 
 /-- Models the current Go code.
-The loop of `weightedMedianIndex` (`opendisplay/opendisplay.go`):
-`for _, n := range ps { if acc += n.MS; 2*acc >= total { return n.Index, true } }; return 0, false`.
+The loop of `weightedMedian` (`internal/octaverule/octaverule.go`):
+`for _, p := range pitched { if acc += p.Weight; 2*acc >= total { return p.Value, true } }; return 0, false`.
 `none` is `ok == false`. -/
 def scan (total : Int) : Int → List Item → Option Int
   | _, [] => none
   | acc, (v, w) :: rest => if 2 * (acc + w) ≥ total then some v else scan total (acc + w) rest
 
 /-- Models the current Go code.
-`weightedMedianIndex` in `opendisplay/opendisplay.go`, from the list of pitched notes. -/
-def weightedMedianIndex (ps : List Item) : Option Int := scan (totalWeight ps) 0 (sortStable ps)
-
-/-- Models the current Go code.
-`weightedMedianMIDI` in `rtttl/rtttl.go`. It is the same algorithm on `(MIDI, Duration)`. -/
-def weightedMedianMIDI (ps : List Item) : Option Int := weightedMedianIndex ps
+`weightedMedian` in `internal/octaverule/octaverule.go`, from the list of pitched notes. -/
+def weightedMedian (ps : List Item) : Option Int := scan (totalWeight ps) 0 (sortStable ps)
 
 /-- Proof helper, not Go code.
 The list is in order of value, from low to high. -/
@@ -249,10 +245,10 @@ theorem scan_le_hi (total acc hi : Int) (ys : List Item) (hs : Sorted ys)
 
 /-- Theorem 1 (GitHub issue 3). If the notes with a value in `[lo, hi]` carry more than half of
 the total weight, the weighted median is in `[lo, hi]`. The weights must not be negative. -/
-theorem weightedMedianIndex_mem_interval (ps : List Item) (lo hi : Int)
+theorem weightedMedian_mem_interval (ps : List Item) (lo hi : Int)
     (hw : ∀ x ∈ ps, 0 ≤ x.2)
     (hmaj : totalWeight ps < 2 * weightOf (fun v => decide (lo ≤ v ∧ v ≤ hi)) ps) :
-    ∃ v, weightedMedianIndex ps = some v ∧ lo ≤ v ∧ v ≤ hi := by
+    ∃ v, weightedMedian ps = some v ∧ lo ≤ v ∧ v ≤ hi := by
   have hws : ∀ x ∈ sortStable ps, 0 ≤ x.2 := fun x hx => hw x ((mem_sortStable x ps).1 hx)
   have hsplit := weightOf_add_le_total (fun v => decide (v < lo))
     (fun v => decide (lo ≤ v ∧ v ≤ hi)) ps (fun v h1 h2 => by simp at h1 h2; omega) hw
@@ -266,7 +262,7 @@ theorem weightedMedianIndex_mem_interval (ps : List Item) (lo hi : Int)
     (by rw [weightOf_sortStable]; omega) hv
 
 /-- Theorem 1, second part: the weighted median is the value of one of the notes. -/
-theorem weightedMedianIndex_mem (ps : List Item) (v : Int) (h : weightedMedianIndex ps = some v) :
+theorem weightedMedian_mem (ps : List Item) (v : Int) (h : weightedMedian ps = some v) :
     ∃ w, (v, w) ∈ ps := by
   obtain ⟨w, hw⟩ := scan_mem _ _ v _ h
   exact ⟨w, (mem_sortStable _ ps).1 hw⟩
@@ -281,7 +277,7 @@ def MinIndex : Int := 117
 `MaxIndex` in `opendisplay/opendisplay.go`. -/
 def MaxIndex : Int := 234
 
-/-- Old loop (before the closed form `octavesIntoRange`), kept as the specification of the closed form.
+/-- Old loop (before the closed form `octavesInto`), kept as the specification of the closed form.
 The first loop on `octaves` in `shiftIntoRange` (`opendisplay/opendisplay.go`):
 `for med+indexesPerOctave*octaves < MinIndex { octaves++ }`. Go uses `lo = MinIndex`.
 Lean accepts this definition only with a proof that the measure goes down, so the loop ends. -/
@@ -289,32 +285,32 @@ def shiftIntoRangeOctavesUp (lo med octaves : Int) : Int :=
   if h : med + 24 * octaves < lo then shiftIntoRangeOctavesUp lo med (octaves + 1) else octaves
 termination_by (lo - med - 24 * octaves).toNat
 
-/-- Old loop (before the closed form `octavesIntoRange`), kept as the specification of the closed form.
+/-- Old loop (before the closed form `octavesInto`), kept as the specification of the closed form.
 The second loop on `octaves` in `shiftIntoRange`:
 `for med+indexesPerOctave*octaves > MaxIndex { octaves-- }`. Go uses `hi = MaxIndex`. -/
 def shiftIntoRangeOctavesDown (hi med octaves : Int) : Int :=
   if h : med + 24 * octaves > hi then shiftIntoRangeOctavesDown hi med (octaves - 1) else octaves
 termination_by (med + 24 * octaves - hi).toNat
 
-/-- Old loop (before the closed form `octavesIntoRange`), kept as the specification of the closed form.
-`octaves` in `shiftIntoRange`: 0 when `weightedMedianIndex` gives no median. -/
+/-- Old loop (before the closed form `octavesInto`), kept as the specification of the closed form.
+`octaves` in `shiftIntoRange`: 0 when `weightedMedian` gives no median. -/
 def shiftIntoRangeOctaves (lo hi : Int) : Option Int → Int
   | none => 0
   | some med => shiftIntoRangeOctavesDown hi med (shiftIntoRangeOctavesUp lo med 0)
 
-/-- Old loop (before the closed form `octavesIntoRange`), kept as the specification of the closed form.
+/-- Old loop (before the closed form `octavesInto`), kept as the specification of the closed form.
 The note loop `for ; n.Index < MinIndex; n.Index += indexesPerOctave {}` in `shiftIntoRange`. -/
 def shiftIntoRangeFoldUp (lo x : Int) : Int :=
   if h : x < lo then shiftIntoRangeFoldUp lo (x + 24) else x
 termination_by (lo - x).toNat
 
-/-- Old loop (before the closed form `octavesIntoRange`), kept as the specification of the closed form.
+/-- Old loop (before the closed form `octavesInto`), kept as the specification of the closed form.
 The note loop `for ; n.Index > MaxIndex; n.Index -= indexesPerOctave {}` in `shiftIntoRange`. -/
 def shiftIntoRangeFoldDown (hi x : Int) : Int :=
   if h : x > hi then shiftIntoRangeFoldDown hi (x - 24) else x
 termination_by (x - hi).toNat
 
-/-- Old loop (before the closed form `octavesIntoRange`), kept as the specification of the closed form.
+/-- Old loop (before the closed form `octavesInto`), kept as the specification of the closed form.
 The new `Index` of one note in `shiftIntoRange`: `n.Index += indexesPerOctave * octaves`, then
 the two fold loops. -/
 def shiftIntoRangeNote (lo hi octaves x : Int) : Int :=
@@ -401,8 +397,8 @@ than half of the pitched time, `shiftIntoRange` does not move the melody. Notes 
 fold one by one. -/
 theorem shiftIntoRange_no_shift (ps : List Item) (hw : ∀ x ∈ ps, 0 ≤ x.2)
     (hmaj : totalWeight ps < 2 * weightOf (fun v => decide (MinIndex ≤ v ∧ v ≤ MaxIndex)) ps) :
-    shiftIntoRangeOctaves MinIndex MaxIndex (weightedMedianIndex ps) = 0 := by
-  obtain ⟨v, hv, hlo, hhi⟩ := weightedMedianIndex_mem_interval ps MinIndex MaxIndex hw hmaj
+    shiftIntoRangeOctaves MinIndex MaxIndex (weightedMedian ps) = 0 := by
+  obtain ⟨v, hv, hlo, hhi⟩ := weightedMedian_mem_interval ps MinIndex MaxIndex hw hmaj
   rw [hv]
   have h := shiftIntoRangeOctaves_spec MinIndex MaxIndex v (by decide)
   simp only at h
@@ -439,21 +435,21 @@ theorem octave_gt_max (f : Int) : octave f > MaxOctave ↔ 108 ≤ f := by
   rw [tdiv_twelve]
   split <;> omega
 
-/-- Old loop (before the closed form `octavesIntoRange`), kept as the specification of the closed form.
+/-- Old loop (before the closed form `octavesInto`), kept as the specification of the closed form.
 The note loop `for ; octave(f) < MinOctave; f += 12 {}` in `Encode` (`rtttl/rtttl.go`). -/
 def encodeFoldUp (f : Int) : Int :=
   if h : octave f < MinOctave then encodeFoldUp (f + 12) else f
 termination_by (60 - f).toNat
 decreasing_by have := (octave_lt_min f).1 h; omega
 
-/-- Old loop (before the closed form `octavesIntoRange`), kept as the specification of the closed form.
+/-- Old loop (before the closed form `octavesInto`), kept as the specification of the closed form.
 The note loop `for ; octave(f) > MaxOctave; f -= 12 {}` in `Encode`. -/
 def encodeFoldDown (f : Int) : Int :=
   if h : octave f > MaxOctave then encodeFoldDown (f - 12) else f
 termination_by (f - 107).toNat
 decreasing_by have := (octave_gt_max f).1 h; omega
 
-/-- Old loop (before the closed form `octavesIntoRange`), kept as the specification of the closed form.
+/-- Old loop (before the closed form `octavesInto`), kept as the specification of the closed form.
 The new MIDI value of one note in `Encode`: `m += 12 * shift; f := m`, then the two fold loops. -/
 def encodeNote (shift m : Int) : Int := encodeFoldDown (encodeFoldUp (m + 12 * shift))
 
@@ -501,7 +497,7 @@ theorem encodeNote_range (shift m : Int) :
     omega
   · omega
 
-/-- Old loop (before the closed form `octavesIntoRange`), kept as the specification of the closed form.
+/-- Old loop (before the closed form `octavesInto`), kept as the specification of the closed form.
 The first loop of `bestOctaveShift` (`rtttl/rtttl.go`):
 `for ; octave(med+12*shift) < MinOctave; shift++ {}`. -/
 def bestOctaveShiftUp (med shift : Int) : Int :=
@@ -509,15 +505,15 @@ def bestOctaveShiftUp (med shift : Int) : Int :=
 termination_by (60 - med - 12 * shift).toNat
 decreasing_by have := (octave_lt_min (med + 12 * shift)).1 h; omega
 
-/-- Old loop (before the closed form `octavesIntoRange`), kept as the specification of the closed form.
+/-- Old loop (before the closed form `octavesInto`), kept as the specification of the closed form.
 The second loop of `bestOctaveShift`: `for ; octave(med+12*shift) > MaxOctave; shift-- {}`. -/
 def bestOctaveShiftDown (med shift : Int) : Int :=
   if h : octave (med + 12 * shift) > MaxOctave then bestOctaveShiftDown med (shift - 1) else shift
 termination_by (med + 12 * shift - 107).toNat
 decreasing_by have := (octave_gt_max (med + 12 * shift)).1 h; omega
 
-/-- Old loop (before the closed form `octavesIntoRange`), kept as the specification of the closed form.
-`bestOctaveShift` in `rtttl/rtttl.go`, from the result of `weightedMedianMIDI`. -/
+/-- Old loop (before the closed form `octavesInto`), kept as the specification of the closed form.
+`bestOctaveShift` in `rtttl/rtttl.go`, from the result of `weightedMedian`. -/
 def bestOctaveShift : Option Int → Int
   | none => 0
   | some med => bestOctaveShiftDown med (bestOctaveShiftUp med 0)
@@ -565,41 +561,42 @@ theorem bestOctaveShift_spec (med : Int) :
 carry more than half of the pitched time, `bestOctaveShift` is 0. -/
 theorem bestOctaveShift_no_shift (ps : List Item) (hw : ∀ x ∈ ps, 0 ≤ x.2)
     (hmaj : totalWeight ps < 2 * weightOf (fun v => decide (60 ≤ v ∧ v ≤ 107)) ps) :
-    bestOctaveShift (weightedMedianMIDI ps) = 0 := by
-  obtain ⟨v, hv, hlo, hhi⟩ := weightedMedianIndex_mem_interval ps 60 107 hw hmaj
-  rw [weightedMedianMIDI, hv]
+    bestOctaveShift (weightedMedian ps) = 0 := by
+  obtain ⟨v, hv, hlo, hhi⟩ := weightedMedian_mem_interval ps 60 107 hw hmaj
+  rw [hv]
   have h := bestOctaveShift_spec v
   simp only at h
   have h3 := h.2.2 0 (by omega) (by omega)
   omega
 
-/-! ## 2b. Closed form (current Go code, `octavesIntoRange`)
+/-! ## 2b. Closed form (current Go code, `octavesInto`)
 
 The Go code now computes the octave count in one step. The theorems below prove that the closed
 form gives the same result as the old loops for every integer. The model uses unbounded `Int`; in
-Go, `MinIndex - index + 23` and `lowestInRange - m + 11` wrap near the lowest `int` value. -/
+Go, `r.Lo - v + r.PerOctave - 1` in `Range.octavesInto` wraps near the lowest `int` value. -/
 
 /-- Models the current Go code. `indexesPerOctave` in `opendisplay/opendisplay.go`. -/
 def indexesPerOctave : Int := 24
 
-/-- Models the current Go code. `octavesIntoRange` in `opendisplay/opendisplay.go`. Go division
-truncates toward zero, so the model uses `Int.tdiv`. -/
-def opendisplay.octavesIntoRange (index : Int) : Int :=
+/-- Models the current Go code. `Range.octavesInto` in `internal/octaverule/octaverule.go`, with
+the `Range` of `shiftIntoRange` in `opendisplay/opendisplay.go`. Go division truncates toward zero, so the model uses `Int.tdiv`. -/
+def opendisplay.octavesInto (index : Int) : Int :=
   if index < MinIndex then (MinIndex - index + indexesPerOctave - 1).tdiv indexesPerOctave
   else if index > MaxIndex then -((index - MaxIndex + indexesPerOctave - 1).tdiv indexesPerOctave)
   else 0
 
-/-- Models the current Go code. `octaves` in `shiftIntoRange`: `octavesIntoRange(med)`, or 0 when
-`weightedMedianIndex` gives no median. -/
+/-- Models the current Go code. `shift` of `octaverule.Move` in `shiftIntoRange`: `octavesInto(med)`, or 0 when
+`weightedMedian` gives no median. -/
 def opendisplay.shiftIntoRangeOctaves : Option Int → Int
   | none => 0
-  | some med => opendisplay.octavesIntoRange med
+  | some med => opendisplay.octavesInto med
 
-/-- Models the current Go code. The new `Index` of one note in `shiftIntoRange`:
-`n.Index += indexesPerOctave * octaves`, then `n.Index += indexesPerOctave * octavesIntoRange(n.Index)`. -/
+/-- Models the current Go code. The new `Index` of one note in `shiftIntoRange`, from
+`octaverule.Move` with its `Range`: `Value += PerOctave * shift`, then
+`Value += PerOctave * octavesInto(Value)`. -/
 def opendisplay.shiftIntoRangeNote (octaves x : Int) : Int :=
   let y := x + indexesPerOctave * octaves
-  y + indexesPerOctave * opendisplay.octavesIntoRange y
+  y + indexesPerOctave * opendisplay.octavesInto y
 
 /-- Models the current Go code. `lowestInRange` in `rtttl/rtttl.go`. -/
 def rtttl.lowestInRange : Int := 12 * (MinOctave + 1)
@@ -607,24 +604,24 @@ def rtttl.lowestInRange : Int := 12 * (MinOctave + 1)
 /-- Models the current Go code. `highestInRange` in `rtttl/rtttl.go`. -/
 def rtttl.highestInRange : Int := 12 * (MaxOctave + 2) - 1
 
-/-- Models the current Go code. `octavesIntoRange` in `rtttl/rtttl.go`, with `Int.tdiv` for the Go
-division. -/
-def rtttl.octavesIntoRange (m : Int) : Int :=
+/-- Models the current Go code. `Range.octavesInto` in `internal/octaverule/octaverule.go`, with
+the `Range` of `moveIntoRange` in `rtttl/rtttl.go` and `Int.tdiv` for the Go division. -/
+def rtttl.octavesInto (m : Int) : Int :=
   if m < rtttl.lowestInRange then (rtttl.lowestInRange - m + 11).tdiv 12
   else if m > rtttl.highestInRange then -((m - rtttl.highestInRange + 11).tdiv 12)
   else 0
 
-/-- Models the current Go code. `bestOctaveShift` in `rtttl/rtttl.go`: `octavesIntoRange(med)`, or 0
-when `weightedMedianMIDI` gives no median. -/
+/-- Models the current Go code. `shift` of `octaverule.Move` in `moveIntoRange` (`rtttl/rtttl.go`): `octavesInto(med)`, or 0
+when `weightedMedian` gives no median. -/
 def rtttl.bestOctaveShift : Option Int → Int
   | none => 0
-  | some med => rtttl.octavesIntoRange med
+  | some med => rtttl.octavesInto med
 
-/-- Models the current Go code. The new MIDI value of one note in `Encode`: `m += 12 * shift`, then
-`f := m + 12*octavesIntoRange(m)`. -/
+/-- Models the current Go code. The new MIDI value of one note in `octaverule.Move` with the `Range` of
+`moveIntoRange`: `Value += 12 * shift`, then `Value += 12 * octavesInto(Value)`. -/
 def rtttl.encodeNote (shift m : Int) : Int :=
   let y := m + 12 * shift
-  y + 12 * rtttl.octavesIntoRange y
+  y + 12 * rtttl.octavesInto y
 
 theorem shiftIntoRangeFoldUp_of_ge (lo x : Int) (h : lo ≤ x) : shiftIntoRangeFoldUp lo x = x := by
   rw [shiftIntoRangeFoldUp]
@@ -654,16 +651,16 @@ theorem encodeFoldDown_of_le (f : Int) (h : f ≤ 107) : encodeFoldDown f = f :=
     omega
   · rfl
 
-/-- Closed form, opendisplay: for every integer `x`, `x + 24 * octavesIntoRange x` is the value of
+/-- Closed form, opendisplay: for every integer `x`, `x + 24 * octavesInto x` is the value of
 the old fold loops with `[MinIndex, MaxIndex] = [117, 234]`. -/
-theorem octavesIntoRange_eq_fold_opendisplay (x : Int) :
-    x + indexesPerOctave * opendisplay.octavesIntoRange x =
+theorem octavesInto_eq_fold_opendisplay (x : Int) :
+    x + indexesPerOctave * opendisplay.octavesInto x =
       shiftIntoRangeFoldDown MaxIndex (shiftIntoRangeFoldUp MinIndex x) := by
   have h1 := shiftIntoRangeFoldUp_spec MinIndex x
   have h2 := shiftIntoRangeFoldUp_of_ge MinIndex x
   have h3 := shiftIntoRangeFoldDown_spec MaxIndex (shiftIntoRangeFoldUp MinIndex x)
   have h4 := shiftIntoRangeFoldDown_of_le MaxIndex (shiftIntoRangeFoldUp MinIndex x)
-  unfold opendisplay.octavesIntoRange
+  unfold opendisplay.octavesInto
   simp only [MinIndex, MaxIndex, indexesPerOctave] at *
   by_cases ha : x < 117
   · simp only [ha, ↓reduceIte]
@@ -677,12 +674,12 @@ theorem octavesIntoRange_eq_fold_opendisplay (x : Int) :
       omega
 
 /-- Closed form, opendisplay: the octave shift of the median is the result of the old shift loops. -/
-theorem octavesIntoRange_eq_shift_opendisplay (med : Int) :
-    opendisplay.octavesIntoRange med = shiftIntoRangeOctaves MinIndex MaxIndex (some med) := by
+theorem octavesInto_eq_shift_opendisplay (med : Int) :
+    opendisplay.octavesInto med = shiftIntoRangeOctaves MinIndex MaxIndex (some med) := by
   have h1 := shiftIntoRangeOctavesUp_spec MinIndex med 0
   have h2 := shiftIntoRangeOctavesDown_spec MaxIndex med (shiftIntoRangeOctavesUp MinIndex med 0)
   simp only [shiftIntoRangeOctaves]
-  unfold opendisplay.octavesIntoRange
+  unfold opendisplay.octavesInto
   simp only [MinIndex, MaxIndex, indexesPerOctave] at *
   by_cases ha : med < 117
   · simp only [ha, ↓reduceIte]
@@ -703,35 +700,35 @@ theorem shiftIntoRange_eq_loops_opendisplay (med : Option Int) (x : Int) :
   have hs : opendisplay.shiftIntoRangeOctaves med = shiftIntoRangeOctaves MinIndex MaxIndex med := by
     cases med with
     | none => rfl
-    | some m => exact octavesIntoRange_eq_shift_opendisplay m
+    | some m => exact octavesInto_eq_shift_opendisplay m
   refine ⟨hs, ?_⟩
   rw [hs]
   unfold opendisplay.shiftIntoRangeNote shiftIntoRangeNote
-  simp only [octavesIntoRange_eq_fold_opendisplay]
+  simp only [octavesInto_eq_fold_opendisplay]
   rfl
 
 /-- Theorems 1 and 2 hold for the current code: every note ends in `[MinIndex, MaxIndex]`, and a
 melody with more than half of its pitched time in range does not move. -/
 theorem shiftIntoRange_current (ps : List Item) (x : Int) :
-    MinIndex ≤ opendisplay.shiftIntoRangeNote (opendisplay.shiftIntoRangeOctaves (weightedMedianIndex ps)) x ∧
-      opendisplay.shiftIntoRangeNote (opendisplay.shiftIntoRangeOctaves (weightedMedianIndex ps)) x ≤ MaxIndex ∧
+    MinIndex ≤ opendisplay.shiftIntoRangeNote (opendisplay.shiftIntoRangeOctaves (weightedMedian ps)) x ∧
+      opendisplay.shiftIntoRangeNote (opendisplay.shiftIntoRangeOctaves (weightedMedian ps)) x ≤ MaxIndex ∧
       ((∀ x ∈ ps, 0 ≤ x.2) →
         totalWeight ps < 2 * weightOf (fun v => decide (MinIndex ≤ v ∧ v ≤ MaxIndex)) ps →
-        opendisplay.shiftIntoRangeOctaves (weightedMedianIndex ps) = 0) := by
-  have h := shiftIntoRange_eq_loops_opendisplay (weightedMedianIndex ps) x
-  have hr := shiftIntoRangeNote_range_go (shiftIntoRangeOctaves MinIndex MaxIndex (weightedMedianIndex ps)) x
+        opendisplay.shiftIntoRangeOctaves (weightedMedian ps) = 0) := by
+  have h := shiftIntoRange_eq_loops_opendisplay (weightedMedian ps) x
+  have hr := shiftIntoRangeNote_range_go (shiftIntoRangeOctaves MinIndex MaxIndex (weightedMedian ps)) x
   rw [h.2]
   exact ⟨hr.1, hr.2.1, fun hw hmaj => h.1 ▸ shiftIntoRange_no_shift ps hw hmaj⟩
 
-/-- Closed form, rtttl: for every integer `m`, also a negative one, `m + 12 * octavesIntoRange m` is
+/-- Closed form, rtttl: for every integer `m`, also a negative one, `m + 12 * octavesInto m` is
 the value of the old fold loops with `octave` by `Int.tdiv`. -/
-theorem octavesIntoRange_eq_fold_rtttl (m : Int) :
-    m + 12 * rtttl.octavesIntoRange m = encodeFoldDown (encodeFoldUp m) := by
+theorem octavesInto_eq_fold_rtttl (m : Int) :
+    m + 12 * rtttl.octavesInto m = encodeFoldDown (encodeFoldUp m) := by
   have h1 := encodeFoldUp_spec m
   have h2 := encodeFoldUp_of_ge m
   have h3 := encodeFoldDown_spec (encodeFoldUp m)
   have h4 := encodeFoldDown_of_le (encodeFoldUp m)
-  unfold rtttl.octavesIntoRange rtttl.lowestInRange rtttl.highestInRange
+  unfold rtttl.octavesInto rtttl.lowestInRange rtttl.highestInRange
   simp only [MinOctave, MaxOctave] at *
   by_cases ha : m < 12 * (4 + 1)
   · simp only [ha, ↓reduceIte]
@@ -745,12 +742,12 @@ theorem octavesIntoRange_eq_fold_rtttl (m : Int) :
       omega
 
 /-- Closed form, rtttl: the octave shift of the median is the result of the old shift loops. -/
-theorem octavesIntoRange_eq_shift_rtttl (med : Int) :
-    rtttl.octavesIntoRange med = bestOctaveShift (some med) := by
+theorem octavesInto_eq_shift_rtttl (med : Int) :
+    rtttl.octavesInto med = bestOctaveShift (some med) := by
   have h1 := bestOctaveShiftUp_spec med 0
   have h2 := bestOctaveShiftDown_spec med (bestOctaveShiftUp med 0)
   simp only [bestOctaveShift]
-  unfold rtttl.octavesIntoRange rtttl.lowestInRange rtttl.highestInRange
+  unfold rtttl.octavesInto rtttl.lowestInRange rtttl.highestInRange
   simp only [MinOctave, MaxOctave] at *
   by_cases ha : med < 12 * (4 + 1)
   · simp only [ha, ↓reduceIte]
@@ -770,22 +767,22 @@ theorem encode_eq_loops_rtttl (med : Option Int) (m : Int) :
   have hs : rtttl.bestOctaveShift med = bestOctaveShift med := by
     cases med with
     | none => rfl
-    | some x => exact octavesIntoRange_eq_shift_rtttl x
+    | some x => exact octavesInto_eq_shift_rtttl x
   refine ⟨hs, ?_⟩
   rw [hs]
   unfold rtttl.encodeNote encodeNote
-  simp only [octavesIntoRange_eq_fold_rtttl]
+  simp only [octavesInto_eq_fold_rtttl]
 
 /-- Theorems 1 and 2 hold for the current `Encode`: every note ends in octaves 4 to 7, also from a
 negative input, and a melody with more than half of its pitched time in range does not move. -/
 theorem encode_current (ps : List Item) (m : Int) :
-    MinOctave ≤ octave (rtttl.encodeNote (rtttl.bestOctaveShift (weightedMedianMIDI ps)) m) ∧
-      octave (rtttl.encodeNote (rtttl.bestOctaveShift (weightedMedianMIDI ps)) m) ≤ MaxOctave ∧
+    MinOctave ≤ octave (rtttl.encodeNote (rtttl.bestOctaveShift (weightedMedian ps)) m) ∧
+      octave (rtttl.encodeNote (rtttl.bestOctaveShift (weightedMedian ps)) m) ≤ MaxOctave ∧
       ((∀ x ∈ ps, 0 ≤ x.2) →
         totalWeight ps < 2 * weightOf (fun v => decide (60 ≤ v ∧ v ≤ 107)) ps →
-        rtttl.bestOctaveShift (weightedMedianMIDI ps) = 0) := by
-  have h := encode_eq_loops_rtttl (weightedMedianMIDI ps) m
-  have hr := encodeNote_range (bestOctaveShift (weightedMedianMIDI ps)) m
+        rtttl.bestOctaveShift (weightedMedian ps) = 0) := by
+  have h := encode_eq_loops_rtttl (weightedMedian ps) m
+  have hr := encodeNote_range (bestOctaveShift (weightedMedian ps)) m
   rw [h.2]
   exact ⟨hr.1, hr.2.1, fun hw hmaj => h.1 ▸ bestOctaveShift_no_shift ps hw hmaj⟩
 

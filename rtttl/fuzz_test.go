@@ -34,6 +34,7 @@ func FuzzEncode(f *testing.F) {
 	f.Add([]byte{}, 0, "x\xc2:\x85y")
 	f.Fuzz(func(t *testing.T, b []byte, bpm int, name string) {
 		notes := fuzzNotes(b)
+		checkMoveIntoRangeMatchesTheOldCode(t, 0, notes)
 		tune, _ := Encode(notes, Options{Name: name, BPM: bpm % 1000})
 		head := strings.Split(tune, ":")
 		if len(head) != 3 || len(head[0]) > 10 {

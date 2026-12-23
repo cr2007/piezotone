@@ -22,6 +22,11 @@ func FuzzFit(f *testing.F) {
 			notes = append(notes, piezotone.Note{MIDI: m, Start: at, Duration: d})
 			at += d
 		}
+		var in []Step
+		for _, n := range notes {
+			in = append(in, Step{Index: MIDIIndex(n.MIDI), Rest: n.MIDI == piezotone.Rest, MS: int(n.Duration.Milliseconds())})
+		}
+		checkShiftIntoRangeMatchesTheOldCode(t, 0, in)
 		steps, _ := Fit(notes, FitOptions{MaxNotes: maxNotes % 200})
 		if len(steps) > 0 && (steps[0].Rest || steps[len(steps)-1].Rest) {
 			t.Fatalf("rest at an end: %v", steps)

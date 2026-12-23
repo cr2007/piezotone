@@ -1,6 +1,7 @@
 package rtttl
 
 import (
+	"fmt"
 	"math"
 	"math/rand/v2"
 	"slices"
@@ -211,4 +212,99 @@ func TestMostCommonTakesTheSmallestOfEqualCounts(t *testing.T) {
 			t.Fatalf("mostCommon = %d, want 4: of equal counts the smallest wins, so map order does not change the header", got)
 		}
 	}
+}
+
+func TestMoveIntoRangeMatchesTheOldCode(t *testing.T) {
+	r := rand.New(rand.NewPCG(9, 10))
+	for trial := range 20000 {
+		var notes []piezotone.Note
+		for range r.IntN(10) {
+			n := piezotone.Note{MIDI: r.IntN(200) - 40, Duration: time.Duration(r.IntN(3000)) * time.Millisecond}
+			switch r.IntN(8) {
+			case 0:
+				n.MIDI = piezotone.Rest
+			case 1:
+				n.MIDI = int(r.Int64()) >> r.IntN(64)
+			case 2:
+				n.Duration = time.Duration(r.Int64() >> r.IntN(64))
+			}
+			notes = append(notes, n)
+		}
+		checkMoveIntoRangeMatchesTheOldCode(t, trial, notes)
+	}
+}
+
+// checkMoveIntoRangeMatchesTheOldCode fails t when [moveIntoRange] and
+// [oldMoveIntoRange] give different notes or warnings for notes.
+func checkMoveIntoRangeMatchesTheOldCode(t *testing.T, trial int, notes []piezotone.Note) {
+	t.Helper()
+	got, gotWarns := moveIntoRange(notes)
+	want, wantWarns := oldMoveIntoRange(notes)
+	if !slices.Equal(got, want) || !slices.Equal(gotWarns, wantWarns) {
+		t.Fatalf("trial %d: moveIntoRange(%v) = %v %q; the old code gives %v %q", trial, notes, got, gotWarns, want, wantWarns)
+	}
+}
+
+// oldMoveIntoRange is the octave part of Encode before the octave rule moved
+// to internal/octaverule. It returns the MIDI note of each note and the warnings.
+func oldMoveIntoRange(notes []piezotone.Note) ([]int, []string) {
+	// Step 1: Move the melody by the octaves of its median.
+	var warns []string
+	shift := 0
+	if med, ok := oldWeightedMedianMIDI(notes); ok {
+		shift = oldOctavesIntoRange(med)
+	}
+	if shift != 0 {
+		warns = append(warns, fmt.Sprintf("moved the melody by %+d octave(s) into octaves %d to %d", shift, MinOctave, MaxOctave))
+	}
+	// Step 2: Fold each note that is still out of range.
+	var out []int
+	folded := 0
+	for _, n := range notes {
+		m := n.MIDI
+		if m != piezotone.Rest {
+			m += 12 * shift
+			if fold := oldOctavesIntoRange(m); fold != 0 {
+				m += 12 * fold
+				folded++
+			}
+		}
+		out = append(out, m)
+	}
+	if folded > 0 {
+		warns = append(warns, fmt.Sprintf("moved %d note(s) by octaves into octaves %d to %d", folded, MinOctave, MaxOctave))
+	}
+	return out, warns
+}
+
+// oldOctavesIntoRange is the old octavesIntoRange of rtttl.
+func oldOctavesIntoRange(m int) int {
+	const lowestInRange, highestInRange = 12 * (MinOctave + 1), 12*(MaxOctave+2) - 1
+	switch {
+	case m < lowestInRange:
+		return (lowestInRange - m + 11) / 12
+	case m > highestInRange:
+		return -((m - highestInRange + 11) / 12)
+	}
+	return 0
+}
+
+// oldWeightedMedianMIDI is the old weightedMedianMIDI of rtttl.
+func oldWeightedMedianMIDI(notes []piezotone.Note) (int, bool) {
+	var pitched []piezotone.Note
+	var total time.Duration
+	for _, n := range notes {
+		if n.MIDI != piezotone.Rest {
+			pitched = append(pitched, n)
+			total += n.Duration
+		}
+	}
+	slices.SortStableFunc(pitched, func(a, b piezotone.Note) int { return a.MIDI - b.MIDI })
+	var acc time.Duration
+	for _, n := range pitched {
+		if acc += n.Duration; 2*acc >= total {
+			return n.MIDI, true
+		}
+	}
+	return 0, false
 }

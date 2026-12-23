@@ -12,7 +12,6 @@ package rtttl
 import (
 	"fmt"
 	"math"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cr2007/piezotone"
+	"github.com/cr2007/piezotone/internal/octaverule"
 )
 
 // Tempos are the allowed beats per minute of the specification.
@@ -72,30 +72,13 @@ func Encode(notes []piezotone.Note, o Options) (string, []string) {
 		}
 	}
 	// Step 3: Move the notes into range and split them into tokens.
-	shift := 0
-	if med, ok := weightedMedianMIDI(notes); ok {
-		shift = octavesIntoRange(med)
-	}
-	if shift != 0 {
-		warns = append(warns, fmt.Sprintf("moved the melody by %+d octave(s) into octaves %d to %d", shift, MinOctave, MaxOctave))
-	}
+	midi, moveWarns := moveIntoRange(notes)
+	warns = append(warns, moveWarns...)
 	var toks []token
-	folded := 0
-	for _, n := range notes {
-		m := n.MIDI
-		if m != piezotone.Rest {
-			m += 12 * shift
-			if fold := octavesIntoRange(m); fold != 0 {
-				m += 12 * fold
-				folded++
-			}
-		}
+	for i, n := range notes {
 		for _, l := range lengths(n.Duration, bpm) {
-			toks = append(toks, token{m, l.dur, l.dot})
+			toks = append(toks, token{midi[i], l.dur, l.dot})
 		}
-	}
-	if folded > 0 {
-		warns = append(warns, fmt.Sprintf("moved %d note(s) by octaves into octaves %d to %d", folded, MinOctave, MaxOctave))
 	}
 	// Step 4: Write the header and the tokens.
 	d, oct := mostCommonLengthAndOctave(toks)
@@ -202,37 +185,28 @@ func octave(midi int) int { return midi/12 - 1 }
 
 const lowestInRange, highestInRange = 12 * (MinOctave + 1), 12*(MaxOctave+2) - 1
 
-// octavesIntoRange returns the fewest whole octaves that move the MIDI note m
-// into octaves [MinOctave] to [MaxOctave]: positive for up, negative for down.
-func octavesIntoRange(m int) int {
-	switch {
-	case m < lowestInRange:
-		return (lowestInRange - m + 11) / 12
-	case m > highestInRange:
-		return -((m - highestInRange + 11) / 12)
+// moveIntoRange returns the MIDI note of each note after the octave rule of
+// [octaverule.Move] with octaves [MinOctave] to [MaxOctave], and the warnings.
+func moveIntoRange(notes []piezotone.Note) ([]int, []string) {
+	// Step 1: Move the pitched notes into range.
+	ps := make([]octaverule.Pitch, len(notes))
+	for i, n := range notes {
+		ps[i] = octaverule.Pitch{Value: n.MIDI, Weight: int64(n.Duration), Rest: n.MIDI == piezotone.Rest}
 	}
-	return 0
-}
-
-// weightedMedianMIDI returns the duration-weighted median MIDI note of the
-// pitched notes, and reports whether notes has a pitched note.
-func weightedMedianMIDI(notes []piezotone.Note) (int, bool) {
-	var pitched []piezotone.Note
-	var total time.Duration
-	for _, n := range notes {
-		if n.MIDI != piezotone.Rest {
-			pitched = append(pitched, n)
-			total += n.Duration
-		}
+	shift, folded := octaverule.Move(ps, octaverule.Range{Lo: lowestInRange, Hi: highestInRange, PerOctave: 12})
+	// Step 2: Collect the notes and the warnings.
+	var warns []string
+	if shift != 0 {
+		warns = append(warns, fmt.Sprintf("moved the melody by %+d octave(s) into octaves %d to %d", shift, MinOctave, MaxOctave))
 	}
-	slices.SortStableFunc(pitched, func(a, b piezotone.Note) int { return a.MIDI - b.MIDI })
-	var acc time.Duration
-	for _, n := range pitched {
-		if acc += n.Duration; 2*acc >= total {
-			return n.MIDI, true
-		}
+	if folded > 0 {
+		warns = append(warns, fmt.Sprintf("moved %d note(s) by octaves into octaves %d to %d", folded, MinOctave, MaxOctave))
 	}
-	return 0, false
+	midi := make([]int, len(notes))
+	for i, p := range ps {
+		midi[i] = p.Value
+	}
+	return midi, warns
 }
 
 // mostCommonLengthAndOctave returns the most common length and octave of
