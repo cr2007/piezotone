@@ -34,6 +34,7 @@ Args ==
     /\ stage = "args"
     /\ \/ Go("format") /\ Print(<<>>)
        \/ Fail("args") /\ Print(<<"usage">>)
+       \/ Fail("maxNotes") /\ Print(<<>>)
     /\ UNCHANGED <<format, output, exit>>
 
 Format ==

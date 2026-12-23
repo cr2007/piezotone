@@ -168,6 +168,7 @@ func TestCLIExitCodesAndMessages(t *testing.T) {
 		{"help is not an error", []string{"-h"}, 0, "Usage:"},
 		{"a bad flag prints its error once", []string{"-nosuch", "x"}, 2, "flag provided but not defined: -nosuch\n"},
 		{"warnings print when the buzzer can play no note", []string{short}, 2, "dropped 1 note(s) shorter than 5 ms"},
+		{"a negative -max-notes is an error, not a cut at 104 notes", []string{"-max-notes", "-1", songFile(t)}, 2, "-max-notes -1"},
 	} {
 		var errOut bytes.Buffer
 		code := cli(c.args, new(bytes.Buffer), &errOut)

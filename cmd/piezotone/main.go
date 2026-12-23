@@ -42,9 +42,11 @@ beat of sparse drums.
 
 FILE: a regular file of at most 2 GiB, not a pipe or a device.
 
-opendisplay: the buzzer plays 400 to 12000 Hz, in steps of 5 ms, for at most
-30 s and 104 notes. piezotone moves notes by octaves into this range and
-cuts what does not fit. It writes what it changed to stderr.
+opendisplay: the buzzer plays 400 to 12000 Hz, in steps of 5 ms. piezotone
+moves notes by octaves into this range and writes what it changed to
+stderr. By default it does not cut the melody, because opendisplay buzz
+sends a long melody as several frames. With -max-notes N, it cuts the
+melody at N notes and 30 s.
 
 Flags:
 `
@@ -104,6 +106,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if fs.NArg() != 1 {
 		fs.Usage()
 		return errors.New("give one FILE")
+	}
+	if *maxNotes < 0 {
+		return fmt.Errorf("-max-notes %d is negative; give N > 0 to cut, or 0 to keep all notes", *maxNotes)
 	}
 	knownFormat := *format == "opendisplay" || *format == "rtttl" || *format == "midi"
 	if !knownFormat {
