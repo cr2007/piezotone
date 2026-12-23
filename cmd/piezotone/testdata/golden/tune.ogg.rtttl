@@ -1,3 +1,2 @@
-tune:d=16,o=5,b=50:c,d,e,e,32c4.,8g.,32f.,32e.,32d.,8c
+tune:d=16,o=5,b=50:c,d,e,e,32p.,8g.,32f.,32e.,32d.,8c
 --- stderr
-piezotone: moved 1 note(s) by octaves into octaves 4 to 7

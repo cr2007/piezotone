@@ -654,6 +654,51 @@ func TestFromPCMFindsANoteAtMinHz(t *testing.T) {
 	}
 }
 
+func TestFromPCMNoiseOrAQuietNoteFarFromTheMelodyMakesNoNote(t *testing.T) {
+	const rate = 44100
+	hiss := func(ms int, amp float64) []float32 {
+		rng := rand.New(rand.NewPCG(3, 4))
+		s, last := make([]float32, ms*rate/1000), 0.0
+		for i := range s {
+			v := rng.Float64() - 0.5
+			s[i], last = float32(amp*(v-last)), v
+		}
+		return s
+	}
+	scaled := func(s []float32, gain float64) []float32 {
+		for i := range s {
+			s[i] = float32(float64(s[i]) * gain)
+		}
+		return s
+	}
+	sung := func(midi float64) []float32 { return voice([]tone{{midi, 400}}, rate, false) }
+	for _, c := range []struct {
+		name    string
+		samples []float32
+		want    []int
+	}{
+		{"an s between two sung notes", slices.Concat(sung(50), hiss(120, 0.25), sung(52)), []int{50, 52}},
+		{"a quiet low note between two sung notes", slices.Concat(sung(62), scaled(voice([]tone{{48, 150}}, rate, false), 0.3), sung(62)), []int{62, 62}},
+		{"a loud high note between two sung notes stays", slices.Concat(sung(57), voice([]tone{{83, 150}}, rate, false), sung(57)), []int{57, 83, 57}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			notes, err := FromPCM(c.samples, rate, PCMOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []int
+			for _, n := range notes {
+				if n.MIDI != Rest {
+					got = append(got, n.MIDI)
+				}
+			}
+			if !slices.Equal(got, c.want) {
+				t.Errorf("pitched notes %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
 // randomMelody returns a melody of n notes from rng for the relation
 // tests. It starts with a rest of 110 to 200 ms: more silence before such
 // a rest only moves the notes. The notes go from MIDI 57 to 83, so that a

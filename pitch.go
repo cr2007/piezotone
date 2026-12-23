@@ -136,6 +136,7 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 	steps = absorbScoops(steps)
 	steps = snapStarts(steps, onsets, minF)
 	steps = fixSpikes(steps)
+	steps = dropNoiseNotes(steps, rms, L)
 	// Step 8: With no pitched note, give the loudness in the error.
 	if !slices.ContainsFunc(steps, func(s step) bool { return s.midi != Rest }) {
 		var energy, peakSample float64

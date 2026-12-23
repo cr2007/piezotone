@@ -6,9 +6,12 @@ import (
 )
 
 const (
-	snapBackMS = 80
-	splitRise  = 2.0
-	scoopMS    = 80
+	snapBackMS   = 80
+	splitRise    = 2.0
+	scoopMS      = 80
+	farSemitones = 12 // a note this far from the notes around it may be noise
+	noisierDB    = 6  // a far note this much flatter than the notes around it is noise
+	quietDB      = -3 // a far note this much quieter than the notes around it is a breath
 )
 
 // median returns, for each label, the median of the win labels around it.
@@ -251,3 +254,102 @@ func fixSpikes(steps []step) []step {
 
 // iabs returns the absolute value of x.
 func iabs(x int) int { return max(x, -x) }
+
+// dropNoiseNotes turns a pitched note into a rest when it is farSemitones
+// or more from the median of up to 2 pitched notes on each side, and its
+// spectral flatness is noisierDB or more above theirs or its level quietDB
+// or more below theirs. Such a note comes from a consonant or a breath. rms
+// is the level and L the short log spectrum of each frame. It changes steps
+// in place.
+func dropNoiseNotes(steps []step, rms []float64, L grid[float32]) []step {
+	// Step 1: Find the first frame and the level of each step.
+	first, level := make([]int, len(steps)), make([]float64, len(steps))
+	flatness := func(i int) float64 {
+		return flatnessDB(L, first[i], min(first[i]+steps[i].ms/hopMS, L.rows))
+	}
+	var pitched []int
+	f := 0
+	for i, s := range steps {
+		end := min(f+s.ms/hopMS, len(rms))
+		first[i], level[i] = f, 20*math.Log10(mean(rms[min(f, end):end]))
+		if s.midi != Rest {
+			pitched = append(pitched, i)
+		}
+		f += s.ms / hopMS
+	}
+	// Step 2: Find the far notes that are noise or quiet.
+	var drop []int
+	for k, i := range pitched {
+		var around []int
+		var midis, levels []float64
+		for _, j := range pitched[max(0, k-2):min(len(pitched), k+3)] {
+			if j != i {
+				around = append(around, j)
+				midis, levels = append(midis, float64(steps[j].midi)), append(levels, level[j])
+			}
+		}
+		if len(around) < 2 || math.Abs(float64(steps[i].midi)-medianOf(midis)) < farSemitones {
+			continue
+		}
+		if level[i]-medianOf(levels) <= quietDB {
+			drop = append(drop, i)
+			continue
+		}
+		var flat []float64
+		for _, j := range around {
+			flat = append(flat, flatness(j))
+		}
+		if flatness(i)-medianOf(flat) >= noisierDB {
+			drop = append(drop, i)
+		}
+	}
+	// Step 3: Turn them into rests after the search.
+	for _, i := range drop {
+		steps[i].midi = Rest
+	}
+	return steps
+}
+
+// flatnessDB returns the median spectral flatness in dB of frames from to
+// end of the short log spectrum L: the geometric mean of the power over
+// its arithmetic mean, without the DC bin, and at least -60 dB, the value
+// of a pure tone (Johnston, IEEE JSAC 6(2), 1988). It is 0 dB for white
+// noise.
+func flatnessDB(L grid[float32], from, end int) float64 {
+	var db []float64
+	for i := from; i < end; i++ {
+		row := L.row(i)[1:]
+		var logSum, sum float64
+		for _, v := range row {
+			m := math.Expm1(float64(v))
+			p := m*m + 1e-12
+			logSum += math.Log(p)
+			sum += p
+		}
+		n := float64(len(row))
+		db = append(db, max(-60, 10*(logSum/n-math.Log(sum/n))/math.Ln10))
+	}
+	return medianOf(db)
+}
+
+// mean returns the mean of v, or 0 for no values.
+func mean(v []float64) float64 {
+	if len(v) == 0 {
+		return 0
+	}
+	s := 0.0
+	for _, x := range v {
+		s += x
+	}
+	return s / float64(len(v))
+}
+
+// medianOf returns the median of v, the mean of the 2 middle values for an
+// even count, or NaN for no values. It sorts v.
+func medianOf(v []float64) float64 {
+	if len(v) == 0 {
+		return math.NaN()
+	}
+	slices.Sort(v)
+	return (v[(len(v)-1)/2] + v[len(v)/2]) / 2
+}
