@@ -1,6 +1,7 @@
 package piezotone
 
 import (
+	"maps"
 	"math"
 	"slices"
 )
@@ -12,6 +13,7 @@ const (
 	farSemitones = 12 // a note this far from the notes around it may be noise
 	noisierDB    = 6  // a far note this much flatter than the notes around it is noise
 	quietDB      = -3 // a far note this much quieter than the notes around it is a breath
+	vibratoMS    = 100
 )
 
 // median returns, for each label, the median of the win labels around it.
@@ -352,4 +354,84 @@ func medianOf(v []float64) float64 {
 	}
 	slices.Sort(v)
 	return (v[(len(v)-1)/2] + v[len(v)/2]) / 2
+}
+
+// joinVibrato joins vibrato at a semitone border into the note around it
+// and returns the new steps. A step that starts within 2 frames of an
+// onset stays a note.
+func joinVibrato(steps []step, onsets []bool) []step {
+	return holdNotes(joinABA(steps, onsets), onsets)
+}
+
+// joinABA joins a pitched step B of vibratoMS or less, 1 semitone from
+// equal pitched steps A on both sides, into one note of pitch A.
+func joinABA(steps []step, onsets []bool) []step {
+	var out []step
+	f := 0
+	for k := 0; k < len(steps); k++ {
+		s := steps[k]
+		if len(out) > 0 && k+1 < len(steps) {
+			a, c := out[len(out)-1], steps[k+1]
+			isABA := s.midi != Rest && a.midi != Rest && a.midi == c.midi && iabs(s.midi-a.midi) == 1 && s.ms <= vibratoMS
+			noAttack := !onsetNear(onsets, f) && !onsetNear(onsets, f+s.ms/hopMS)
+			if isABA && noAttack {
+				out[len(out)-1].ms += s.ms + c.ms
+				f += (s.ms + c.ms) / hopMS
+				k++
+				continue
+			}
+		}
+		out = append(out, s)
+		f += s.ms / hopMS
+	}
+	return out
+}
+
+// holdNotes joins a pitched step shorter than vibratoMS, 1 semitone or
+// less from the pitched note before it, into that note. The note takes
+// the median pitch of its frames. This is the hysteresis of SiPTH
+// (Molina et al., IEEE/ACM TASLP 2015).
+func holdNotes(steps []step, onsets []bool) []step {
+	var out []step
+	frames := map[int]int{}
+	f := 0
+	for _, s := range steps {
+		start := f
+		f += s.ms / hopMS
+		if len(out) > 0 {
+			cur := &out[len(out)-1]
+			isDeparture := s.midi != Rest && cur.midi != Rest && iabs(s.midi-cur.midi) <= 1 && s.ms < vibratoMS
+			if isDeparture && !onsetNear(onsets, start) {
+				frames[s.midi] += s.ms
+				cur.ms += s.ms
+				cur.midi = weightedMedian(frames)
+				continue
+			}
+		}
+		out = append(out, s)
+		frames = map[int]int{s.midi: s.ms}
+	}
+	return out
+}
+
+// onsetNear reports whether an onset lies within 2 frames of frame i.
+func onsetNear(onsets []bool, i int) bool {
+	return slices.Contains(onsets[max(0, min(len(onsets), i-2)):max(0, min(len(onsets), i+3))], true)
+}
+
+// weightedMedian returns the key of w at half of the summed weights.
+func weightedMedian(w map[int]int) int {
+	total := 0
+	for _, v := range w {
+		total += v
+	}
+	acc := 0
+	keys := slices.Sorted(maps.Keys(w))
+	for _, k := range keys {
+		acc += w[k]
+		if 2*acc >= total {
+			return k
+		}
+	}
+	return keys[len(keys)-1]
 }

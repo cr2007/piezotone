@@ -225,3 +225,31 @@ func TestFixSpikesGivesAPartialThePitchOfItsNeighbor(t *testing.T) {
 		}
 	}
 }
+
+func TestJoinVibratoJoinsShortSemitoneStepsWithoutAnAttack(t *testing.T) {
+	onsetAt := func(frames ...int) []bool {
+		o := make([]bool, 100)
+		for _, f := range frames {
+			o[f] = true
+		}
+		return o
+	}
+	for _, c := range []struct {
+		name   string
+		steps  []step
+		onsets []bool
+		want   []step
+	}{
+		{"a semitone step between two equal notes joins them", []step{{60, 200}, {61, 80}, {60, 200}}, onsetAt(), []step{{60, 480}}},
+		{"a step that starts at an onset stays", []step{{60, 200}, {61, 80}, {60, 200}}, onsetAt(20), []step{{60, 200}, {61, 80}, {60, 200}}},
+		{"a rest between equal notes stays", []step{{60, 200}, {Rest, 80}, {60, 200}}, onsetAt(), []step{{60, 200}, {Rest, 80}, {60, 200}}},
+		{"a short step a semitone away joins the note before", []step{{60, 300}, {61, 90}, {62, 300}}, onsetAt(), []step{{60, 390}, {62, 300}}},
+		{"a step two semitones away stays", []step{{60, 300}, {62, 90}, {64, 300}}, onsetAt(), []step{{60, 300}, {62, 90}, {64, 300}}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := joinVibrato(slices.Clone(c.steps), c.onsets); !slices.Equal(got, c.want) {
+				t.Errorf("joinVibrato(%v) = %v, want %v", c.steps, got, c.want)
+			}
+		})
+	}
+}
