@@ -52,10 +52,19 @@ func Decode(b []byte) ([]float32, int, error) {
 	return nil, 0, errors.New("piezotone: unknown file format; use MIDI, WAV, MP3, FLAC or Ogg Vorbis")
 }
 
+// recoverAsError turns a panic of the decoder for format into a decode error
+// in err, and clears s and rate. Defer it directly so that recover works.
+func recoverAsError(format string, s *[]float32, rate *int, err *error) {
+	if p := recover(); p != nil {
+		*s, *rate, *err = nil, 0, fmt.Errorf("piezotone: %s: bad file: %v", format, p)
+	}
+}
+
 // decodeMP3 decodes an MP3 file to mono samples and returns them with the
 // sample rate. It skips an ID3v1 tag and cuts the encoder delay and padding
-// that a LAME tag gives.
-func decodeMP3(b []byte) ([]float32, int, error) {
+// that a LAME tag gives. A panic of the decoder becomes an error.
+func decodeMP3(b []byte) (out []float32, rate int, err error) {
+	defer recoverAsError("MP3", &out, &rate, &err)
 	// Step 1: Remove the ID3v1 tag at the end.
 	const id3v1Size = 128
 	if hasID3v1 := len(b) >= id3v1Size && bytes.HasPrefix(b[len(b)-id3v1Size:], []byte("TAG")); hasID3v1 {
@@ -64,8 +73,7 @@ func decodeMP3(b []byte) ([]float32, int, error) {
 	// Step 2: Decode each frame and mix it down to mono.
 	d := mp3.NewDecoder()
 	pcm := make([]float32, 1152*2)
-	var out []float32
-	rate, skip, pad := 0, 0, 0
+	skip, pad := 0, 0
 	for pos := 0; pos < len(b); {
 		// Step 2.1: Stop at an error or after the last frame.
 		n, info, err := d.DecodeFrame(b[pos:], pcm)
@@ -145,8 +153,9 @@ func lameTag(frame []byte) (skip, pad int, ok bool) {
 }
 
 // decodeFLAC decodes a FLAC file to mono samples in [-1, 1] and returns them
-// with the sample rate.
-func decodeFLAC(b []byte) ([]float32, int, error) {
+// with the sample rate. A panic of the decoder becomes an error.
+func decodeFLAC(b []byte) (out []float32, rate int, err error) {
+	defer recoverAsError("FLAC", &out, &rate, &err)
 	// Step 1: Read the stream header and find the sample scale.
 	st, err := flac.New(bytes.NewReader(b))
 	if err != nil {
@@ -156,9 +165,9 @@ func decodeFLAC(b []byte) ([]float32, int, error) {
 		return nil, 0, fmt.Errorf("piezotone: FLAC: %d bits per sample", st.Info.BitsPerSample)
 	}
 	scale := 1 / float32(int64(1)<<(st.Info.BitsPerSample-1))
-	rate := int(st.Info.SampleRate)
+	rate = int(st.Info.SampleRate)
 	// Step 2: Decode each frame and take the mean of its channels.
-	out := withRoomFor(int64(min(st.Info.NSamples, math.MaxInt64)), rate)
+	out = withRoomFor(int64(min(st.Info.NSamples, math.MaxInt64)), rate)
 	for {
 		f, err := st.ParseNext()
 		if err == io.EOF {
@@ -184,13 +193,8 @@ func decodeFLAC(b []byte) ([]float32, int, error) {
 // decodeOgg decodes an Ogg Vorbis file to mono samples and returns them with
 // the sample rate. A panic of the Vorbis decoder becomes an error.
 func decodeOgg(b []byte) (s []float32, rate int, err error) {
-	// Step 1: Turn a panic of the decoder into an error.
-	defer func() {
-		if p := recover(); p != nil {
-			s, rate, err = nil, 0, fmt.Errorf("piezotone: Ogg Vorbis: bad file: %v", p)
-		}
-	}()
-	// Step 2: Read the stream header.
+	defer recoverAsError("Ogg Vorbis", &s, &rate, &err)
+	// Step 1: Read the stream header.
 	r, err := oggvorbis.NewReader(bytes.NewReader(b))
 	if err != nil {
 		return nil, 0, fmt.Errorf("piezotone: Ogg Vorbis: %w", err)
@@ -199,7 +203,7 @@ func decodeOgg(b []byte) (s []float32, rate int, err error) {
 	if rate = r.SampleRate(); rate <= 0 {
 		return nil, 0, fmt.Errorf("piezotone: Ogg Vorbis: sample rate %d Hz", rate)
 	}
-	// Step 3: Read and mix down until the end or the length limit.
+	// Step 2: Read and mix down until the end or the length limit.
 	buf := make([]float32, 4096*channels)
 	s = withRoomFor(r.Length(), rate)
 	for {

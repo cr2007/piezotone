@@ -16,17 +16,18 @@ The module must stay cgo-free and read the files people have: WAV, MP3, FLAC and
 - FLAC (github.com/mewkiz/flac): 4 to 32 bits per sample; channels are summed in int64 before the scale.
 - Ogg Vorbis (github.com/jfreymuth/oggvorbis). oggvorbis v1.0.6 does not check the identification header: a channel count of 0 divides by zero (reader.go:202), and an end page granule below the decoded position cuts a slice at a negative index (reader.go:160). Decode turns a panic in oggvorbis into an error, and refuses a sample rate of 0, which the library also accepts (vorbis/header.go:24). A rate of 0 gave the error "longer than 30 min" for a 1 s file.
 - An MP3 whose sample rate changes between frames is an error. go-mp3 reads any valid frame header, so two joined files of 44.1 kHz and 22.05 kHz gave 3.11 s of samples at 22.05 kHz for 2 s of audio.
+- A panic in any decoder library becomes an error: decodeMP3, decodeFLAC and decodeOgg defer one helper, `recoverAsError`. go-mp3 v0.4.0 panics with "index out of range [504] with length 504" in `l3Reorder` on one MPEG-2.5 8 kHz frame with a mixed short block (tphakala/go-mp3#121, fixed in v0.5.0). A recover does not stop a hang or a fatal out-of-memory error; the length limit and the fuzz memory limit are for those.
 - All decoders mix the channels down to mono by the mean. Integer PCM is in [-1, 1]; float WAV and lossy data can go past it (the MP3 decoder gives values such as -1.0009).
 
 ## Evidence
 
 - Before e2f29c3, the Info frame decoded as 1152 samples of silence, and MP3 notes started about 51 ms late at 44.1 kHz. After it, 9 MP3 variants and 2 real files match ffmpeg with no offset.
 - `decdiff.py` of the local `reference-check` skill: 30 ffmpeg encodings, all sample-exact.
-- Tests: `TestDecodeFFmpeg` (needs ffmpeg), `wav_test.go`, `FuzzDecode`, the golden tests for each format. `TestDecodeBadOggHeaderIsAnError` patches `testdata/sine440-mono.ogg` (1 s, 440 Hz, written by libsndfile). `TestDecodeMP3WithTwoSampleRatesIsAnError`.
+- Tests: `TestDecodeFFmpeg` (needs ffmpeg), `wav_test.go`, `FuzzDecode`, the golden tests for each format. `TestDecodeBadOggHeaderIsAnError` patches `testdata/sine440-mono.ogg` (1 s, 440 Hz, written by libsndfile). `TestDecodeMP3WithTwoSampleRatesIsAnError`. `TestDecodeMP3MixedBlockAt8kHzIsAnError` crashed with a stack trace before the MP3 recover. The malformed MPEG-2 input of gopxl/beep#209 (a hajimehoshi/go-mp3 panic) gives an error, not a panic, on go-mp3 v0.4.0.
 - The TLA+ model `docs/tla/DecodeOgg.tla` found the rate 0 case and listed the library promises that the loop needs (ADR 0007).
 
 ## Consequences
 
 - The ID3v1 cut is a workaround for go-mp3 (tphakala/go-mp3#113). Remove it when go-mp3 keeps the last frame.
-- The recover in the Ogg decoder is a workaround for oggvorbis. Remove it when oggvorbis checks its header.
+- The recover is a guard against panics in third-party decoders. Keep it while a decoder library can panic on bad input; go-mp3 v0.4.0, oggvorbis v1.0.6 and mewkiz/flac have no promise that they do not.
 - An MP3 with an Info frame from an encoder other than LAME, Lavf or Lavc keeps its delay.

@@ -4,7 +4,8 @@
 (* small domain. Promises limits the values to what the library promises.  *)
 (* Err "nil" stands for nil and ErrUnsupported: the loop treats them alike. *)
 (* Bytes is len(b) after the ID3v1 cut. CapPerHz stands for 30 min and     *)
-(* LimitRate for 48000 Hz in tooLong.                                       *)
+(* LimitRate for 48000 Hz in tooLong. A library panic is recovered: end    *)
+(* state badFile.                                                           *)
 EXTENDS Integers, Sequences
 
 CONSTANTS Bytes, MaxN, Rates, CapPerHz, LimitRate, Promises
@@ -90,11 +91,12 @@ Body(f) ==
 DecodeFrame ==
     /\ pc = "loop"
     /\ calls' = calls + 1
-    /\ \E fb \in FrameBytesOf(Bytes - pos), n \in Counts, err \in Errors :
-       \E off \in OffsetsOf(Bytes - pos, fb), ch \in ChannelsOf(n), r \in RatesOf(n),
-          t \in TagsOf(n, rate = 0) :
-          Body([n |-> n, ch |-> ch, rate |-> r, off |-> off, fb |-> fb, err |-> err,
-                tag |-> t.tag, skip |-> t.skip, pad |-> t.pad])
+    /\ \/ Stop("badFile", rate, out) /\ UNCHANGED frames
+       \/ \E fb \in FrameBytesOf(Bytes - pos), n \in Counts, err \in Errors :
+          \E off \in OffsetsOf(Bytes - pos, fb), ch \in ChannelsOf(n), r \in RatesOf(n),
+             t \in TagsOf(n, rate = 0) :
+             Body([n |-> n, ch |-> ch, rate |-> r, off |-> off, fb |-> fb, err |-> err,
+                   tag |-> t.tag, skip |-> t.skip, pad |-> t.pad])
 
 Terminated == pc = "done" /\ UNCHANGED vars
 

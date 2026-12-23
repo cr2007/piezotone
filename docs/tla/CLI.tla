@@ -1,7 +1,7 @@
 -------------------------------- MODULE CLI --------------------------------
 (* cli and run in cmd/piezotone/main.go. Each stage has a nondeterministic  *)
 (* result. Stderr is a sequence of line kinds. err is the error class that  *)
-(* run returns. A decoder panic is a decode error (decodeOgg recovers it).  *)
+(* run returns. A decoder panic is a decode error (recoverAsError).        *)
 (* PartialWrites: a write can fail after some bytes. readInput refuses a    *)
 (* file that is not regular or is past the input limit, before it reads.    *)
 EXTENDS Integers, Sequences

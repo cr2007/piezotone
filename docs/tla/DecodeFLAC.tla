@@ -4,6 +4,7 @@
 (* domain. Promises limits the values to what the library promises.         *)
 (* Bytes is the length of the input. A frame is the sample count of each     *)
 (* subframe. CapPerHz stands for 30 min and LimitRate for 48000 Hz.          *)
+(* A library panic is recovered: end state badFile.                          *)
 EXTENDS Integers, Sequences
 
 CONSTANTS Bytes, MaxCh, MaxK, Rates, CapPerHz, LimitRate, Promises
@@ -40,6 +41,7 @@ Open ==
     /\ pc = "open"
     /\ \/ Stop("newError") /\ UNCHANGED rate
        \/ Stop("badBits") /\ UNCHANGED rate
+       \/ Stop("badFile") /\ UNCHANGED rate
        \/ pc' = "loop" /\ result' = "none" /\ rate' \in StreamRates
     /\ UNCHANGED <<left, out, got, calls, panic, last>>
 
@@ -62,6 +64,7 @@ ParseNext ==
     /\ UNCHANGED rate
     /\ \/ Stop("ok") /\ UNCHANGED <<left, out, got, panic, last>>
        \/ Stop("libError") /\ UNCHANGED <<left, out, got, panic, last>>
+       \/ Stop("badFile") /\ UNCHANGED <<left, out, got, panic, last>>
        \/ \E f \in Subframes, used \in UsedOf(left) : Frame(f, used)
 
 Terminated == pc = "done" /\ UNCHANGED vars
