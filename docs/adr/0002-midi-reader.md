@@ -17,13 +17,13 @@ FromMIDI used `smf.ReadFrom` of gitlab.com/gomidi/midi/v2 v2.3.24. FuzzFromMIDI 
 
 - `readSMF` reads the file with no gomidi and no allocation for each event. It repairs these faults of gomidi:
   - it stops before a meta or sysex event that claims more bytes than the file has left, and keeps the notes before it;
-  - a track chunk that the end of the file cuts short ends at the end of the file; a delta time that the end of the file cuts is dropped;
+  - a track chunk that the end of the file cuts short ends at the end of the file; a delta time that the end of the file cuts is dropped, also when it starts inside a track chunk and runs past its end;
   - a channel event that uses running status after a meta or sysex event gets the last status byte of its track.
-- `readSMF` It follows Standard MIDI Files 1.0 (MIDI Manufacturers Association, 1996) and keeps these gomidi rules, so that the notes and errors stay the same:
+- `readSMF` follows Standard MIDI Files 1.0 (MIDI Manufacturers Association, 1996) and keeps these gomidi rules, so that the notes and errors stay the same:
   - running status goes on across tracks; a status byte F1 to FE is a data byte under running status;
   - with no status, a data byte and the byte after it are skipped;
   - a track ignores the events after its end-of-track event, but its tempo events still count, from tick 0;
-  - the end of the file is an error only inside a track chunk; an event can pass the end of its chunk, and the next chunk starts after it;
+  - the end of the file is an error only inside a track chunk, or inside the length of a track chunk header when the length bytes before it are not all 0; an event can pass the end of its chunk, and the next chunk starts after it;
   - a header with 1 byte of its division gets a zero byte; a division of 0 is 960 ticks per quarter note;
   - the tempo of an event with too little data is read with zeros after the data;
   - tick times wrap to 32 bits, as `MetricTicks.Duration` does.
@@ -37,6 +37,7 @@ FromMIDI used `smf.ReadFrom` of gitlab.com/gomidi/midi/v2 v2.3.24. FuzzFromMIDI 
 ## Evidence
 
 - Repairs in `readSMF` (2026-12-04): all 17,256 Lakh files give the same notes and errors as `readSMF(checkTracks(b))`. `FuzzReadSMF` and `FuzzFromMIDI` pass 60 s each; the fuzzer found 1 difference (a cut delta time), now a seed.
+- Delta time past its chunk (2026-12-23, issue #17): the fuzzer found files whose last delta time starts inside a track chunk and runs past its end to the end of the file. `readSMF` returned an error; gomidi on `checkTracks(b)` dropped the delta and returned none. Raw gomidi also fails on that file, as in fault 2. The SMF 1.0 spec says nothing about an event past its chunk. Other readers differ: libsmf and midly (default) stop the track and keep its events; mido, FluidSynth and midifile fail. `readSMF` now drops the delta, as for a cut chunk. The fuzzer then found a fault in the model: when the dropped delta passed the chunk end, `checkTracks` gave the track a length of -1 (0xFFFFFFFF). The model now ends the file after that track. All 17,256 Lakh files give the same notes as before. `FuzzReadSMF` (156,482 inputs) and `FuzzFromMIDI` (463,424 inputs) pass 60 s each. Tests: `TestFromMIDIDeltaCutPastItsChunkKeepsTheNotes` and 3 seeds.
 - Own reader against gomidi (2026-12-03): `FuzzReadSMF` gives the same bytes to both and compares the errors, notes, track names and note times. 240 s, about 590,000 runs, no difference after one fix. All 17,228 Lakh files that play give the same notes. FromMIDI per Lakh file: 11.9 ms to 2.0 ms; allocations -99.8%.
 
 - Lakh, old against new build on all files: 17,230 files give the same notes, 26 failed before and now play (22 cut files, 4 gigabyte allocations), none got worse.
