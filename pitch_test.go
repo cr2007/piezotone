@@ -730,6 +730,48 @@ func TestFromPCMVibratoAtASemitoneBorderIsOneNote(t *testing.T) {
 	}
 }
 
+// partialTone returns ms milliseconds of a tone at the MIDI note midi with
+// the given amplitude of each partial.
+func partialTone(midi float64, amps []float64, ms, rate int) []float32 {
+	out := make([]float32, ms*rate/1000)
+	for i := range out {
+		phase := 2 * math.Pi * 440 * math.Pow(2, (midi-69)/12) * float64(i) / float64(rate)
+		for h, a := range amps {
+			out[i] += float32(a * math.Sin(float64(h+1)*phase))
+		}
+	}
+	return out
+}
+
+func TestFromPCMQuietSineAnOctaveBelowDoesNotTakeTheMelody(t *testing.T) {
+	const rate = 44100
+	s := partialTone(69, []float64{0.1}, 800, rate)
+	for i, v := range partialTone(57, []float64{0.025}, 800, rate) {
+		s[i] += v
+	}
+	notes, err := FromPCM(s, rate, PCMOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(notes) != 1 || notes[0].MIDI != 69 {
+		t.Errorf("FromPCM = %v, want one note 69: the salience of 57 comes from the even partials of 69 and a sine 12 dB below it", notes)
+	}
+}
+
+func TestFromPCMWeakFirstPartialKeepsItsPitch(t *testing.T) {
+	const rate = 44100
+	sungAh := []float64{0.02, 0.1, 0.05, 0.04, 0.03, 0.02}
+	for _, midi := range []int{57, 69} {
+		notes, err := FromPCM(partialTone(float64(midi), sungAh, 800, rate), rate, PCMOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(notes) != 1 || notes[0].MIDI != midi {
+			t.Errorf("MIDI %d: FromPCM = %v, want one note %d: 37%% of its salience comes from odd partials", midi, notes, midi)
+		}
+	}
+}
+
 // randomMelody returns a melody of n notes from rng for the relation
 // tests. It starts with a rest of 110 to 200 ms: more silence before such
 // a rest only moves the notes. The notes go from MIDI 57 to 83, so that a

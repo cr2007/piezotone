@@ -12,12 +12,13 @@ const (
 )
 
 // harmonicSalience puts the salience of each semitone from lo into sal,
-// from the spectral peaks of frame. It returns the best salience and its
-// ratio to the mean salience, or 0 and 0 when no peak adds to sal. mag is
-// a work buffer.
-func harmonicSalience(spec magFFT, frame, mag, sal []float64, lo, rate int) (best, contrast float64) {
+// from the spectral peaks of frame, and the part of it that comes from odd
+// partials into odd. It returns the best salience and its ratio to the
+// mean salience, or 0 and 0 when no peak adds to sal. mag is a work buffer.
+func harmonicSalience(spec magFFT, frame, mag, sal, odd []float64, lo, rate int) (best, contrast float64) {
 	top := spec.run(frame, mag)
 	clear(sal)
+	clear(odd)
 	for j := 1; j < len(mag)-1; j++ {
 		isPeak := mag[j] > mag[j-1] && mag[j] >= mag[j+1]
 		within40dB := mag[j] >= top/100
@@ -26,7 +27,7 @@ func harmonicSalience(spec magFFT, frame, mag, sal []float64, lo, rate int) (bes
 		}
 		offset, logAmp := parabolicPeak(math.Log(mag[j-1]+1e-12), math.Log(mag[j]+1e-12), math.Log(mag[j+1]+1e-12))
 		pitch := midiOf((float64(j) + offset) * float64(rate) / float64(len(frame)))
-		addPartial(sal, lo, pitch, math.Exp(logAmp))
+		addPartial(sal, odd, lo, pitch, math.Exp(logAmp))
 	}
 	sum := 0.0
 	for _, v := range sal {
@@ -118,7 +119,8 @@ func parabolicPeak(a, b, c float64) (offset, logAmp float64) {
 // amplitude amp to the salience in sal of each semitone from lo that it
 // can be partial h of, for h from 1 to partials. It adds
 // amp * partialDecay^(h-1) * cos^2(pi/2 * d) for a distance d below 1.
-func addPartial(sal []float64, lo int, pitch, amp float64) {
+// It adds the same amount to odd when h is odd.
+func addPartial(sal, odd []float64, lo int, pitch, amp float64) {
 	w := 1.0
 	for h := 1; h <= partials; h++ {
 		f0 := pitch - 12*math.Log2(float64(h))
@@ -127,6 +129,9 @@ func addPartial(sal []float64, lo int, pitch, amp float64) {
 			if dist := math.Abs(f0 - float64(k)); inRange && dist < 1 {
 				cw := math.Cos(math.Pi / 2 * dist)
 				sal[k-lo] += w * cw * cw * amp
+				if h%2 == 1 {
+					odd[k-lo] += w * cw * cw * amp
+				}
 			}
 		}
 		w *= partialDecay

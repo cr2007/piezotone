@@ -26,8 +26,8 @@ func TestHarmonicSalienceGivesNoNaNOnSpecialSpectra(t *testing.T) {
 		{"pulse train: a bin of 0 next to each peak", pulses(map[int]float64{0: 1, n / 2: 1}), true},
 		{"pulse train with peaks below the 1e-12 log floor", pulses(map[int]float64{0: 1e-13, n / 2: 1e-13}), true},
 	} {
-		mag, sal := make([]float64, n/2), make([]float64, 128-lo)
-		best, contrast := harmonicSalience(newMagFFT(n), c.frame, mag, sal, lo, rate)
+		mag, sal, odd := make([]float64, n/2), make([]float64, 128-lo), make([]float64, 128-lo)
+		best, contrast := harmonicSalience(newMagFFT(n), c.frame, mag, sal, odd, lo, rate)
 		if math.IsNaN(best) || math.IsNaN(contrast) || (best > 0) != c.wantPitch {
 			t.Errorf("%s: spectrum %v, best %g, contrast %g; want a pitch: %t, and no NaN", c.name, mag, best, contrast, c.wantPitch)
 		}

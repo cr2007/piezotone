@@ -77,7 +77,7 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 	nc := hi - lo + 1
 	win := hann(size)
 	noNotes := &NoNotesError{Seconds: float64(len(samples)) / float64(rate), Frames: n, Voicing: o.Voicing}
-	logSal := newGrid[float64](n, nc)
+	logSal, sal, odd := newGrid[float64](n, nc), newGrid[float64](n, nc), newGrid[float64](n, nc)
 	voiced := make([]bool, n)
 	var mu sync.Mutex
 	plan := newMagFFT(size)
@@ -85,7 +85,6 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 		spec := plan.withBuffer()
 		frame := make([]float64, size)
 		mag := make([]float64, size/2)
-		sal := make([]float64, nc)
 		return func(from, to int) {
 			framesVoiced, bestContrast := 0, 0.0
 			for i := from; i < to; i++ {
@@ -95,7 +94,7 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 					continue
 				}
 				windowed(frame, samples, frameSample(i, rate)-size/2, win)
-				best, contrast := harmonicSalience(spec, frame, mag, sal, lo, rate)
+				best, contrast := harmonicSalience(spec, frame, mag, sal.row(i), odd.row(i), lo, rate)
 				noPartialInRange := best == 0
 				if noPartialInRange {
 					continue
@@ -108,7 +107,7 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 				framesVoiced++
 				voiced[i] = true
 				row := logSal.row(i)
-				for c, s := range sal {
+				for c, s := range sal.row(i) {
 					row[c] = math.Log(s/best + 1e-6)
 				}
 			}
@@ -120,7 +119,8 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 		}
 	})
 
-	// Step 6: Find the best pitch path through each run of voiced frames.
+	// Step 6: Mask subharmonics, then find the best path per voiced run.
+	maskSubharmonics(logSal, sal, odd)
 	midiPerFrame := slices.Repeat([]int{Rest}, n)
 	for _, run := range voicedRuns(voiced) {
 		for k, c := range viterbi(logSal.sub(run[0], run[1])) {
