@@ -42,7 +42,7 @@ Rules for coding agents and people who change this repository.
   `go test ./cmd/piezotone -run Golden -update` and review the diff. Never update the files to hide a failure.
 - After a change to a parser, run its fuzz test for 60 s with a memory limit and `-fuzzminimizetime 5s`: `capped -m 4G go test -run '^$' -fuzz <Name> -fuzztime 60s -fuzzminimizetime 5s .`. A fuzz input can make a parser allocate gigabytes. With the default minimize time, one worker can spend the whole 60 s on one input, and the run passes after a few hundred inputs.
 - After a change to `pitch.go`, `spectrum.go`, `salience.go`, `notes.go` or `drums.go`, `go test -run '^$' -bench FromPCM .` must not get slower.
-- After a change to a decoder loop or the CLI exit path, run its TLA+ spec in `docs/tla`. After a change to `Fit`, `Encode` or `viterbi`, run `lean docs/lean/Piezotone.lean`. ADR 0007 gives the commands.
+- After a change to a decoder loop or the CLI exit path, run its TLA+ spec in `docs/tla`. After a change to `Fit`, `Encode` or `viterbi`, run `lean docs/lean/Piezotone.lean`. ADR 0007 gives the commands. CI runs every spec and the Lean file on Linux (job `formal`).
 - Remove a test only when it kills no mutant that no other test kills, and no spec or past bug needs it. Keep error-path tests: gremlins has no mutant that deletes a statement, so they kill no mutant.
 
 ## MIDI
