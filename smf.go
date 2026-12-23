@@ -62,9 +62,8 @@ func readSMF(b []byte) (*song, error) {
 	trackCount := int(binary.BigEndian.Uint16(h[10:]))
 	// Step 2: Set up the read state.
 	var (
-		pos                  = min(14, len(b))
-		chunkEnd             = pos
-		trackCut             bool
+		pos                        = min(14, len(b))
+		chunkEnd                   = pos
 		track                int16 = -1
 		runningStatus        byte
 		trackStatus          byte
@@ -101,7 +100,6 @@ func readSMF(b []byte) (*song, error) {
 				return stop()
 			}
 			headerComplete := len(b)-pos >= 4
-			trackCut = false
 			pos += copy(head[4:], b[pos:])
 			chunkLen := int(binary.BigEndian.Uint32(head[4:]))
 			if string(head[:4]) != "MTrk" {
@@ -112,21 +110,21 @@ func readSMF(b []byte) (*song, error) {
 				chunkEnd = pos
 				continue
 			}
+			if lengthCutAfterData := !headerComplete && chunkLen > 0; lengthCutAfterData {
+				return nil, errEndsInTrack
+			}
 			s.endTrack(firstNote, trackTick)
 			track++
 			trackTick, trackEnded, firstNote, openNotes, trackStatus = 0, false, len(s.spans), [16][128]int32{}, 0
 			chunkEnd = pos + chunkLen
-			if headerComplete && chunkLen >= len(b)-pos {
-				chunkEnd, trackCut = len(b), true
+			if chunkLen >= len(b)-pos {
+				chunkEnd = len(b)
 			}
 			continue
 		}
 
 		// Step 3.2: Read the delta time and the status byte.
 		delta, ok := vlq()
-		if !ok && !trackCut {
-			return nil, errEndsInTrack
-		}
 		if !ok {
 			return stop()
 		}

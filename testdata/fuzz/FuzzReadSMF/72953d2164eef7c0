@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("MThd\x00\x00\x00\x06\x00\x010000MTrk\x00\x00\x00\x16000000000000000000000\xd4\xd4")

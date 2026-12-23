@@ -351,6 +351,17 @@ func TestFromMIDIFileEndsInsideLastTrackKeepsTheNotes(t *testing.T) {
 	}
 }
 
+func TestFromMIDIDeltaCutPastItsChunkKeepsTheNotes(t *testing.T) {
+	const note72For480Ticks, deltaGoesOn = "\x00\x90\x48\x64\x83\x60\x80\x48\x00", "\x81"
+	b := []byte("MThd\x00\x00\x00\x06\x00\x00\x00\x01\x01\xe0MTrk")
+	b = binary.BigEndian.AppendUint32(b, uint32(len(note72For480Ticks+deltaGoesOn)))
+	b = append(b, note72For480Ticks+deltaGoesOn+deltaGoesOn...)
+	notes, err := FromMIDI(bytes.NewReader(b), MIDIOptions{Track: -1, Channel: -1})
+	if got := short(notes); err != nil || got != "72:500" {
+		t.Errorf("FromMIDI = %s, %v; want the note before the cut delta time", got, err)
+	}
+}
+
 func TestFromMIDINoteWithNoNoteOffEndsWithItsTrack(t *testing.T) {
 	var tr smf.Track
 	tr.Add(0, midi.NoteOn(0, 72, 100))
