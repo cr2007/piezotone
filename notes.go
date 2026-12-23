@@ -8,6 +8,8 @@ import (
 
 const (
 	snapBackMS   = 80
+	onsetRise    = 0.05 // an onset is this part of the top flux above the mean flux around it
+	attackRise   = 0.15 // an attack that may move a note start is this part above it
 	splitRise    = 2.0
 	scoopMS      = 80
 	farSemitones = 12 // a note this far from the notes around it may be noise
@@ -67,27 +69,32 @@ func segment(labels []int, minFrames int) []step {
 	return notes
 }
 
-// onsetPeaks marks the note starts in the short log spectrum L. A start
-// is a frame whose spectral flux is the largest within 3 frames, and more
-// than the mean flux of the 21 frames around it by 0.05 of the top flux.
-func onsetPeaks(L grid[float32]) []bool {
-	// Step 1: Sum the rise of each bin from the frame before.
+// onsetPeaks marks the onsets and the attacks in the short log spectrum
+// L. An onset is a frame whose spectral flux is the largest within 3
+// frames, and more than the mean flux of the 21 frames around it by
+// onsetRise of the top flux. An attack is more than that mean by
+// attackRise. Each bin rises from the largest of the 3 bins around it in
+// the frame before, so a partial that moves by one bin is no onset
+// (SuperFlux, Bock and Widmer, DAFx 2013).
+func onsetPeaks(L grid[float32]) (onsets, attacks []bool) {
+	// Step 1: Sum the rise of each bin over 3 bins before.
 	n := L.rows
 	f := make([]float64, n)
 	top := 0.0
 	for i := 1; i < n; i++ {
 		cur, prev := L.row(i), L.row(i-1)
 		for j := range cur {
-			f[i] += math.Max(0, float64(cur[j])-float64(prev[j]))
+			ref := max(prev[max(0, j-1)], prev[j], prev[min(len(prev)-1, j+1)])
+			f[i] += math.Max(0, float64(cur[j])-float64(ref))
 		}
 		top = math.Max(top, f[i])
 	}
-	pk := make([]bool, n)
+	onsets, attacks = make([]bool, n), make([]bool, n)
 	if top == 0 {
-		return pk
+		return onsets, attacks
 	}
 	// Step 2: Mark each flux top that is above the mean around it.
-	const maxFrames, meanFrames, minRise = 3, 10, 0.05
+	const maxFrames, meanFrames = 3, 10
 	for i := range f {
 		m, c, isLocalMax := 0.0, 0, true
 		for j := max(0, i-meanFrames); j <= min(n-1, i+meanFrames); j++ {
@@ -97,16 +104,19 @@ func onsetPeaks(L grid[float32]) []bool {
 				isLocalMax = false
 			}
 		}
-		pk[i] = isLocalMax && f[i]/top > m/float64(c)/top+minRise
+		mean := m / float64(c) / top
+		onsets[i] = isLocalMax && f[i]/top > mean+onsetRise
+		attacks[i] = isLocalMax && f[i]/top > mean+attackRise
 	}
-	return pk
+	return onsets, attacks
 }
 
 // snapStarts moves the start of each pitched note back to the nearest
-// onset up to snapBackMS before it. It moves a start only when the
-// step before keeps minF frames, or one frame for a rest. It changes
-// steps in place.
-func snapStarts(steps []step, onsets []bool, minF int) []step {
+// attack up to snapBackMS before it, or to the nearest onset when the
+// note repeats the pitch before. It moves a start only when the step
+// before keeps minF frames, or one frame for a rest. It changes steps
+// in place.
+func snapStarts(steps []step, onsets, attacks []bool, minF int) []step {
 	f := 0
 	for k := range steps {
 		start := f
@@ -114,12 +124,16 @@ func snapStarts(steps []step, onsets []bool, minF int) []step {
 		if k == 0 || steps[k].midi == Rest {
 			continue
 		}
-		// Step 1: Find the nearest onset up to snapBackMS before the start.
+		// Step 1: Find the nearest peak up to snapBackMS before the start.
+		peaks := attacks
+		if steps[k-1].midi == steps[k].midi {
+			peaks = onsets
+		}
 		best := -1
 		for d := -snapBackMS / hopMS; d <= 0; d++ {
 			i := start + d
-			isOnset := i >= 0 && i < len(onsets) && onsets[i]
-			if isOnset {
+			isPeak := i >= 0 && i < len(peaks) && peaks[i]
+			if isPeak {
 				best = i
 			}
 		}

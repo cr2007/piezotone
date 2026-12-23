@@ -699,6 +699,37 @@ func TestFromPCMNoiseOrAQuietNoteFarFromTheMelodyMakesNoNote(t *testing.T) {
 	}
 }
 
+func TestFromPCMVibratoAtASemitoneBorderIsOneNote(t *testing.T) {
+	const rate = 44100
+	vibrato := func(center, depth, hz float64, ms int) []float32 {
+		out := make([]float32, ms*rate/1000)
+		phase := 0.0
+		for i := range out {
+			m := center + depth*math.Sin(2*math.Pi*hz*float64(i)/rate)
+			phase += 2 * math.Pi * 440 * math.Pow(2, (m-69)/12) / rate
+			v := 0.0
+			for h, a := range []float64{1, 0.5, 0.35, 0.25, 0.15} {
+				v += 0.12 * a * math.Sin(float64(h+1)*phase)
+			}
+			out[i] = float32(v)
+		}
+		return out
+	}
+	notes, err := FromPCM(vibrato(60.5, 0.6, 5.5, 1200), rate, PCMOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []int
+	for _, n := range notes {
+		if n.MIDI != Rest {
+			got = append(got, n.MIDI)
+		}
+	}
+	if len(got) != 1 || (got[0] != 60 && got[0] != 61) {
+		t.Errorf("pitched notes %v, want one note 60 or 61", got)
+	}
+}
+
 // randomMelody returns a melody of n notes from rng for the relation
 // tests. It starts with a rest of 110 to 200 ms: more silence before such
 // a rest only moves the notes. The notes go from MIDI 57 to 83, so that a

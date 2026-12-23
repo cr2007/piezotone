@@ -59,7 +59,8 @@ func TestOnsetPeaksAreTheLargestFluxWithin30ms(t *testing.T) {
 				L.v[i] = L.v[i-1] + c.flux[i]
 			}
 			var got []int
-			for i, p := range onsetPeaks(L) {
+			onsets, _ := onsetPeaks(L)
+			for i, p := range onsets {
 				if p {
 					got = append(got, i)
 				}
@@ -68,6 +69,50 @@ func TestOnsetPeaksAreTheLargestFluxWithin30ms(t *testing.T) {
 				t.Errorf("onsets at frames %v, want %v", got, c.want)
 			}
 		})
+	}
+}
+
+func TestOnsetPeaksIgnoreAPartialThatMovesOneBin(t *testing.T) {
+	L := newGrid[float32](40, 8)
+	for i := range L.rows {
+		bin := 3
+		if i >= 20 {
+			bin = 4
+		}
+		L.row(i)[bin] = 1
+		if i >= 30 {
+			L.row(i)[6] = 1
+		}
+	}
+	var got []int
+	onsets, _ := onsetPeaks(L)
+	for i, p := range onsets {
+		if p {
+			got = append(got, i)
+		}
+	}
+	if !slices.Equal(got, []int{30}) {
+		t.Errorf("onsets at frames %v, want [30]: the move at frame 20 is no onset", got)
+	}
+}
+
+func TestOnsetPeaksMarkOnlyAStrongOnsetAsAnAttack(t *testing.T) {
+	L := newGrid[float32](40, 1)
+	for i := 1; i < L.rows; i++ {
+		L.v[i] = L.v[i-1] + map[int]float32{10: 0.12, 30: 1}[i]
+	}
+	var gotOnsets, gotAttacks []int
+	onsets, attacks := onsetPeaks(L)
+	for i := range onsets {
+		if onsets[i] {
+			gotOnsets = append(gotOnsets, i)
+		}
+		if attacks[i] {
+			gotAttacks = append(gotAttacks, i)
+		}
+	}
+	if !slices.Equal(gotOnsets, []int{10, 30}) || !slices.Equal(gotAttacks, []int{30}) {
+		t.Errorf("onsets %v, attacks %v; want onsets [10 30], attacks [30]", gotOnsets, gotAttacks)
 	}
 }
 
@@ -94,7 +139,26 @@ func TestSnapStartsMovesAStartBackToTheNearestOnset(t *testing.T) {
 			for _, i := range c.onsets {
 				pk[i] = true
 			}
-			if got := snapStarts(slices.Clone(c.steps), pk, 6); !slices.Equal(got, c.want) {
+			if got := snapStarts(slices.Clone(c.steps), pk, pk, 6); !slices.Equal(got, c.want) {
+				t.Errorf("snapStarts = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestSnapStartsMovesANewPitchOnlyToAnAttack(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		steps []step
+		want  []step
+	}{
+		{"a new pitch skips a weak onset inside the note before", []step{{60, 200}, {62, 200}}, []step{{60, 150}, {62, 250}}},
+		{"a repeat moves to a weak onset: splitRepeats found its attack", []step{{60, 200}, {60, 200}}, []step{{60, 170}, {60, 230}}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			onsets, attacks := make([]bool, 40), make([]bool, 40)
+			onsets[15], onsets[17], attacks[15] = true, true, true
+			if got := snapStarts(slices.Clone(c.steps), onsets, attacks, 6); !slices.Equal(got, c.want) {
 				t.Errorf("snapStarts = %v, want %v", got, c.want)
 			}
 		})

@@ -131,11 +131,11 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 	minF := max(1, o.MinNoteMS/hopMS)
 	steps := segment(median(midiPerFrame, 5), minF)
 	L := shortLogSpec(samples, n, rate)
-	onsets := onsetPeaks(L)
+	onsets, attacks := onsetPeaks(L)
 	steps = joinVibrato(steps, onsets)
 	steps = splitRepeats(steps, L, rate, minF)
 	steps = absorbScoops(steps)
-	steps = snapStarts(steps, onsets, minF)
+	steps = snapStarts(steps, onsets, attacks, minF)
 	steps = fixSpikes(steps)
 	steps = dropNoiseNotes(steps, rms, L)
 	// Step 8: With no pitched note, give the loudness in the error.
