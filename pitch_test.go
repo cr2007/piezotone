@@ -772,6 +772,38 @@ func TestFromPCMWeakFirstPartialKeepsItsPitch(t *testing.T) {
 	}
 }
 
+func TestFromPCMLoud100HzToneDoesNotTakeAMelodyAt1kHz(t *testing.T) {
+	melody := []tone{{83, 400}, {81, 400}, {84, 400}, {86, 400}, {83, 400}}
+	for _, rate := range []int{16000, 44100, 48000} {
+		s := synth(melody, rate, false)
+		for i := range s {
+			s[i] = 0.2*s[i] + float32(0.15*math.Sin(2*math.Pi*100*float64(i)/float64(rate)))
+		}
+		notes, err := FromPCM(s, rate, PCMOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, f := fMeasure(melody, notes); f < 1 {
+			t.Errorf("%d Hz: FromPCM = %v, want %v: the tone is 3.5 dB louder, but equal loudness weights 100 Hz 7 dB below 1 kHz", rate, notes, melody)
+		}
+	}
+}
+
+func TestFromPCMLoneLowSungNoteKeepsItsPitch(t *testing.T) {
+	sungAh := []float64{0.1, 0.08, 0.06, 0.04, 0.03, 0.02}
+	for _, rate := range []int{16000, 44100, 48000} {
+		for _, midi := range []int{40, 45} {
+			notes, err := FromPCM(partialTone(float64(midi), sungAh, 800, rate), rate, PCMOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(notes) != 1 || notes[0].MIDI != midi {
+				t.Errorf("%d Hz, MIDI %d: FromPCM = %v, want one note %d: equal loudness weights its first partial down", rate, midi, notes, midi)
+			}
+		}
+	}
+}
+
 // randomMelody returns a melody of n notes from rng for the relation
 // tests. It starts with a rest of 110 to 200 ms: more silence before such
 // a rest only moves the notes. The notes go from MIDI 57 to 83, so that a

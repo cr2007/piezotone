@@ -27,7 +27,7 @@ func TestHarmonicSalienceGivesNoNaNOnSpecialSpectra(t *testing.T) {
 		{"pulse train with peaks below the 1e-12 log floor", pulses(map[int]float64{0: 1e-13, n / 2: 1e-13}), true},
 	} {
 		mag, sal, odd := make([]float64, n/2), make([]float64, 128-lo), make([]float64, 128-lo)
-		best, contrast := harmonicSalience(newMagFFT(n), c.frame, mag, sal, odd, lo, rate)
+		best, contrast := harmonicSalience(newMagFFT(n), slices.Repeat([]float64{1}, n/2), c.frame, mag, sal, odd, lo, rate)
 		if math.IsNaN(best) || math.IsNaN(contrast) || (best > 0) != c.wantPitch {
 			t.Errorf("%s: spectrum %v, best %g, contrast %g; want a pitch: %t, and no NaN", c.name, mag, best, contrast, c.wantPitch)
 		}
@@ -98,6 +98,22 @@ func TestParabolicPeakFindsTheVertex(t *testing.T) {
 		offset, logAmp := parabolicPeak(c.a, c.b, c.c)
 		if !(math.Abs(offset-c.offset) <= 1e-12 && math.Abs(logAmp-c.logAmp) <= 1e-12) {
 			t.Errorf("%s: parabolicPeak(%g, %g, %g) = %g, %g, want %g, %g", c.name, c.a, c.b, c.c, offset, logAmp, c.offset, c.logAmp)
+		}
+	}
+}
+
+func TestEqualLoudnessDependsOnlyOnTheBinFrequencyInHz(t *testing.T) {
+	at44k := equalLoudness(441, 44100)
+	for _, c := range []struct{ n, rate, bin1kHz int }{{16, 16000, 1}, {96, 48000, 2}, {441, 44100, 10}} {
+		g := equalLoudness(c.n, c.rate)
+		if math.Abs(g[c.bin1kHz]-at44k[10]) > 1e-12 {
+			t.Errorf("%d Hz: gain at 1 kHz %g, want %g as at 44.1 kHz", c.rate, g[c.bin1kHz], at44k[10])
+		}
+	}
+	at48k := equalLoudness(96, 48000)
+	for j, v := range at48k[1:] {
+		if hz := (j + 1) * 500; (hz >= 22050) != (v == 0) {
+			t.Errorf("48 kHz: gain %g at %d Hz, want 0 from 22.05 kHz, the Nyquist frequency of the filter, and not 0 from 500 Hz to below it", v, hz)
 		}
 	}
 }

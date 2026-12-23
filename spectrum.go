@@ -3,6 +3,7 @@ package piezotone
 import (
 	"math"
 	"math/cmplx"
+	"slices"
 )
 
 // magFFT holds the tables for the magnitude spectrum of real frames of
@@ -52,8 +53,8 @@ func (f magFFT) withBuffer() magFFT {
 }
 
 // run writes the magnitudes of bins 0 to n/2-1 of the real frame x of n
-// samples into mag, and returns the largest one.
-func (f magFFT) run(x, mag []float64) (top float64) {
+// samples, each times its gain, into mag, and returns the largest one.
+func (f magFFT) run(x, gain, mag []float64) (top float64) {
 	h := len(f.z)
 	for m := range f.z {
 		f.z[m] = complex(x[2*m], x[2*m+1])
@@ -62,7 +63,7 @@ func (f magFFT) run(x, mag []float64) (top float64) {
 	for k := range h {
 		a, b := f.z[k], cmplx.Conj(f.z[(h-k)&(h-1)])
 		v := 0.5*(a+b) - f.unpack[k]*(a-b)
-		mag[k] = math.Sqrt(real(v)*real(v) + imag(v)*imag(v))
+		mag[k] = math.Sqrt(real(v)*real(v)+imag(v)*imag(v)) * gain[k]
 		top = max(top, mag[k])
 	}
 	return top
@@ -94,7 +95,7 @@ func shortLogSpec(samples []float32, n, rate int) grid[float32] {
 	ss := largestPow2UpTo(rate * 25 / 1000)
 	win := hann(ss)
 	L := newGrid[float32](n, ss/2)
-	plan := newMagFFT(ss)
+	plan, scale := newMagFFT(ss), slices.Repeat([]float64{100 / float64(ss)}, ss/2)
 	inBlocks(n, func() func(from, to int) {
 		spec := plan.withBuffer()
 		frame, mag := make([]float64, ss), make([]float64, ss/2)
@@ -102,9 +103,9 @@ func shortLogSpec(samples []float32, n, rate int) grid[float32] {
 			for i := from; i < to; i++ {
 				windowed(frame, samples, frameSample(i, rate)-ss/2, win)
 				row := L.row(i)
-				spec.run(frame, mag)
+				spec.run(frame, scale, mag)
 				for j := range row {
-					row[j] = float32(math.Log1p(100 * mag[j] / float64(ss)))
+					row[j] = float32(math.Log1p(mag[j]))
 				}
 			}
 		}

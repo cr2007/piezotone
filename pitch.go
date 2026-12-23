@@ -80,7 +80,7 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 	logSal, sal, odd := newGrid[float64](n, nc), newGrid[float64](n, nc), newGrid[float64](n, nc)
 	voiced := make([]bool, n)
 	var mu sync.Mutex
-	plan := newMagFFT(size)
+	plan, gain := newMagFFT(size), equalLoudness(size, rate)
 	inBlocks(n, func() func(from, to int) {
 		spec := plan.withBuffer()
 		frame := make([]float64, size)
@@ -94,7 +94,7 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 					continue
 				}
 				windowed(frame, samples, frameSample(i, rate)-size/2, win)
-				best, contrast := harmonicSalience(spec, frame, mag, sal.row(i), odd.row(i), lo, rate)
+				best, contrast := harmonicSalience(spec, gain, frame, mag, sal.row(i), odd.row(i), lo, rate)
 				noPartialInRange := best == 0
 				if noPartialInRange {
 					continue

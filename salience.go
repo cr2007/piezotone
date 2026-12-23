@@ -2,6 +2,7 @@ package piezotone
 
 import (
 	"math"
+	"math/cmplx"
 	"slices"
 )
 
@@ -11,12 +12,49 @@ const (
 	jumpCostPerSemitone = 0.15
 )
 
+// Coefficients of the ReplayGain equal-loudness filter at 44.1 kHz, as in
+// Essentia EqualLoudness: a 10th-order Yule-Walk filter and a 2nd-order
+// Butterworth high pass at 150 Hz.
+var (
+	yulewalkB    = []float64{0.05418656406430, -0.02911007808948, -0.00848709379851, -0.00851165645469, -0.00834990904936, 0.02245293253339, -0.02596338512915, 0.01624864962975, -0.00240879051584, 0.00674613682247, -0.00187763777362}
+	yulewalkA    = []float64{1, -3.47845948550071, 6.36317777566148, -8.54751527471874, 9.47693607801280, -8.81498681370155, 6.85401540936998, -4.39470996079559, 2.19611684890774, -0.75104302451432, 0.13149317958808}
+	butterworthB = []float64{0.98500175787242, -1.97000351574484, 0.98500175787242}
+	butterworthA = []float64{1, -1.96977855582618, 0.97022847566350}
+)
+
+// equalLoudness returns the gain of the equal-loudness filter at each of
+// the n/2 bins of an FFT of n samples at rate, as Melodia weights the
+// spectrum before its salience (Salamon and Gomez 2012, III-A). The gain
+// at a bin is the response of the 44.1 kHz filter at the bin frequency in
+// Hz, so it does not depend on rate. It is 0 at 22.05 kHz and above,
+// where the filter has no response.
+func equalLoudness(n, rate int) []float64 {
+	poly := func(c []float64, z complex128) complex128 {
+		var sum complex128
+		for _, v := range slices.Backward(c) {
+			sum = sum*z + complex(v, 0)
+		}
+		return sum
+	}
+	gain := make([]float64, n/2)
+	for j := range gain {
+		hz := float64(j) * float64(rate) / float64(n)
+		if hz >= 22050 {
+			break
+		}
+		z := cmplx.Exp(complex(0, -2*math.Pi*hz/44100))
+		gain[j] = cmplx.Abs(poly(yulewalkB, z) * poly(butterworthB, z) / (poly(yulewalkA, z) * poly(butterworthA, z)))
+	}
+	return gain
+}
+
 // harmonicSalience puts the salience of each semitone from lo into sal,
-// from the spectral peaks of frame, and the part of it that comes from odd
-// partials into odd. It returns the best salience and its ratio to the
-// mean salience, or 0 and 0 when no peak adds to sal. mag is a work buffer.
-func harmonicSalience(spec magFFT, frame, mag, sal, odd []float64, lo, rate int) (best, contrast float64) {
-	top := spec.run(frame, mag)
+// from the spectral peaks of frame weighted by gain, and the part of it
+// that comes from odd partials into odd. It returns the best salience and
+// its ratio to the mean salience, or 0 and 0 when no peak adds to sal. mag
+// is a work buffer.
+func harmonicSalience(spec magFFT, gain, frame, mag, sal, odd []float64, lo, rate int) (best, contrast float64) {
+	top := spec.run(frame, gain, mag)
 	clear(sal)
 	clear(odd)
 	for j := 1; j < len(mag)-1; j++ {

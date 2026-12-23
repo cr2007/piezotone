@@ -16,7 +16,7 @@ func TestMagFFTMatchesDFT(t *testing.T) {
 			x[i] = rng.Float64() - 0.5
 		}
 		mag := make([]float64, n/2)
-		newMagFFT(n).run(x, mag)
+		newMagFFT(n).run(x, slices.Repeat([]float64{1}, n/2), mag)
 		for k := range mag {
 			var re, im float64
 			for j, v := range x {
