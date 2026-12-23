@@ -121,7 +121,7 @@ func FuzzFromPCM(f *testing.F) {
 	a4 := synth([]tone{{69, 300}}, 44100, false)
 	add(a4, 44100, opts{})
 	add(nil, 44100, opts{})
-	add(make([]float32, 100), 1<<31, opts{})
+	add(make([]float32, 100), math.MaxInt32, opts{})
 	add(make([]float32, 100), 50, opts{minHz: 5, maxHz: 20})
 	add(synth([]tone{{69 + 12*math.Log2(15000.0/440), 300}}, 44100, false), 44100, opts{maxHz: 20000})
 	add(synth([]tone{{Rest, 4}, {69, 300}}, 44100, true), 44100, opts{minNoteMS: 10, drums: true})

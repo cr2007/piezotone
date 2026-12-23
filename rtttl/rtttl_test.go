@@ -1,6 +1,7 @@
 package rtttl
 
 import (
+	"math"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -114,8 +115,12 @@ func TestEncodeNameStaysValidUTF8(t *testing.T) {
 	}
 }
 
+// hugeMIDI is a MIDI value far out of range: 2^34, or 2^29-1 where int
+// has 32 bits, so that sums with it fit in an int.
+const hugeMIDI = min(1<<34, math.MaxInt>>2)
+
 func TestEncodeMovesAHugeNoteInOneStep(t *testing.T) {
-	for _, m := range []int{1 << 34, -(1 << 34)} {
+	for _, m := range []int{hugeMIDI, -hugeMIDI} {
 		start := time.Now()
 		tune, _ := Encode([]piezotone.Note{{MIDI: m, Duration: time.Second}}, Options{BPM: 60})
 		if took := time.Since(start); took > time.Second || strings.ContainsAny(tune[strings.LastIndex(tune, ":"):], "0123") {

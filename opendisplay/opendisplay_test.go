@@ -196,8 +196,12 @@ func TestFitDoesNotMoveAMelodyThatIsMostlyInRange(t *testing.T) {
 	}
 }
 
+// hugeMIDI is a MIDI value far out of range: 2^34, or 2^29-1 where int
+// has 32 bits, so that the firmware index 2*hugeMIDI-18 fits in an int.
+const hugeMIDI = min(1<<34, math.MaxInt>>2)
+
 func TestFitMovesAHugeIndexInOneStep(t *testing.T) {
-	for _, m := range []int{1 << 34, -(1 << 34)} {
+	for _, m := range []int{hugeMIDI, -hugeMIDI} {
 		start := time.Now()
 		steps, _ := Fit([]piezotone.Note{{MIDI: m, Duration: time.Second}}, FitOptions{})
 		if took := time.Since(start); len(steps) == 0 || steps[0].Index < MinIndex || steps[0].Index > MaxIndex || took > time.Second {

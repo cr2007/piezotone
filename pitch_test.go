@@ -324,8 +324,8 @@ func TestFromPCMTakesANonFiniteSampleAsZero(t *testing.T) {
 }
 
 func TestFromPCMRateAbove1MHzIsAnError(t *testing.T) {
-	if _, err := FromPCM(make([]float32, 100), 1<<31, PCMOptions{}); err == nil || !strings.Contains(err.Error(), "sample rate") {
-		t.Errorf("rate 2^31: %v", err)
+	if _, err := FromPCM(make([]float32, 100), math.MaxInt32, PCMOptions{}); err == nil || !strings.Contains(err.Error(), "sample rate") {
+		t.Errorf("rate 2^31-1: %v", err)
 	}
 }
 
