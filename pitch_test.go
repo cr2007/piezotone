@@ -254,14 +254,18 @@ func TestFromPCMNoiseGivesNoNotesError(t *testing.T) {
 	for i := range s {
 		s[i] = float32(rng.Float64() - 0.5)
 	}
-	_, err := FromPCM(s, 44100, PCMOptions{})
-	var nn *NoNotesError
-	if !errors.As(err, &nn) {
-		t.Fatalf("noise: %v", err)
-	}
-	t.Log(err)
-	if nn.Seconds != 2 || nn.Frames == 0 || nn.BestContrast >= nn.Voicing || nn.RMSDB > -10 || nn.RMSDB < -12 {
-		t.Errorf("noise: %+v", nn)
+	for name, o := range map[string]PCMOptions{"no drums": {}, "drum ticks are not pitched notes": {Drums: true}} {
+		t.Run(name, func(t *testing.T) {
+			_, err := FromPCM(s, 44100, o)
+			var nn *NoNotesError
+			if !errors.As(err, &nn) {
+				t.Fatalf("noise: %v", err)
+			}
+			t.Log(err)
+			if nn.Seconds != 2 || nn.Frames == 0 || nn.BestContrast >= nn.Voicing || nn.RMSDB > -10 || nn.RMSDB < -12 {
+				t.Errorf("noise: %+v", nn)
+			}
+		})
 	}
 }
 

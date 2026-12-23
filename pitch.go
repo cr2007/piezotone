@@ -136,11 +136,7 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 	steps = absorbScoops(steps)
 	steps = snapStarts(steps, onsets, minF)
 	steps = fixSpikes(steps)
-	// Step 8: Strike notes again and add ticks on drum hits.
-	if o.Drums {
-		steps = addDrums(steps, drumOnsets(L))
-	}
-	// Step 9: With no pitched note, give the loudness in the error.
+	// Step 8: With no pitched note, give the loudness in the error.
 	if !slices.ContainsFunc(steps, func(s step) bool { return s.midi != Rest }) {
 		var energy, peakSample float64
 		for _, v := range samples {
@@ -150,6 +146,10 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 		noNotes.RMSDB = 20 * math.Log10(math.Sqrt(energy/float64(len(samples))))
 		noNotes.PeakDB = 20 * math.Log10(peakSample)
 		return nil, noNotes
+	}
+	// Step 9: Strike notes again and add ticks on drum hits.
+	if o.Drums {
+		steps = addDrums(steps, drumOnsets(L))
 	}
 	return timed(steps), nil
 }
