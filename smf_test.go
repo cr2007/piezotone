@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"gitlab.com/gomidi/midi/v2"
 	"gitlab.com/gomidi/midi/v2/smf"
@@ -153,7 +154,8 @@ func checkTracks(b []byte) []byte {
 	pos := 14
 	var gomidiStatus byte
 	for pos+8 <= len(b) {
-		head, n := b[pos:pos+8], int(binary.BigEndian.Uint32(b[pos+4:]))
+		head := b[pos : pos+8]
+		n := int(min(int64(binary.BigEndian.Uint32(head[4:])), math.MaxInt-int64(len(b))))
 		pos += 8
 		if string(head[:4]) != "MTrk" {
 			end := min(pos+n, len(b))
@@ -385,6 +387,40 @@ func TestFromMIDIDeltaCutPastItsChunkKeepsTheNotes(t *testing.T) {
 	if got := short(notes); err != nil || got != "72:500" {
 		t.Errorf("FromMIDI = %s, %v; want the note before the cut delta time", got, err)
 	}
+}
+
+func TestFromMIDIChunkLengthOf2To31OrMoreEndsAtTheFileEnd(t *testing.T) {
+	const (
+		header      = "MThd\x00\x00\x00\x06\x00\x01\x00\x02\x00\x60"
+		c4Track     = "MTrk\x00\x00\x00\x08\x00\x90\x3c\x64\x60\x80\x3c\x00"
+		d4AfterC4   = "\x60\x90\x3e\x64\x60\x80\x3e\x00"
+		maxDuration = 10 * time.Second
+	)
+	for _, length := range []uint32{0x80000000, 0xFFFFFFF8, 0xFFFFFFFF} {
+		for _, c := range []struct{ chunk, want string }{{"MTrk", "60:500 62:500"}, {"XFIL", "60:500"}} {
+			file := binary.BigEndian.AppendUint32([]byte(header+c4Track+c.chunk), length)
+			file = append(file, d4AfterC4...)
+			t.Run(fmt.Sprintf("%s %#x", c.chunk, length), func(t *testing.T) {
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					checkNotes(t, file, MIDIOptions{Track: -1, Channel: 0}, c.want)
+				}()
+				select {
+				case <-done:
+				case <-time.After(maxDuration):
+					t.Fatalf("FromMIDI did not return in %v; a length of 2^31 or more must not wrap to a negative int", maxDuration)
+				}
+			})
+		}
+	}
+}
+
+func TestFromMIDITrackChunkCountDoesNotWrapAt65536(t *testing.T) {
+	file := []byte("MThd\x00\x00\x00\x06\x00\x01\x00\x02\x00\x60")
+	file = append(file, strings.Repeat("MTrk\x00\x00\x00\x00", 65537)...)
+	file = append(file, "MTrk\x00\x00\x00\x08\x00\x90\x3c\x64\x60\x80\x3c\x00"...)
+	checkNotes(t, file, MIDIOptions{Track: -1, Channel: -1}, "error: more than 32767 track chunks")
 }
 
 func TestFromMIDINoteWithNoNoteOffEndsWithItsTrack(t *testing.T) {

@@ -62,9 +62,9 @@ func readSMF(b []byte) (*song, error) {
 	trackCount := int(binary.BigEndian.Uint16(h[10:]))
 	// Step 2: Set up the read state.
 	var (
-		pos                        = min(14, len(b))
-		chunkEnd                   = pos
-		track                int16 = -1
+		pos                  = min(14, len(b))
+		chunkEnd             = pos
+		track                = -1
 		runningStatus        byte
 		trackStatus          byte
 		tempoTick, trackTick int64
@@ -101,12 +101,12 @@ func readSMF(b []byte) (*song, error) {
 			}
 			headerComplete := len(b)-pos >= 4
 			pos += copy(head[4:], b[pos:])
-			chunkLen := int(binary.BigEndian.Uint32(head[4:]))
+			chunkLen, left := int64(binary.BigEndian.Uint32(head[4:])), int64(len(b)-pos)
 			if string(head[:4]) != "MTrk" {
-				if chunkLen > len(b)-pos {
+				if chunkLen > left {
 					return stop()
 				}
-				pos += chunkLen
+				pos += int(chunkLen)
 				chunkEnd = pos
 				continue
 			}
@@ -116,9 +116,9 @@ func readSMF(b []byte) (*song, error) {
 			s.endTrack(firstNote, trackTick)
 			track++
 			trackTick, trackEnded, firstNote, openNotes, trackStatus = 0, false, len(s.spans), [16][128]int32{}, 0
-			chunkEnd = pos + chunkLen
-			if chunkLen >= len(b)-pos {
-				chunkEnd = len(b)
+			chunkEnd = len(b)
+			if chunkLen < left {
+				chunkEnd = pos + int(chunkLen)
 			}
 			continue
 		}
@@ -179,19 +179,19 @@ func readSMF(b []byte) (*song, error) {
 			}
 		}
 
-		// Step 3.4: Skip the events of tracks past the header count.
-		if int(track) > trackCount-1 {
-			continue
-		}
-		if track < 0 {
+		// Step 3.4: Refuse tracks past int16; skip tracks past the header count.
+		if track > math.MaxInt16 {
 			return nil, errors.New("more than 32767 track chunks")
+		}
+		if track > trackCount-1 {
+			continue
 		}
 		// Step 3.5: End the track at its end-of-track event.
 		if c == 0xFF && metaType == 0x2F {
 			if !trackEnded {
 				trackEnded = true
 				trackTick += int64(delta)
-				s.checkLength(int(track), trackTick)
+				s.checkLength(track, trackTick)
 			}
 			tempoTick = 0
 			continue
@@ -205,18 +205,18 @@ func readSMF(b []byte) (*song, error) {
 			continue
 		}
 		trackTick += int64(delta)
-		s.checkLength(int(track), trackTick)
+		s.checkLength(track, trackTick)
 		// Step 3.7: Keep track names, note starts and note ends.
 		ch, key := channelStatus&0x0F, d1&0x7F
 		switch {
 		case c == 0xFF && metaType == 0x03:
-			s.names[int(track)] = string(data)
+			s.names[track] = string(data)
 		case channelStatus>>4 == 0x9 && d2&0x7F > 0:
 			if i := openNotes[ch][key]; i > 0 {
 				s.spans[i-1].offTick = trackTick
 			}
 			openNotes[ch][key] = int32(len(s.spans) + 1)
-			s.spans = append(s.spans, span{int(track), int(ch), int(key), trackTick, -1})
+			s.spans = append(s.spans, span{track, int(ch), int(key), trackTick, -1})
 		case channelStatus>>4 == 0x8 || channelStatus>>4 == 0x9:
 			if i := openNotes[ch][key]; i > 0 {
 				s.spans[i-1].offTick = trackTick
