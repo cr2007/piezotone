@@ -317,21 +317,15 @@ func TestDecodeMP3WithTwoSampleRatesIsAnError(t *testing.T) {
 	}
 }
 
-// TestDecodeMP3MixedBlockAt8kHzIsAnError checks that a panic of go-mp3 v0.4.0
-// becomes an error. One MPEG-2.5 8 kHz mono frame with a mixed short block
-// makes l3Reorder index past its slice (tphakala/go-mp3#121).
-func TestDecodeMP3MixedBlockAt8kHzIsAnError(t *testing.T) {
+// TestDecodeMP3MixedBlockAt8kHzDecodes checks that Decode reads MPEG-2.5 8 kHz
+// mono frames with a mixed short block. In go-mp3 v0.4.0, l3Reorder indexed
+// past its slice on them (tphakala/go-mp3#121, fixed in v0.5.0).
+func TestDecodeMP3MixedBlockAt8kHzDecodes(t *testing.T) {
 	frame := make([]byte, 576)
 	copy(frame, []byte{0xFF, 0xE3, 0x88, 0xC0, 0x00, 0x00, 0x00, 0x03, 0x48, 0x01, 0xA0, 0x00, 0x00})
-	s, rate, err := func() (s []float32, rate int, err error) {
-		defer func() {
-			if p := recover(); p != nil {
-				err = fmt.Errorf("panic: %v", p)
-			}
-		}()
-		return Decode(bytes.Repeat(frame, 4))
-	}()
-	if err == nil || strings.HasPrefix(err.Error(), "panic") {
-		t.Fatalf("%d samples at %d Hz, %v; want a decode error", len(s), rate, err)
+	const frames, samplesPerMPEG2Frame = 4, 576
+	s, rate, err := Decode(bytes.Repeat(frame, frames))
+	if err != nil || rate != 8000 || len(s) != frames*samplesPerMPEG2Frame {
+		t.Fatalf("%d samples at %d Hz, %v; want %d samples at 8000 Hz: go-mp3 before v0.5.0 panics on this frame", len(s), rate, err, frames*samplesPerMPEG2Frame)
 	}
 }

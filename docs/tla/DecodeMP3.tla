@@ -1,6 +1,6 @@
 ----------------------------- MODULE DecodeMP3 -----------------------------
 (* The loop of decodeMP3 in decode.go. The environment is DecodeFrame of    *)
-(* github.com/tphakala/go-mp3 v0.4.0. Each call returns any value in a      *)
+(* github.com/tphakala/go-mp3 v0.6.0. Each call returns any value in a      *)
 (* small domain. Promises limits the values to what the library promises.  *)
 (* Err "nil" stands for nil and ErrUnsupported: the loop treats them alike. *)
 (* Bytes is len(b) after the ID3v1 cut. CapPerHz stands for 30 min and     *)

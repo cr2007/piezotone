@@ -6,14 +6,14 @@ license texts below (for example, from `go mod download -json` or the module cac
 
 | Module | Version | License | Copyright |
 |--------|---------|---------|-----------|
-| [github.com/tphakala/go-mp3](https://github.com/tphakala/go-mp3) | v0.4.0 | MIT | (c) 2026 Tomi P. Hakala |
-| [github.com/tphakala/simd](https://github.com/tphakala/simd) | v1.16.0 | MIT | (c) 2025 Tomi P. Hakala |
+| [github.com/tphakala/go-mp3](https://github.com/tphakala/go-mp3) | v0.6.0 | MIT | (c) 2026 Tomi P. Hakala |
+| [github.com/tphakala/simd](https://github.com/tphakala/simd) | v1.20.0 | MIT | (c) 2025 Tomi P. Hakala |
 | [github.com/jfreymuth/oggvorbis](https://github.com/jfreymuth/oggvorbis) | v1.0.6 | MIT | (c) 2016 Johann Freymuth |
 | [github.com/mewkiz/flac](https://github.com/mewkiz/flac) | v1.0.14 | Unlicense (public domain) | none |
 | [github.com/mewkiz/pkg](https://github.com/mewkiz/pkg) | v0.0.0-20250417130911 | Unlicense (public domain) | none |
 | [github.com/mewpkg/term](https://github.com/mewpkg/term) | v0.0.0-20241026122259 | Unlicense (public domain) | none |
 | [github.com/icza/bitio](https://github.com/icza/bitio) | v1.1.0 | Apache-2.0 | see its LICENSE; it has no NOTICE file |
-| [golang.org/x/sys](https://cs.opensource.google/go/x/sys) | v0.50.0 | BSD-3-Clause | (c) 2009 The Go Authors |
+| [golang.org/x/sys](https://cs.opensource.google/go/x/sys) | v0.51.0 | BSD-3-Clause | (c) 2009 The Go Authors |
 
 The code of this repository came from the `tones` module of go-opendisplay, by the same author.
 The audio pitch tracker follows the harmonic summation of Klapuri (ISMIR 2006) and the salience
