@@ -2,8 +2,10 @@ package piezotone
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/binary"
 	"fmt"
+	"math/bits"
 	"math/rand/v2"
 	"slices"
 	"strconv"
@@ -388,5 +390,118 @@ func TestFromMIDIManyHeldNotesTakeUnder300ms(t *testing.T) {
 	notes, err := FromMIDI(bytes.NewReader(b), MIDIOptions{Track: -1, Channel: 0})
 	if took := time.Since(start); err != nil || took > 300*time.Millisecond {
 		t.Errorf("20480 held notes in a %d KB file: %d notes, %v, in %v; want under 300 ms: the skyline must not scan all held notes at each event", len(b)>>10, len(notes), err, took)
+	}
+}
+
+func TestFromMIDIManyHeldNotesOfOneKeyTakeUnder2s(t *testing.T) {
+	const holders, ticks = 8000, 100000
+	var tracks []smf.Track
+	for range holders {
+		var tr smf.Track
+		tr.Add(0, midi.NoteOn(0, 127, 100))
+		tr.Close(ticks)
+		tracks = append(tracks, tr)
+	}
+	var tune smf.Track
+	for range ticks / 2 {
+		tune.Add(1, midi.NoteOn(0, 60, 100))
+		tune.Add(1, midi.NoteOff(0, 60))
+	}
+	tune.Close(0)
+	b := encodeSMF(t, 480, append(tracks, tune)...)
+	start := time.Now()
+	notes, err := FromMIDI(bytes.NewReader(b), MIDIOptions{Track: -1, Channel: 0})
+	if took := time.Since(start); err != nil || took > 2*time.Second {
+		t.Errorf("%d notes held at key 127 over %d ticks in a %d KB file: %d notes, %v, in %v; want under 2 s: the top note must not scan all held notes of its key at each tick", holders, ticks, len(b)>>10, len(notes), err, took)
+	}
+}
+
+// heldKeysByDelete is the reference for [heldKeys]: its top deletes the
+// ended notes of the top key at each tick and scans back over the notes
+// with the last start. It needs sel sorted by start tick with a stable sort.
+type heldKeysByDelete struct {
+	any   [2]uint64
+	byKey [128][]int32
+}
+
+// add holds note j at key.
+func (h *heldKeysByDelete) add(key int, j int32) {
+	h.byKey[key] = append(h.byKey[key], j)
+	h.any[key>>6] |= 1 << (key & 63)
+}
+
+// top returns the index in sel of the highest note that sounds at tick
+// t, or -1 when no note sounds. At equal keys, the note that started
+// last wins; at equal starts, the note that is first in sel.
+func (h *heldKeysByDelete) top(sel []span, t int64) int {
+	for w := len(h.any) - 1; w >= 0; w-- {
+		for h.any[w] != 0 {
+			key := w<<6 + bits.Len64(h.any[w]) - 1
+			held := slices.DeleteFunc(h.byKey[key], func(j int32) bool { return sel[j].offTick <= t })
+			h.byKey[key] = held
+			if len(held) == 0 {
+				h.any[w] &^= 1 << (key & 63)
+				continue
+			}
+			lastStart := sel[held[len(held)-1]].onTick
+			i := len(held) - 1
+			for i > 0 && sel[held[i-1]].onTick == lastStart {
+				i--
+			}
+			return int(held[i])
+		}
+	}
+	return -1
+}
+
+// checkTopMatchesDelete checks at each start and end tick of sel that
+// [heldKeys.top] gives the same note as [heldKeysByDelete.top]. Each one
+// gets sel in the order that it needs.
+func checkTopMatchesDelete(t testing.TB, sel []span) {
+	t.Helper()
+	// Step 1: Tag each note with its index and sort two copies.
+	old := slices.Clone(sel)
+	for i := range old {
+		old[i].track = i
+	}
+	cur := slices.Clone(old)
+	slices.SortStableFunc(old, func(a, b span) int { return cmp.Compare(a.onTick, b.onTick) })
+	slices.SortFunc(cur, func(a, b span) int { return cmp.Or(cmp.Compare(a.onTick, b.onTick), cmp.Compare(b.track, a.track)) })
+	var ticks []int64
+	for _, sp := range sel {
+		ticks = append(ticks, sp.onTick, sp.offTick)
+	}
+	slices.Sort(ticks)
+	// Step 2: At each tick, hold the notes that start and compare tops.
+	tag := func(s []span, j int) int {
+		if j < 0 {
+			return -1
+		}
+		return s[j].track
+	}
+	var oldHeld heldKeysByDelete
+	var held heldKeys
+	next := 0
+	for _, tick := range slices.Compact(ticks) {
+		for ; next < len(old) && old[next].onTick <= tick; next++ {
+			oldHeld.add(old[next].key, int32(next))
+			held.add(cur[next].key, int32(next))
+		}
+		got, want := tag(cur, held.top(cur, tick)), tag(old, oldHeld.top(old, tick))
+		if got != want {
+			t.Fatalf("%d notes, tick %d: top is note %d, want note %d", len(sel), tick, got, want)
+		}
+	}
+}
+
+func TestHeldKeysTopMatchesDelete(t *testing.T) {
+	rng := rand.New(rand.NewPCG(5, 6))
+	for range 3000 {
+		sel := make([]span, 1+rng.IntN(60))
+		for i := range sel {
+			on := rng.Int64N(8)
+			sel[i] = span{key: 60 + rng.IntN(3), onTick: on, offTick: on + 1 + rng.Int64N(8)}
+		}
+		checkTopMatchesDelete(t, sel)
 	}
 }

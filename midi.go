@@ -92,10 +92,18 @@ func FromMIDI(r io.Reader, o MIDIOptions) ([]Note, error) {
 // skyline returns the melody of sel: from each tick of times to the next,
 // the highest sounding key, or a rest. ms gives the time of each tick.
 // The same note or rest over several ticks gives one step, and a step of
-// 0 ms is dropped. skyline sorts sel by start tick.
+// 0 ms is dropped. skyline sorts sel by start tick, and the notes with
+// the same start tick from last to first, as [heldKeys.top] needs.
 func skyline(sel []span, times []int64, ms []int) []step {
-	// Step 1: Sort the notes by start tick.
+	// Step 1: Sort by start tick; equal starts go last to first.
 	slices.SortStableFunc(sel, func(a, b span) int { return cmp.Compare(a.onTick, b.onTick) })
+	for i, n := 0, 0; i < len(sel); i += n {
+		n = 1
+		for i+n < len(sel) && sel[i+n].onTick == sel[i].onTick {
+			n++
+		}
+		slices.Reverse(sel[i : i+n])
+	}
 	var notes []step
 	var held heldKeys
 	next, last := 0, -1
@@ -127,7 +135,10 @@ func skyline(sel []span, times []int64, ms []int) []step {
 }
 
 // heldKeys holds the notes that have started, as indexes into sel, by
-// key. Bit k of any is set while byKey[k] may hold a note.
+// key. Bit k of any is set while byKey[k] may hold a note. The notes are
+// added in the order of sel, so each byKey[k] is a stack with the note
+// that wins at key k on top. Notes that ended stay in a stack until they
+// come to its top.
 type heldKeys struct {
 	any   [2]uint64
 	byKey [128][]int32
@@ -141,23 +152,24 @@ func (h *heldKeys) add(key int, j int32) {
 
 // top returns the index in sel of the highest note that sounds at tick
 // t, or -1 when no note sounds. At equal keys, the note that started
-// last wins. top drops the notes that ended at or before t.
+// last wins; at equal starts, the note that is last in sel. sel must be
+// sorted by start tick, and t must not go back. top drops the notes that
+// ended at or before t from the top of each stack only, so it drops each
+// note once and does not scan the notes under the top.
 func (h *heldKeys) top(sel []span, t int64) int {
 	for w := len(h.any) - 1; w >= 0; w-- {
 		for h.any[w] != 0 {
 			key := w<<6 + bits.Len64(h.any[w]) - 1
-			held := slices.DeleteFunc(h.byKey[key], func(j int32) bool { return sel[j].offTick <= t })
+			held := h.byKey[key]
+			for len(held) > 0 && sel[held[len(held)-1]].offTick <= t {
+				held = held[:len(held)-1]
+			}
 			h.byKey[key] = held
 			if len(held) == 0 {
 				h.any[w] &^= 1 << (key & 63)
 				continue
 			}
-			lastStart := sel[held[len(held)-1]].onTick
-			i := len(held) - 1
-			for i > 0 && sel[held[i-1]].onTick == lastStart {
-				i--
-			}
-			return int(held[i])
+			return int(held[len(held)-1])
 		}
 	}
 	return -1

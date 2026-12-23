@@ -38,18 +38,34 @@ func FuzzFromMIDI(f *testing.F) {
 	f.Add(oneTrack(ppq960, c4On+"\x0a\xff\x51\x00"+c4Off+d4On+d4Off+end))
 	f.Add([]byte("MThd\x00\x00\x00\x06\x00\x0000\xe00"))
 	f.Fuzz(func(t *testing.T, b []byte) {
-		var m0, m1 runtime.MemStats
-		runtime.ReadMemStats(&m0)
-		notes, err := FromMIDI(bytes.NewReader(b), MIDIOptions{Track: -1, Channel: -1})
-		runtime.ReadMemStats(&m1)
-		if alloc, budget := m1.TotalAlloc-m0.TotalAlloc, uint64(1<<20+256*len(b)); alloc > budget {
-			t.Fatalf("a file of %d bytes allocated %d KB, more than %d KB", len(b), alloc>>10, budget>>10)
+		// Step 1: Add a channel with any track and a track with any channel.
+		opts := []MIDIOptions{{Track: -1, Channel: -1}}
+		s, err := readSMF(b)
+		if err == nil && len(s.spans) > 0 {
+			sp := s.spans[len(b)%len(s.spans)]
+			opts = append(opts, MIDIOptions{Track: -1, Channel: sp.ch}, MIDIOptions{Track: sp.track, Channel: -1})
 		}
-		if err == nil {
-			if len(notes) == 0 {
-				t.Fatal("no notes and no error")
+		for _, o := range opts {
+			// Step 2: Check the allocations and the melody.
+			var m0, m1 runtime.MemStats
+			runtime.ReadMemStats(&m0)
+			notes, err := FromMIDI(bytes.NewReader(b), o)
+			runtime.ReadMemStats(&m1)
+			if alloc, budget := m1.TotalAlloc-m0.TotalAlloc, uint64(1<<20+256*len(b)); alloc > budget {
+				t.Fatalf("%+v: a file of %d bytes allocated %d KB, more than %d KB", o, len(b), alloc>>10, budget>>10)
 			}
-			checkMelody(t, notes)
+			if err == nil {
+				if len(notes) == 0 {
+					t.Fatalf("%+v: no notes and no error", o)
+				}
+				checkMelody(t, notes)
+			}
+			// Step 3: Compare the top note with the reference on the selection.
+			if s != nil {
+				checkTopMatchesDelete(t, slices.DeleteFunc(slices.Clone(s.spans), func(sp span) bool {
+					return o.Track >= 0 && sp.track != o.Track || o.Channel >= 0 && sp.ch != o.Channel || sp.offTick <= sp.onTick
+				}))
+			}
 		}
 	})
 }
