@@ -40,6 +40,8 @@ single instrument or a ringtone, also over a quieter backing chord or bass.
 It does not work when no one voice is clearly the loudest. -drums keeps the
 beat of sparse drums.
 
+FILE: a regular file of at most 2 GiB, not a pipe or a device.
+
 opendisplay: the buzzer plays 400 to 12000 Hz, in steps of 5 ms, for at most
 30 s and 104 notes. piezotone moves notes by octaves into this range and
 cuts what does not fit. It writes what it changed to stderr.
@@ -50,6 +52,12 @@ Flags:
 const hint = `Speech, noise and drums have no stable pitch.
 For a rough pitch, try -voicing 2.5 to 2.
 A piezo plays square-wave tones only.`
+
+// maxInputBytes is the largest input file that run reads: 2 GiB, or 1 byte
+// less on a 32-bit build, where a slice cannot be longer. The
+// largest common input that the 30 min audio limit allows, a stereo WAV
+// of 64-bit float at 48 kHz, is 1.4 GB. A MIDI file is much smaller.
+var maxInputBytes int64 = min(2<<30, math.MaxInt)
 
 // main runs the command with the process arguments and exits with its status.
 func main() { os.Exit(cli(os.Args[1:], os.Stdout, os.Stderr)) }
@@ -102,7 +110,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("unknown format %q; use opendisplay, rtttl or midi", *format)
 	}
 	// Step 2: Read the file and find its notes.
-	data, err := os.ReadFile(fs.Arg(0))
+	data, err := readInput(fs.Arg(0))
 	if err != nil {
 		return err
 	}
@@ -156,4 +164,29 @@ func run(args []string, stdout, stderr io.Writer) error {
 	}
 	_, err = stdout.Write(out.Bytes())
 	return err
+}
+
+// readInput returns the bytes of the file name. It refuses a file that is
+// not regular, such as a FIFO or a device, and a file larger than
+// [maxInputBytes], before it reads.
+func readInput(name string) ([]byte, error) {
+	// Step 1: Check the kind and the size of the file.
+	info, err := os.Stat(name)
+	switch {
+	case err != nil:
+		return nil, err
+	case !info.Mode().IsRegular():
+		return nil, fmt.Errorf("%q is not a regular file", name)
+	case info.Size() > maxInputBytes:
+		return nil, fmt.Errorf("%q has %d bytes; the input limit is %d bytes", name, info.Size(), maxInputBytes)
+	}
+	// Step 2: Read at most the size that Stat gave.
+	f, err := os.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data := make([]byte, info.Size())
+	_, err = io.ReadFull(f, data)
+	return data, err
 }

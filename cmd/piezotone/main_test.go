@@ -80,6 +80,48 @@ func TestRunRefusesBadArgumentsAndFiles(t *testing.T) {
 	}
 }
 
+func TestRunRefusesAFileThatIsNotRegular(t *testing.T) {
+	err := run([]string{os.DevNull}, new(bytes.Buffer), new(bytes.Buffer))
+	if err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Errorf("run(%q) gave %v; want a refusal before the read, so that a FIFO or /dev/zero cannot fill the memory", os.DevNull, err)
+	}
+}
+
+func TestRunInputLimitFitsInASlice(t *testing.T) {
+	if n := int(maxInputBytes); int64(n) != maxInputBytes {
+		t.Errorf("maxInputBytes = %d does not fit in an int: a file of that size makes make panic on a 32-bit build", maxInputBytes)
+	}
+}
+
+func TestRunRefusalsQuoteTheFileName(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "a\x1b[2Jb")
+	if err := os.Mkdir(name, 0o700); err != nil {
+		t.Skipf("this system has no such file name: %v", err)
+	}
+	err := run([]string{name}, new(bytes.Buffer), new(bytes.Buffer))
+	if err == nil || strings.Contains(err.Error(), "\x1b") {
+		t.Errorf("run gave %q; want an error with no control character of the file name", err)
+	}
+}
+
+func TestRunRefusesAFileLargerThanTheInputLimit(t *testing.T) {
+	file := songFile(t)
+	info, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaultLimit := maxInputBytes
+	t.Cleanup(func() { maxInputBytes = defaultLimit })
+	maxInputBytes = info.Size()
+	if err := run([]string{file}, new(bytes.Buffer), new(bytes.Buffer)); err != nil {
+		t.Errorf("a file of exactly the limit gave %v", err)
+	}
+	maxInputBytes = info.Size() - 1
+	if err := run([]string{file}, new(bytes.Buffer), new(bytes.Buffer)); err == nil || !strings.Contains(err.Error(), "input limit") {
+		t.Errorf("a file 1 byte past the limit gave %v; want an input limit error", err)
+	}
+}
+
 func TestRunNoCutByDefault(t *testing.T) {
 	var keys []uint8
 	for i := range 130 {
