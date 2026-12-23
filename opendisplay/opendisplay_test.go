@@ -325,3 +325,41 @@ func oldWeightedMedianIndex(notes []Step) (int, bool) {
 	}
 	return 0, false
 }
+
+func TestFitDropsANoteWithANegativeDuration(t *testing.T) {
+	notes := []piezotone.Note{{MIDI: 81, Duration: time.Second}, {MIDI: 83, Duration: -(1<<31 + 1000) * time.Millisecond}}
+	steps, _ := Fit(notes, FitOptions{MaxNotes: math.MaxInt, MaxMS: math.MaxInt})
+	if len(steps) != 1 || steps[0].MS != 1000 {
+		t.Errorf("Fit gives %d steps, want one of 1000 ms: the milliseconds of the second note wrap to a positive int on a 32-bit build", len(steps))
+	}
+}
+
+func TestFitCutsTheMelodyAtMaxMelody(t *testing.T) {
+	all := FitOptions{MaxNotes: math.MaxInt, MaxMS: math.MaxInt}
+	got, warns := Fit([]piezotone.Note{{MIDI: 69, Duration: piezotone.MaxMelody + time.Hour}}, all)
+	want, wantWarns := Fit([]piezotone.Note{{MIDI: 69, Duration: piezotone.MaxMelody}}, all)
+	if !slices.Equal(got, want) || len(warns) != len(wantWarns)+1 || !strings.Contains(warns[len(warns)-1], "24 h") {
+		t.Errorf("a 25 h note gave %d steps and warnings %q; want the %d steps of a 24 h note and a warning about 24 h", len(got), warns, len(want))
+	}
+}
+
+func TestSplitAndCutStopsAtTheCut(t *testing.T) {
+	type result struct {
+		steps []Step
+		warns []string
+	}
+	done := make(chan result, 1)
+	go func() {
+		steps, warns := splitAndCut([]Step{{Index: 120, MS: math.MaxInt}}, FitOptions{MaxNotes: 1, MaxMS: math.MaxInt})
+		done <- result{steps, warns}
+	}()
+	select {
+	case r := <-done:
+		wantDropped := fmt.Sprintf("(%d note(s))", (math.MaxInt-MaxNoteMS-1)/MaxNoteMS+1)
+		if len(r.steps) != 1 || r.steps[0].MS != MaxNoteMS || len(r.warns) != 1 || !strings.Contains(r.warns[0], wantDropped) {
+			t.Errorf("got %v and %q; want one %d ms step and a warning with %s", r.steps, r.warns, MaxNoteMS, wantDropped)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("splitAndCut still runs after 10 s: it splits the part past the cut piece by piece")
+	}
+}

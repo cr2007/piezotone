@@ -32,7 +32,8 @@ const MinOctave, MaxOctave = 4, 7
 var names = [12]string{"c", "c#", "d", "d#", "e", "f", "f#", "g", "g#", "a", "a#", "b"}
 
 // Options set the header. A zero BPM picks the tempo from Tempos that fits
-// the note lengths best. An empty Name is "piezotone".
+// the note lengths best. A BPM above the last of Tempos becomes that tempo.
+// An empty Name is "piezotone".
 type Options struct {
 	Name string
 	BPM  int
@@ -45,7 +46,8 @@ type token struct {
 
 // Encode writes notes as RTTTL. It moves the melody by the fewest whole octaves
 // that put its duration-weighted median note in octaves 4 to 7, and folds the
-// other notes into range. The warnings tell what it changed.
+// other notes into range. It cuts a melody longer than
+// [piezotone.MaxMelody]. The warnings tell what it changed.
 func Encode(notes []piezotone.Note, o Options) (string, []string) {
 	// Step 1: Drop colons and control characters, set the default, cut.
 	var warns []string
@@ -61,8 +63,16 @@ func Encode(notes []piezotone.Note, o Options) (string, []string) {
 		name = name[:cut]
 		warns = append(warns, fmt.Sprintf("cut the name to %q: the limit is 10 characters", name))
 	}
-	// Step 2: Pick the tempo that fits the note lengths best.
+	// Step 2: Cut the melody and pick the tempo that fits best.
+	notes, cut := piezotone.Cut(notes, piezotone.MaxMelody)
+	if cut {
+		warns = append(warns, fmt.Sprintf("cut the melody at %v h", piezotone.MaxMelody.Hours()))
+	}
 	bpm := o.BPM
+	if fastest := Tempos[len(Tempos)-1]; bpm > fastest {
+		warns = append(warns, fmt.Sprintf("set the tempo to %d BPM: %d is faster than the fastest tempo", fastest, bpm))
+		bpm = fastest
+	}
 	if bpm <= 0 {
 		best := math.Inf(1)
 		for _, b := range Tempos {

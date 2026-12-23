@@ -39,3 +39,26 @@ func timed(steps []step) []Note {
 	}
 	return out
 }
+
+// MaxMelody is the longest melody that rtttl.Encode and opendisplay.Fit
+// write: 24 h, the latest event time that [FromMIDI] accepts. They cut a
+// longer melody, so that the work and the output have a bound.
+const MaxMelody = 24 * time.Hour
+
+// Cut returns the first d of the melody notes, by their durations. It drops
+// the notes after d and shortens the note that ends after d. It reports
+// whether it changed the melody. It does not change notes.
+func Cut(notes []Note, d time.Duration) ([]Note, bool) {
+	var t time.Duration
+	for i, n := range notes {
+		if n.Duration > d-t {
+			out := notes[:i:i]
+			if n.Duration = d - t; n.Duration > 0 {
+				out = append(out, n)
+			}
+			return out, true
+		}
+		t += max(n.Duration, 0)
+	}
+	return notes, false
+}

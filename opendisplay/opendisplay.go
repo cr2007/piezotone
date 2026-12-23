@@ -78,16 +78,25 @@ type FitOptions struct {
 // into range. It puts the note boundaries on the 5 ms grid, merges rests, removes
 // rests at the start and the end, and puts a 5 ms rest between two equal
 // notes so that both sound. It splits notes longer than 1275 ms and cuts the
-// melody at MaxNotes or MaxMS. The warnings tell what Fit changed or dropped.
+// melody at MaxNotes or MaxMS, and always at [piezotone.MaxMelody]. The
+// warnings tell what Fit changed or dropped.
 func Fit(notes []piezotone.Note, o FitOptions) ([]Step, []string) {
+	// Step 1: Cut the melody at MaxMelody.
+	var warns []string
+	notes, cut := piezotone.Cut(notes, piezotone.MaxMelody)
+	if cut {
+		warns = append(warns, fmt.Sprintf("cut the melody at %v h", piezotone.MaxMelody.Hours()))
+	}
+	// Step 2: Make the steps and fit them.
 	steps := make([]Step, len(notes))
 	for i, n := range notes {
-		steps[i] = Step{Rest: true, MS: int(n.Duration.Milliseconds())}
+		steps[i] = Step{Rest: true, MS: int(max(n.Duration, 0).Milliseconds())}
 		if n.MIDI != piezotone.Rest {
 			steps[i] = Step{Index: MIDIIndex(n.MIDI), MS: steps[i].MS}
 		}
 	}
-	return fit(steps, o)
+	fitted, fitWarns := fit(steps, o)
+	return fitted, slices.Concat(warns, fitWarns)
 }
 
 // fit does the work of [Fit] on steps. Zero limits in o become
@@ -183,16 +192,16 @@ func splitAndCut(notes []Step, o FitOptions) ([]Step, []string) {
 	total, cutNotes, cutMS := 0, 0, 0
 	for _, n := range notes {
 		for n.MS > 0 {
-			// Step 1: Take the next piece of at most MaxNoteMS.
+			// Step 1: Drop the rest of the note past the limits.
+			if len(res) >= o.MaxNotes || total >= o.MaxMS {
+				cutNotes += (n.MS-1)/MaxNoteMS + 1
+				cutMS += n.MS
+				break
+			}
+			// Step 2: Take the next piece and shorten it at MaxMS.
 			piece := n
 			piece.MS = min(n.MS, MaxNoteMS)
 			n.MS -= piece.MS
-			// Step 2: Drop or shorten a piece past the limits.
-			if len(res) >= o.MaxNotes || total >= o.MaxMS {
-				cutNotes++
-				cutMS += piece.MS
-				continue
-			}
 			if total+piece.MS > o.MaxMS {
 				cutMS += total + piece.MS - o.MaxMS
 				piece.MS = o.MaxMS - total

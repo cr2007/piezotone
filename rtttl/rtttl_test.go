@@ -308,3 +308,20 @@ func oldWeightedMedianMIDI(notes []piezotone.Note) (int, bool) {
 	}
 	return 0, false
 }
+
+func TestEncodeCutsTheMelodyAtMaxMelody(t *testing.T) {
+	long := []piezotone.Note{{MIDI: 69, Duration: piezotone.MaxMelody + time.Hour}}
+	exact := []piezotone.Note{{MIDI: 69, Duration: piezotone.MaxMelody}}
+	got, warns := Encode(long, Options{BPM: 25})
+	want, wantWarns := Encode(exact, Options{BPM: 25})
+	if got != want || len(warns) != len(wantWarns)+1 || !strings.Contains(warns[len(warns)-1], "24 h") {
+		t.Errorf("a 25 h note gave %d bytes and warnings %q; want the %d bytes of a 24 h note and a warning about 24 h", len(got), warns, len(want))
+	}
+}
+
+func TestEncodeSlowsABPMAboveTheFastestTempo(t *testing.T) {
+	got, warns := Encode([]piezotone.Note{{MIDI: 69, Duration: time.Second}}, Options{BPM: 10000})
+	if !strings.Contains(got, ",b=900:") || len(warns) != 1 {
+		t.Errorf("BPM 10000 gave %q and warnings %q; want b=900 and one warning", got, warns)
+	}
+}
