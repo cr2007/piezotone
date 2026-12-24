@@ -1,7 +1,9 @@
 package piezotone
 
 import (
+	"maps"
 	"math"
+	"math/rand/v2"
 	"slices"
 	"testing"
 )
@@ -461,12 +463,14 @@ func TestHoldNotes(t *testing.T) {
 
 func TestWeightedMedianTakesTheLowerKeyAtAnEvenSplit(t *testing.T) {
 	for _, c := range []struct {
-		w    map[int]int
+		w    []int
 		want int
 	}{
-		{map[int]int{59: 1, 60: 1, 61: 1}, 60},
-		{map[int]int{60: 1, 61: 1}, 60},
-		{map[int]int{60: 100, 61: 180}, 61},
+		{[]int{1, 1, 1}, 1},
+		{[]int{1, 1}, 0},
+		{[]int{100, 180}, 1},
+		{[]int{1, 0, 1}, 0},
+		{[]int{0, 0}, 0},
 	} {
 		if got := weightedMedian(c.w); got != c.want {
 			t.Errorf("weightedMedian(%v) = %d, want %d", c.w, got, c.want)
@@ -488,5 +492,90 @@ func TestOnsetPeaksDoNotDependOnTheLevel(t *testing.T) {
 	}
 	if !slices.Equal(got, []int{10, 30}) {
 		t.Errorf("onsets %v at 4 times the flux, want [10 30] as at 1 time", got)
+	}
+}
+
+// oldHoldNotes is holdNotes as it was before the frame counts moved from
+// a map to an array. It is the reference for TestHoldNotesMatchesTheOldCode.
+func oldHoldNotes(steps []step, onsets []bool) []step {
+	var out []step
+	frames := map[int]int{}
+	f := 0
+	for _, s := range steps {
+		start := f
+		f += s.ms / hopMS
+		if len(out) > 0 {
+			cur := &out[len(out)-1]
+			isDeparture := s.midi != Rest && cur.midi != Rest && iabs(s.midi-cur.midi) <= 1 && s.ms < vibratoMS
+			if isDeparture && !onsetNear(onsets, start) {
+				frames[s.midi] += s.ms
+				cur.ms += s.ms
+				cur.midi = oldWeightedMedian(frames)
+				continue
+			}
+		}
+		out = append(out, s)
+		frames = map[int]int{s.midi: s.ms}
+	}
+	return out
+}
+
+// oldWeightedMedian is weightedMedian as it was with a map of weights.
+func oldWeightedMedian(w map[int]int) int {
+	total := 0
+	for _, v := range w {
+		total += v
+	}
+	acc := 0
+	keys := slices.Sorted(maps.Keys(w))
+	for _, k := range keys {
+		acc += w[k]
+		if 2*acc >= total {
+			return k
+		}
+	}
+	return keys[len(keys)-1]
+}
+
+// randomVibrato returns n steps of pitches that drift by a semitone, rests
+// and zero lengths, and onsets at about 1 frame in 20.
+func randomVibrato(rng *rand.Rand, n int) ([]step, []bool) {
+	steps := make([]step, n)
+	midi, frames := 60, 0
+	for k := range steps {
+		midi = min(127, max(0, midi+rng.IntN(3)-1))
+		steps[k] = step{midi, hopMS * rng.IntN(15)}
+		if rng.IntN(8) == 0 {
+			steps[k].midi = Rest
+		}
+		frames += steps[k].ms / hopMS
+	}
+	onsets := make([]bool, frames)
+	for i := range onsets {
+		onsets[i] = rng.IntN(20) == 0
+	}
+	return steps, onsets
+}
+
+func TestHoldNotesMatchesTheOldCode(t *testing.T) {
+	rng := rand.New(rand.NewPCG(1, 2))
+	for range 2000 {
+		steps, onsets := randomVibrato(rng, 1+rng.IntN(40))
+		want := oldHoldNotes(slices.Clone(steps), onsets)
+		if got := holdNotes(slices.Clone(steps), onsets); !slices.Equal(got, want) {
+			t.Fatalf("holdNotes(%v) = %v, want %v as the old code", steps, got, want)
+		}
+	}
+}
+
+func TestHoldNotesAllocatesOnlyTheOutput(t *testing.T) {
+	steps := make([]step, 256)
+	for k := range steps {
+		steps[k] = step{60 + 12*(k%2), 200}
+	}
+	onsets := make([]bool, 256*20)
+	allocs := testing.AllocsPerRun(10, func() { holdNotes(slices.Clone(steps), onsets) })
+	if allocs > 12 {
+		t.Errorf("holdNotes of 256 notes made %v allocations, want at most 12 (the output and its growth)", allocs)
 	}
 }

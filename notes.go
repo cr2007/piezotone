@@ -1,7 +1,6 @@
 package piezotone
 
 import (
-	"maps"
 	"math"
 	"slices"
 )
@@ -407,10 +406,12 @@ func joinABA(steps []step, onsets []bool) []step {
 // holdNotes joins a pitched step shorter than vibratoMS, 1 semitone or
 // less from the pitched note before it, into that note. The note takes
 // the median pitch of its frames. This is the hysteresis of SiPTH
-// (Molina et al., IEEE/ACM TASLP 2015).
+// (Molina et al., IEEE/ACM TASLP 2015). Pitches are MIDI numbers 0 to
+// 127.
 func holdNotes(steps []step, onsets []bool) []step {
 	var out []step
-	frames := map[int]int{}
+	var frames [128]int
+	lo, hi := 0, -1
 	f := 0
 	for _, s := range steps {
 		start := f
@@ -420,13 +421,18 @@ func holdNotes(steps []step, onsets []bool) []step {
 			isDeparture := s.midi != Rest && cur.midi != Rest && iabs(s.midi-cur.midi) <= 1 && s.ms < vibratoMS
 			if isDeparture && !onsetNear(onsets, start) {
 				frames[s.midi] += s.ms
+				lo, hi = min(lo, s.midi), max(hi, s.midi)
 				cur.ms += s.ms
-				cur.midi = weightedMedian(frames)
+				cur.midi = lo + weightedMedian(frames[lo:hi+1])
 				continue
 			}
 		}
 		out = append(out, s)
-		frames = map[int]int{s.midi: s.ms}
+		clear(frames[lo : hi+1])
+		lo, hi = 0, -1
+		if s.midi != Rest {
+			frames[s.midi], lo, hi = s.ms, s.midi, s.midi
+		}
 	}
 	return out
 }
@@ -436,19 +442,18 @@ func onsetNear(onsets []bool, i int) bool {
 	return slices.Contains(onsets[max(0, min(len(onsets), i-2)):max(0, min(len(onsets), i+3))], true)
 }
 
-// weightedMedian returns the key of w at half of the summed weights.
-func weightedMedian(w map[int]int) int {
+// weightedMedian returns the index of w at half of the summed weights.
+func weightedMedian(w []int) int {
 	total := 0
 	for _, v := range w {
 		total += v
 	}
 	acc := 0
-	keys := slices.Sorted(maps.Keys(w))
-	for _, k := range keys {
-		acc += w[k]
+	for k, v := range w {
+		acc += v
 		if 2*acc >= total {
 			return k
 		}
 	}
-	return keys[len(keys)-1]
+	return len(w) - 1
 }
