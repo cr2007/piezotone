@@ -26,6 +26,8 @@ func TestCut(t *testing.T) {
 		{"note across d gets shorter", []Note{{MIDI: 60, Duration: h}, {MIDI: Rest, Duration: h}, {MIDI: 62, Duration: h}}, []Note{{MIDI: 60, Duration: h}, {MIDI: Rest, Duration: h / 2}}, true},
 		{"note that starts at d goes", []Note{{MIDI: 60, Duration: 3 * h / 2}, {MIDI: 62, Duration: h}}, []Note{{MIDI: 60, Duration: 3 * h / 2}}, true},
 		{"sum past MaxInt64 does not wrap", []Note{{MIDI: 60, Duration: math.MaxInt64}, {MIDI: 62, Duration: math.MaxInt64}}, []Note{{MIDI: 60, Duration: 3 * h / 2}}, true},
+		{"a melody that ends exactly at d stays", []Note{{MIDI: 60, Duration: h}, {MIDI: 62, Duration: h / 2}}, []Note{{MIDI: 60, Duration: h}, {MIDI: 62, Duration: h / 2}}, false},
+		{"the durations of all notes before add up", []Note{{MIDI: 60, Duration: h / 2}, {MIDI: 62, Duration: h / 2}, {MIDI: 64, Duration: h}}, []Note{{MIDI: 60, Duration: h / 2}, {MIDI: 62, Duration: h / 2}, {MIDI: 64, Duration: h / 2}}, true},
 		{"negative duration adds no time", []Note{{MIDI: 60, Duration: -h}, {MIDI: 62, Duration: 2 * h}}, []Note{{MIDI: 60, Duration: -h}, {MIDI: 62, Duration: 3 * h / 2}}, true},
 	}
 	for _, tc := range tests {

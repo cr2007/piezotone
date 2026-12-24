@@ -364,3 +364,10 @@ func TestSplitAndCutStopsAtTheCut(t *testing.T) {
 		t.Fatal("splitAndCut still runs after 10 s: it splits the part past the cut piece by piece")
 	}
 }
+
+func TestSplitAndCutCountsEachPieceThatItDrops(t *testing.T) {
+	steps, warns := splitAndCut([]Step{{Index: 120, MS: 2 * MaxNoteMS}, {Index: 121, MS: MaxNoteMS}}, FitOptions{MaxNotes: 1, MaxMS: math.MaxInt})
+	if len(steps) != 1 || len(warns) != 1 || !strings.Contains(warns[0], "(2 note(s))") {
+		t.Errorf("got %v and %q; want one step and a warning about 2 dropped notes: the rest of the first note and the second note", steps, warns)
+	}
+}

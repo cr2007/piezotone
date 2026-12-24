@@ -131,3 +131,9 @@ func TestWriteKeepsANoteShorterThanTheRestBeforeIt(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestWriteTakesANoteShorterThan1ms(t *testing.T) {
+	if err := Write(new(bytes.Buffer), []piezotone.Note{{MIDI: 60, Duration: 500 * time.Microsecond}}); err != nil {
+		t.Errorf("Write of a 0.5 ms note: %v; want no error: 0 ms is a valid delta time", err)
+	}
+}

@@ -324,4 +324,8 @@ func TestEncodeSlowsABPMAboveTheFastestTempo(t *testing.T) {
 	if !strings.Contains(got, ",b=900:") || len(warns) != 1 {
 		t.Errorf("BPM 10000 gave %q and warnings %q; want b=900 and one warning", got, warns)
 	}
+	got, warns = Encode([]piezotone.Note{{MIDI: 69, Duration: time.Second}}, Options{BPM: 900})
+	if !strings.Contains(got, ",b=900:") || len(warns) != 0 {
+		t.Errorf("BPM 900 gave %q and warnings %q; want b=900 and no warning: 900 is the fastest tempo", got, warns)
+	}
 }
