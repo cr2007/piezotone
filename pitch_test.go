@@ -653,3 +653,129 @@ func TestFromPCMFindsANoteAtMinHz(t *testing.T) {
 		t.Errorf("A4 with MinHz at A4: %v, want only A4: the range includes MinHz", notes)
 	}
 }
+
+// randomMelody returns a melody of n notes from rng for the relation
+// tests. It starts with a rest of 110 to 200 ms: more silence before such
+// a rest only moves the notes. The notes go from MIDI 57 to 83, so that a
+// move of up to 5 semitones stays in 52 to 88, where sine and voice keep
+// their pitch. Each note is 1 to 7 semitones from the note before it: a
+// repeated pitch splits only at loud levels (splitRise), and an octave
+// leap can lock to a partial. A rest of 100 to 200 ms comes before about
+// one note in four.
+func randomMelody(rng *rand.Rand, n int) []tone {
+	m := []tone{{Rest, 110 + 10*rng.IntN(10)}}
+	midi := 57 + rng.IntN(27)
+	for range n {
+		if rng.IntN(4) == 0 {
+			m = append(m, tone{Rest, 100 + 10*rng.IntN(11)})
+		}
+		m = append(m, tone{float64(midi), 150 + 10*rng.IntN(26)})
+		next := 57 + rng.IntN(27)
+		for next == midi || abs(next-midi) > 7 {
+			next = 57 + rng.IntN(27)
+		}
+		midi = next
+	}
+	return m
+}
+
+// scaled returns a copy of s times g.
+func scaled(s []float32, g float64) []float32 {
+	out := make([]float32, len(s))
+	for i, v := range s {
+		out[i] = float32(float64(v) * g)
+	}
+	return out
+}
+
+// notesMoved reports whether got has the pitched notes of want, each
+// semitones higher, in the same order, with each start and end within tol.
+func notesMoved(want, got []Note, semitones int, tol time.Duration) bool {
+	isRest := func(n Note) bool { return n.MIDI == Rest }
+	w, g := slices.DeleteFunc(slices.Clone(want), isRest), slices.DeleteFunc(slices.Clone(got), isRest)
+	if len(w) != len(g) {
+		return false
+	}
+	for i := range w {
+		startMove, endMove := g[i].Start-w[i].Start, g[i].Start+g[i].Duration-w[i].Start-w[i].Duration
+		if g[i].MIDI != w[i].MIDI+semitones || startMove.Abs() > tol || endMove.Abs() > tol {
+			return false
+		}
+	}
+	return true
+}
+
+// FuzzFromPCMRelations checks metamorphic relations of [FromPCM] (Chen,
+// Cheung and Yiu, HKUST-CS98-01, 1998; Segura et al., IEEE TSE 42(9),
+// 2016). Audio has no exact expected notes, but a changed copy of a
+// random melody must give notes in a known relation to the notes of the
+// melody:
+//   - the inverted signal gives the same notes;
+//   - a peak from 0 to -40 dBFS gives the same pitches, each start and
+//     end within 2 frames;
+//   - k frames of silence before the melody make its first rest k frames
+//     longer and move each note k frames later;
+//   - the melody k semitones higher, |k| <= 5, gives each note k
+//     semitones higher, its start and end within 2 frames.
+//
+// Each run can put a start 1 frame from the true time, so 2 runs can
+// differ by 2 frames.
+func FuzzFromPCMRelations(f *testing.F) {
+	for seed := range uint64(6) {
+		f.Add(seed, uint8(8*seed), uint8(1+17*seed), int8(2*seed)-5)
+	}
+	f.Fuzz(func(t *testing.T, seed uint64, quieterDB, silentFrames uint8, semitones int8) {
+		// Step 1: Make a sine or voice melody and find its notes.
+		const rate = 44100
+		melody := randomMelody(rand.New(rand.NewPCG(seed, 1)), 4)
+		render := func(m []tone) []float32 { return synth(m, rate, false) }
+		if seed%2 == 1 {
+			render = func(m []tone) []float32 { return voice(m, rate, false) }
+		}
+		x := render(melody)
+		notes := func(s []float32) []Note {
+			got, err := FromPCM(s, rate, PCMOptions{})
+			if err != nil {
+				t.Fatalf("melody %v: %v", melody, err)
+			}
+			return got
+		}
+		want := notes(x)
+		// Step 2: Invert the signal.
+		if got := notes(scaled(x, -1)); !slices.Equal(got, want) {
+			t.Errorf("melody %v inverted: %s, want %s", melody, short(got), short(want))
+		}
+		// Step 3: Set the peak to 0 to -40 dBFS.
+		peak := 0.0
+		for _, v := range x {
+			peak = max(peak, math.Abs(float64(v)))
+		}
+		peakDB := -float64(quieterDB % 41)
+		if got := notes(scaled(x, math.Pow(10, peakDB/20)/peak)); !notesMoved(want, got, 0, 2*hopMS*time.Millisecond) {
+			t.Errorf("melody %v at a peak of %.0f dBFS: %s, want %s within 2 frames", melody, peakDB, short(got), short(want))
+		}
+		// Step 4: Put k frames of silence before the melody.
+		k := 1 + int(silentFrames%100)
+		shift := time.Duration(k) * hopMS * time.Millisecond
+		later := slices.Clone(want)
+		for i := range later {
+			later[i].Start += shift
+		}
+		later[0].Start, later[0].Duration = 0, later[0].Duration+shift
+		got := notes(append(make([]float32, k*rate*hopMS/1000), x...))
+		if want[0].MIDI != Rest || !slices.Equal(got, later) {
+			t.Errorf("melody %v after %d silent frames: %s, want %s", melody, k, short(got), short(later))
+		}
+		// Step 5: Move the melody by up to 5 semitones.
+		up := int(semitones % 6)
+		moved := slices.Clone(melody)
+		for i := range moved {
+			if moved[i].midi != Rest {
+				moved[i].midi += float64(up)
+			}
+		}
+		if got := notes(render(moved)); !notesMoved(want, got, up, 2*hopMS*time.Millisecond) {
+			t.Errorf("melody %v %d semitones up: %s, want %s moved, within 2 frames", melody, up, short(got), short(want))
+		}
+	})
+}
