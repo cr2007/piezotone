@@ -579,3 +579,210 @@ func TestHoldNotesAllocatesOnlyTheOutput(t *testing.T) {
 		t.Errorf("holdNotes of 256 notes made %v allocations, want at most 12 (the output and its growth)", allocs)
 	}
 }
+
+// oldDropNoiseNotes is dropNoiseNotes as it was before the per-note lists
+// moved to fixed arrays and before each flatness was computed once. It is
+// the reference for TestDropNoiseNotesMatchesTheOldCode.
+func oldDropNoiseNotes(steps []step, rms []float64, L grid[float32]) []step {
+	first, level := make([]int, len(steps)), make([]float64, len(steps))
+	flatness := func(i int) float64 {
+		return flatnessDB(L, first[i], min(first[i]+steps[i].ms/hopMS, L.rows))
+	}
+	var pitched []int
+	f := 0
+	for i, s := range steps {
+		end := min(f+s.ms/hopMS, len(rms))
+		first[i], level[i] = f, 20*math.Log10(mean(rms[min(f, end):end]))
+		if s.midi != Rest {
+			pitched = append(pitched, i)
+		}
+		f += s.ms / hopMS
+	}
+	var drop []int
+	for k, i := range pitched {
+		var around []int
+		var levels []float64
+		far := 0
+		for _, j := range pitched[max(0, k-2):min(len(pitched), k+3)] {
+			if j != i {
+				around, levels = append(around, j), append(levels, level[j])
+				if iabs(steps[i].midi-steps[j].midi) >= farSemitones {
+					far++
+				}
+			}
+		}
+		if len(around) < 2 || 2*far <= len(around) {
+			continue
+		}
+		if level[i]-medianOf(levels) <= quietDB {
+			drop = append(drop, i)
+			continue
+		}
+		var flat []float64
+		for _, j := range around {
+			flat = append(flat, flatness(j))
+		}
+		if flatness(i)-medianOf(flat) >= noisierDB {
+			drop = append(drop, i)
+		}
+	}
+	for _, i := range drop {
+		steps[i].midi = Rest
+	}
+	return steps
+}
+
+// randomJumps returns n steps of wide pitch jumps, rests and zero lengths,
+// with a level and a short log spectrum of bins bins that are noisy or
+// tonal per step. The spectrum can end before the last step.
+func randomJumps(rng *rand.Rand, n, bins int) ([]step, []float64, grid[float32]) {
+	steps := make([]step, n)
+	frames := 0
+	for k := range steps {
+		steps[k] = step{40 + rng.IntN(60), hopMS * rng.IntN(12)}
+		if rng.IntN(6) == 0 {
+			steps[k].midi = Rest
+		}
+		frames += steps[k].ms / hopMS
+	}
+	rms := make([]float64, frames)
+	L := newGrid[float32](max(0, frames-rng.IntN(3)), bins)
+	f := 0
+	for _, s := range steps {
+		level, noisy := rng.Float64(), rng.IntN(3) == 0
+		for i := f; i < f+s.ms/hopMS; i++ {
+			rms[i] = level * (1 + 0.1*rng.Float64())
+			if i >= L.rows {
+				continue
+			}
+			for j := range L.row(i) {
+				L.row(i)[j] = 0.01 * rng.Float32()
+				if noisy {
+					L.row(i)[j] += rng.Float32()
+				}
+			}
+			L.row(i)[1+rng.IntN(bins-1)] = 5
+		}
+		f += s.ms / hopMS
+	}
+	return steps, rms, L
+}
+
+func TestDropNoiseNotesMatchesTheOldCode(t *testing.T) {
+	rng := rand.New(rand.NewPCG(3, 4))
+	for range 2000 {
+		steps, rms, L := randomJumps(rng, 1+rng.IntN(30), 8)
+		want := oldDropNoiseNotes(slices.Clone(steps), rms, L)
+		if got := dropNoiseNotes(slices.Clone(steps), rms, L); !slices.Equal(got, want) {
+			t.Fatalf("dropNoiseNotes(%v) = %v, want %v as the old code", steps, got, want)
+		}
+	}
+}
+
+func TestDropNoiseNotesAllocatesNoListPerNote(t *testing.T) {
+	steps := make([]step, 256)
+	for k := range steps {
+		steps[k] = step{60 + k%3, 100}
+	}
+	rms := make([]float64, 256*10)
+	L := newGrid[float32](len(rms), 8)
+	allocs := testing.AllocsPerRun(10, func() { dropNoiseNotes(steps, rms, L) })
+	if allocs > 16 {
+		t.Errorf("dropNoiseNotes of 256 near notes made %v allocations, want at most 16 (one list per call)", allocs)
+	}
+}
+
+// oldSplitRepeats is splitRepeats as it was before the partial bands
+// moved to fixed arrays. It is the reference for
+// TestSplitRepeatsMatchesTheOldCode.
+func oldSplitRepeats(steps []step, L grid[float32], rate, minF int) []step {
+	ss := 2 * L.cols
+	band := func(hz float64) [2]int {
+		return [2]int{int(hz * math.Pow(2, -0.5/12) * float64(ss) / float64(rate)), int(math.Ceil(hz * math.Pow(2, 0.5/12) * float64(ss) / float64(rate)))}
+	}
+	rise := func(b [2]int, i int) float64 {
+		x, y := 0.0, 0.0
+		for j := b[0]; j <= b[1]; j++ {
+			x, y = math.Max(x, float64(L.v[i*L.cols+j])), math.Max(y, float64(L.v[(i-2)*L.cols+j]))
+		}
+		return math.Max(0, x-y)
+	}
+	var out []step
+	f := 0
+	for _, s := range steps {
+		k := s.ms / hopMS
+		if s.midi == Rest || k < 2*minF {
+			out = append(out, s)
+			f += k
+			continue
+		}
+		var parts, mids [][2]int
+		const repeatPartials = 6
+		for h := 1; h <= repeatPartials; h++ {
+			p, m := band(MIDIHz(s.midi)*float64(h)), band(MIDIHz(s.midi)*(float64(h)+0.5))
+			if m[1] >= ss/2 {
+				break
+			}
+			parts, mids = append(parts, p), append(mids, m)
+		}
+		pf := func(i int) float64 {
+			v := 0.0
+			for h := range parts {
+				v += math.Max(0, rise(parts[h], i)-rise(mids[h], i))
+			}
+			return v
+		}
+		last := f
+		for i := max(f+minF, 3); i <= f+k-minF && i+1 < L.rows; i++ {
+			if i-last >= minF && pf(i) > splitRise && pf(i) >= pf(i-1) && pf(i) >= pf(i+1) {
+				out = append(out, step{s.midi, (i - last) * hopMS})
+				last = i
+			}
+		}
+		out = append(out, step{s.midi, s.ms - (last-f)*hopMS})
+		f += k
+	}
+	return out
+}
+
+// randomRepeats returns n long steps and a short log spectrum of 512 bins
+// with random attacks.
+func randomRepeats(rng *rand.Rand, n int) ([]step, grid[float32]) {
+	steps := make([]step, n)
+	frames := 0
+	for k := range steps {
+		steps[k] = step{40 + rng.IntN(70), hopMS * rng.IntN(60)}
+		if rng.IntN(6) == 0 {
+			steps[k].midi = Rest
+		}
+		frames += steps[k].ms / hopMS
+	}
+	L := newGrid[float32](frames, 512)
+	for i := range L.v {
+		L.v[i] = 4 * rng.Float32() * rng.Float32() * rng.Float32()
+	}
+	return steps, L
+}
+
+func TestSplitRepeatsMatchesTheOldCode(t *testing.T) {
+	rng := rand.New(rand.NewPCG(5, 6))
+	for range 300 {
+		steps, L := randomRepeats(rng, 1+rng.IntN(12))
+		want := oldSplitRepeats(slices.Clone(steps), L, 44100, 6)
+		if got := splitRepeats(slices.Clone(steps), L, 44100, 6); !slices.Equal(got, want) {
+			t.Fatalf("splitRepeats(%v) = %v, want %v as the old code", steps, got, want)
+		}
+	}
+}
+
+func TestSplitRepeatsAllocatesNoListPerNote(t *testing.T) {
+	steps := make([]step, 64)
+	for k := range steps {
+		steps[k] = step{60, 400}
+	}
+	L := newGrid[float32](64*40, 512)
+	allocs := testing.AllocsPerRun(10, func() { splitRepeats(steps, L, 44100, 6) })
+	if allocs > 10 {
+		t.Errorf("splitRepeats of 64 notes made %v allocations, want at most 10 (the output and its growth)", allocs)
+	}
+}

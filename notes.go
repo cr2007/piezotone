@@ -180,19 +180,21 @@ func splitRepeats(steps []step, L grid[float32], rate, minF int) []step {
 			continue
 		}
 		// Step 3: Find the bands at the partials and between them.
-		var parts, mids [][2]int
 		const repeatPartials = 6
+		var parts, mids [repeatPartials][2]int
+		n := 0
 		for h := 1; h <= repeatPartials; h++ {
 			p, m := band(MIDIHz(s.midi)*float64(h)), band(MIDIHz(s.midi)*(float64(h)+0.5))
 			if m[1] >= ss/2 {
 				break
 			}
-			parts, mids = append(parts, p), append(mids, m)
+			parts[n], mids[n] = p, m
+			n++
 		}
 		// Step 4: Split the note at each top of the partial rise.
 		pf := func(i int) float64 {
 			v := 0.0
-			for h := range parts {
+			for h := range n {
 				v += math.Max(0, rise(parts[h], i)-rise(mids[h], i))
 			}
 			return v
@@ -295,29 +297,29 @@ func dropNoiseNotes(steps []step, rms []float64, L grid[float32]) []step {
 	// Step 2: Find the far notes that are noise or quiet.
 	var drop []int
 	for k, i := range pitched {
-		var around []int
-		var levels []float64
-		far := 0
+		var around [4]int
+		var levels, flat [4]float64
+		n, far := 0, 0
 		for _, j := range pitched[max(0, k-2):min(len(pitched), k+3)] {
 			if j != i {
-				around, levels = append(around, j), append(levels, level[j])
+				around[n], levels[n] = j, level[j]
+				n++
 				if iabs(steps[i].midi-steps[j].midi) >= farSemitones {
 					far++
 				}
 			}
 		}
-		if len(around) < 2 || 2*far <= len(around) {
+		if n < 2 || 2*far <= n {
 			continue
 		}
-		if level[i]-medianOf(levels) <= quietDB {
+		if level[i]-medianOf(levels[:n]) <= quietDB {
 			drop = append(drop, i)
 			continue
 		}
-		var flat []float64
-		for _, j := range around {
-			flat = append(flat, flatness(j))
+		for m, j := range around[:n] {
+			flat[m] = flatness(j)
 		}
-		if flatness(i)-medianOf(flat) >= noisierDB {
+		if flatness(i)-medianOf(flat[:n]) >= noisierDB {
 			drop = append(drop, i)
 		}
 	}
