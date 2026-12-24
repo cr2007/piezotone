@@ -471,3 +471,20 @@ func TestWeightedMedianTakesTheLowerKeyAtAnEvenSplit(t *testing.T) {
 		}
 	}
 }
+
+func TestOnsetPeaksDoNotDependOnTheLevel(t *testing.T) {
+	L := newGrid[float32](40, 1)
+	for i := 1; i < L.rows; i++ {
+		L.v[i] = L.v[i-1] + 4*map[int]float32{10: 0.12, 30: 1}[i]
+	}
+	var got []int
+	onsets, _ := onsetPeaks(L)
+	for i, on := range onsets {
+		if on {
+			got = append(got, i)
+		}
+	}
+	if !slices.Equal(got, []int{10, 30}) {
+		t.Errorf("onsets %v at 4 times the flux, want [10 30] as at 1 time", got)
+	}
+}
