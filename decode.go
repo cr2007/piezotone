@@ -36,35 +36,36 @@ func IsMIDI(b []byte) bool { return bytes.HasPrefix(b, []byte("MThd")) }
 // the first bytes, mixes the channels down to mono and returns the samples
 // and the sample rate. Integer PCM is in [-1, 1]; float WAV and lossy data
 // can go past it. It stops with an error after 30 min of compressed audio, or
-// after 30 min of 48 kHz samples at a higher rate.
-func Decode(b []byte) ([]float32, int, error) {
-	isWAV := len(b) >= 12 && string(b[:4]) == "RIFF" && string(b[8:12]) == "WAVE"
-	switch {
-	case isWAV:
+// after 30 min of 48 kHz samples at a higher rate. A panic in the MP3, FLAC
+// or Ogg Vorbis decoder becomes an error.
+func Decode(b []byte) (s []float32, rate int, err error) {
+	if len(b) >= 12 && string(b[:4]) == "RIFF" && string(b[8:12]) == "WAVE" {
 		return ReadWAV(bytes.NewReader(b))
+	}
+	format := ""
+	defer func() {
+		if p := recover(); p != nil {
+			s, rate, err = nil, 0, fmt.Errorf("piezotone: %s: bad file: %v", format, p)
+		}
+	}()
+	switch {
 	case bytes.HasPrefix(b, []byte("fLaC")):
+		format = "FLAC"
 		return decodeFLAC(b)
 	case bytes.HasPrefix(b, []byte("OggS")):
+		format = "Ogg Vorbis"
 		return decodeOgg(b)
 	case bytes.HasPrefix(b, []byte("ID3")), len(b) >= 2 && b[0] == 0xFF && b[1]&0xE0 == 0xE0:
+		format = "MP3"
 		return decodeMP3(b)
 	}
 	return nil, 0, errors.New("piezotone: unknown file format; use MIDI, WAV, MP3, FLAC or Ogg Vorbis")
 }
 
-// recoverAsError turns a panic of the decoder for format into a decode error
-// in err, and clears s and rate. Defer it directly so that recover works.
-func recoverAsError(format string, s *[]float32, rate *int, err *error) {
-	if p := recover(); p != nil {
-		*s, *rate, *err = nil, 0, fmt.Errorf("piezotone: %s: bad file: %v", format, p)
-	}
-}
-
 // decodeMP3 decodes an MP3 file to mono samples and returns them with the
 // sample rate. It skips an ID3v1 tag and cuts the encoder delay and padding
-// that a LAME tag gives. A panic of the decoder becomes an error.
+// that a LAME tag gives.
 func decodeMP3(b []byte) (out []float32, rate int, err error) {
-	defer recoverAsError("MP3", &out, &rate, &err)
 	// Step 1: Remove the ID3v1 tag at the end.
 	const id3v1Size = 128
 	if hasID3v1 := len(b) >= id3v1Size && bytes.HasPrefix(b[len(b)-id3v1Size:], []byte("TAG")); hasID3v1 {
@@ -153,9 +154,8 @@ func lameTag(frame []byte) (skip, pad int, ok bool) {
 }
 
 // decodeFLAC decodes a FLAC file to mono samples in [-1, 1] and returns them
-// with the sample rate. A panic of the decoder becomes an error.
+// with the sample rate.
 func decodeFLAC(b []byte) (out []float32, rate int, err error) {
-	defer recoverAsError("FLAC", &out, &rate, &err)
 	// Step 1: Read the stream header and find the sample scale.
 	st, err := flac.New(bytes.NewReader(b))
 	if err != nil {
@@ -191,9 +191,8 @@ func decodeFLAC(b []byte) (out []float32, rate int, err error) {
 }
 
 // decodeOgg decodes an Ogg Vorbis file to mono samples and returns them with
-// the sample rate. A panic of the Vorbis decoder becomes an error.
+// the sample rate.
 func decodeOgg(b []byte) (s []float32, rate int, err error) {
-	defer recoverAsError("Ogg Vorbis", &s, &rate, &err)
 	// Step 1: Read the stream header.
 	r, err := oggvorbis.NewReader(bytes.NewReader(b))
 	if err != nil {

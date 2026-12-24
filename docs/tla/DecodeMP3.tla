@@ -4,8 +4,8 @@
 (* small domain. Promises limits the values to what the library promises.  *)
 (* Err "nil" stands for nil and ErrUnsupported: the loop treats them alike. *)
 (* Bytes is len(b) after the ID3v1 cut. CapPerHz stands for 30 min and     *)
-(* LimitRate for 48000 Hz in tooLong. A library panic is recovered: end    *)
-(* state badFile.                                                           *)
+(* LimitRate for 48000 Hz in tooLong. The recover in Decode turns a         *)
+(* library panic into the end state badFile.                                *)
 EXTENDS Integers, Sequences
 
 CONSTANTS Bytes, MaxN, Rates, CapPerHz, LimitRate, Promises

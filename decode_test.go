@@ -288,8 +288,8 @@ func TestDecodeBadOggHeaderIsAnError(t *testing.T) {
 			}()
 			return Decode(patchOggPage(t, ogg, c.last, c.patch))
 		}()
-		if err == nil || strings.HasPrefix(err.Error(), "panic") || errors.Is(err, errTooLong) {
-			t.Errorf("%s: %d samples at %d Hz, %v; want a decode error", name, len(s), rate, err)
+		if err == nil || !strings.HasPrefix(err.Error(), "piezotone: Ogg Vorbis: ") || errors.Is(err, errTooLong) {
+			t.Errorf("%s: %d samples at %d Hz, %v; want a decode error that names the format", name, len(s), rate, err)
 		}
 	}
 }

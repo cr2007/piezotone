@@ -4,7 +4,8 @@
 (* domain. Promises limits the values to what the library promises.         *)
 (* Bytes is the length of the input. A frame is the sample count of each     *)
 (* subframe. CapPerHz stands for 30 min and LimitRate for 48000 Hz.          *)
-(* A library panic is recovered: end state badFile.                          *)
+(* The recover in Decode turns a library panic into the end state            *)
+(* badFile.                                                                  *)
 EXTENDS Integers, Sequences
 
 CONSTANTS Bytes, MaxCh, MaxK, Rates, CapPerHz, LimitRate, Promises

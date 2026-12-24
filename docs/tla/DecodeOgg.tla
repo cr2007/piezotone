@@ -4,9 +4,9 @@
 (* small domain. Promises limits the values to what the library promises.  *)
 (* BufFrames stands for the 4096 frames of buf. CapPerHz stands for 30 min *)
 (* and LimitRate for 48000 Hz. The order of the checks after a read is the  *)
-(* order of the Go switch. A library panic is recovered: end state badFile. *)
-(* Each read is mixed down at once: s holds mono frames, got holds every  *)
-(* value that the library returned.                                       *)
+(* order of the Go switch. The recover in Decode turns a library panic      *)
+(* into the end state badFile. Each read is mixed down at once: s holds     *)
+(* mono frames, got holds every value that the library returned.            *)
 EXTENDS Integers, Sequences
 
 CONSTANTS MaxCh, BufFrames, Rates, CapPerHz, LimitRate, Promises
