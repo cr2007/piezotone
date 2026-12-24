@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"math/rand/v2"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -583,6 +584,24 @@ func TestFromPCMDrumsStrikeNotesAgainAndTickInRests(t *testing.T) {
 		t.Errorf("A4 strikes at %v ms (want 200 500 800 1100), ticks at %v ms (want 1600 1800)", strikes, ticks)
 	}
 	checkTimes(t, notes)
+}
+
+func TestFromPCMGivesTheSameNotesWithOneOrEightWorkers(t *testing.T) {
+	s := voice(slices.Concat(refNotes(t), refNotes(t)), 44100, false)
+	clicks(s, 44100, []float64{1.1, 3.3, 5.5, 7.7}, 0.3)
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(0))
+	var got [2][]Note
+	for i, procs := range []int{1, 8} {
+		runtime.GOMAXPROCS(procs)
+		notes, err := FromPCM(s, 44100, PCMOptions{Drums: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got[i] = notes
+	}
+	if !slices.Equal(got[0], got[1]) {
+		t.Errorf("GOMAXPROCS 1 gives\n%v\nGOMAXPROCS 8 gives\n%v\nwant the same notes", got[0], got[1])
+	}
 }
 
 func TestFromPCMShortMinNoteKeepsANoteInTheFirstFrames(t *testing.T) {
