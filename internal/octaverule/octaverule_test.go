@@ -19,6 +19,9 @@ func TestMove(t *testing.T) {
 		{"a low melody moves up by the octaves of its median", []Pitch{{Value: 36, Weight: 3}, {Value: 30, Weight: 1}}, []int{60, 54 + 12}, 2, 1},
 		{"a high melody moves down", []Pitch{{Value: 120, Weight: 1}}, []int{108 - 12}, -2, 0},
 		{"a short low note folds and the long note stays", []Pitch{{Value: 72, Weight: 40}, {Value: 24, Weight: 3}}, []int{72, 60}, 0, 1},
+		{"a note 11 steps above the range moves down one octave", []Pitch{{Value: 118, Weight: 1}}, []int{106}, -1, 0},
+		{"the median is the middle of the sorted values", []Pitch{{Value: 48, Weight: 1}, {Value: 36, Weight: 1}, {Value: 60, Weight: 1}}, []int{60, 60, 72}, 1, 1},
+		{"an even split takes the lower median", []Pitch{{Value: 36, Weight: 1}, {Value: 48, Weight: 1}}, []int{60, 72}, 2, 0},
 		{"a rest keeps its value", []Pitch{{Value: 48, Weight: 1}, {Value: -1, Weight: 9, Rest: true}}, []int{60, -1}, 1, 0},
 	}
 	for _, c := range cases {
