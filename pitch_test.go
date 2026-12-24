@@ -2,6 +2,7 @@ package piezotone
 
 import (
 	"errors"
+	"maps"
 	"math"
 	"math/rand/v2"
 	"runtime"
@@ -801,6 +802,21 @@ func TestFromPCMLoneLowSungNoteKeepsItsPitch(t *testing.T) {
 				t.Errorf("%d Hz, MIDI %d: FromPCM = %v, want one note %d: equal loudness weights its first partial down", rate, midi, notes, midi)
 			}
 		}
+	}
+}
+
+func TestFromPCMStartsANewPitchAtItsAttack(t *testing.T) {
+	s := synth([]tone{{Rest, 200}, {60, 400}, {67, 400}, {64, 400}, {Rest, 200}}, 44100, true)
+	notes, err := FromPCM(s, 44100, PCMOptions{})
+	want := map[int]time.Duration{67: 600 * time.Millisecond, 64: 1000 * time.Millisecond}
+	got := map[int]time.Duration{}
+	for _, n := range notes {
+		if _, ok := want[n.MIDI]; ok {
+			got[n.MIDI] = n.Start
+		}
+	}
+	if err != nil || !maps.Equal(got, want) {
+		t.Errorf("starts %v, %v; want %v: snapStarts moves each start back to the attack of the new pitch", got, err, want)
 	}
 }
 
