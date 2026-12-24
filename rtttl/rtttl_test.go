@@ -207,9 +207,55 @@ func TestEncodeMovesTheMelodyByItsMedian(t *testing.T) {
 }
 
 func TestMostCommonTakesTheSmallestOfEqualCounts(t *testing.T) {
-	for range 100 {
-		if got := mostCommon(map[int]int{8: 2, 4: 2, 16: 1}, 0); got != 4 {
-			t.Fatalf("mostCommon = %d, want 4: of equal counts the smallest wins, so map order does not change the header", got)
+	var count [33]int
+	count[8], count[4], count[16] = 2, 2, 1
+	if got := mostCommon(count[:], 0, 0); got != 4 {
+		t.Fatalf("mostCommon = %d, want 4: of equal counts the smallest wins", got)
+	}
+}
+
+// oldMostCommonLengthAndOctave is the mostCommonLengthAndOctave that counts
+// in maps, the reference for [mostCommonLengthAndOctave].
+func oldMostCommonLengthAndOctave(toks []token) (dur, oct int) {
+	durs, octs := map[int]int{}, map[int]int{}
+	for _, t := range toks {
+		durs[t.dur]++
+		if t.midi != piezotone.Rest {
+			octs[octave(t.midi)]++
+		}
+	}
+	return oldMostCommon(durs, 4), oldMostCommon(octs, 6)
+}
+
+// oldMostCommon is the mostCommon that counts in a map, the reference for
+// [mostCommon].
+func oldMostCommon(count map[int]int, def int) int {
+	best, n := def, 0
+	for k, c := range count {
+		moreCommon := c > n
+		tieWithSmaller := c == n && k < best
+		if moreCommon || tieWithSmaller {
+			best, n = k, c
+		}
+	}
+	return best
+}
+
+func TestMostCommonLengthAndOctaveMatchesTheOldCode(t *testing.T) {
+	r := rand.New(rand.NewPCG(11, 12))
+	durs := []int{1, 2, 4, 8, 16, 32}
+	for trial := range 20000 {
+		toks := make([]token, r.IntN(12))
+		for i := range toks {
+			toks[i] = token{midi: r.IntN(128), dur: durs[r.IntN(len(durs))]}
+			if r.IntN(5) == 0 {
+				toks[i].midi = piezotone.Rest
+			}
+		}
+		gotDur, gotOct := mostCommonLengthAndOctave(toks)
+		wantDur, wantOct := oldMostCommonLengthAndOctave(toks)
+		if gotDur != wantDur || gotOct != wantOct {
+			t.Fatalf("trial %d: %v gives length %d, octave %d; want %d, %d", trial, toks, gotDur, gotOct, wantDur, wantOct)
 		}
 	}
 }

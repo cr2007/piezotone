@@ -222,25 +222,24 @@ func moveIntoRange(notes []piezotone.Note) ([]int, []string) {
 // mostCommonLengthAndOctave returns the most common length and octave of
 // toks, for the defaults of the header.
 func mostCommonLengthAndOctave(toks []token) (dur, oct int) {
-	durs, octs := map[int]int{}, map[int]int{}
+	var durs [33]int
+	var octsFromMinus1 [11]int
 	for _, t := range toks {
 		durs[t.dur]++
 		if t.midi != piezotone.Rest {
-			octs[octave(t.midi)]++
+			octsFromMinus1[octave(t.midi)+1]++
 		}
 	}
-	return mostCommon(durs, 4), mostCommon(octs, 6)
+	return mostCommon(durs[:], 0, 4), mostCommon(octsFromMinus1[:], -1, 6)
 }
 
 // mostCommon returns the key with the highest count, the smallest such key on
-// a tie, or def when count is empty.
-func mostCommon(count map[int]int, def int) int {
+// a tie, or def when all counts are 0. The count of key k is count[k-first].
+func mostCommon(count []int, first, def int) int {
 	best, n := def, 0
-	for k, c := range count {
-		moreCommon := c > n
-		tieWithSmaller := c == n && k < best
-		if moreCommon || tieWithSmaller {
-			best, n = k, c
+	for i, c := range count {
+		if c > n {
+			best, n = i+first, c
 		}
 	}
 	return best
