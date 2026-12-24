@@ -306,20 +306,21 @@ func oldOctavesIntoRange(index int) int {
 	return 0
 }
 
-// oldWeightedMedianIndex is the old weightedMedianIndex of opendisplay.
+// oldWeightedMedianIndex is the old weightedMedianIndex of opendisplay as it
+// ran on a 64-bit platform: it sums the durations in int64.
 func oldWeightedMedianIndex(notes []Step) (int, bool) {
 	var ps []Step
-	total := 0
+	var total int64
 	for _, n := range notes {
 		if !n.Rest {
 			ps = append(ps, n)
-			total += n.MS
+			total += int64(n.MS)
 		}
 	}
 	slices.SortStableFunc(ps, func(a, b Step) int { return a.Index - b.Index })
-	acc := 0
+	var acc int64
 	for _, n := range ps {
-		if acc += n.MS; 2*acc >= total {
+		if acc += int64(n.MS); 2*acc >= total {
 			return n.Index, true
 		}
 	}
