@@ -786,3 +786,21 @@ func TestSplitRepeatsAllocatesNoListPerNote(t *testing.T) {
 		t.Errorf("splitRepeats of 64 notes made %v allocations, want at most 10 (the output and its growth)", allocs)
 	}
 }
+
+func TestDropNoiseNotesFindsEachFlatnessOnce(t *testing.T) {
+	const frames = 100
+	steps := make([]step, 64)
+	for k := range steps {
+		steps[k] = step{40 + 40*(k%2), frames * hopMS}
+	}
+	rms := make([]float64, frames*len(steps))
+	L := newGrid[float32](len(rms), 8)
+	for i := range rms {
+		rms[i], L.row(i)[1] = 1, 5
+	}
+	perFlatness := testing.AllocsPerRun(10, func() { flatnessDB(L, 0, frames) })
+	allocs := testing.AllocsPerRun(10, func() { dropNoiseNotes(slices.Clone(steps), rms, L) })
+	if want := perFlatness*64 + 16; perFlatness == 0 || allocs > want {
+		t.Errorf("dropNoiseNotes of 64 far notes made %v allocations, want at most %v: one flatness of %v allocations per note", allocs, want, perFlatness)
+	}
+}

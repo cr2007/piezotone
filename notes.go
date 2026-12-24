@@ -296,13 +296,14 @@ func dropNoiseNotes(steps []step, rms []float64, L grid[float32]) []step {
 	}
 	// Step 2: Find the far notes that are noise or quiet.
 	var drop []int
+	flat := make([]float64, len(pitched))
+	done := 0
 	for k, i := range pitched {
-		var around [4]int
-		var levels, flat [4]float64
+		var levels, around [4]float64
 		n, far := 0, 0
 		for _, j := range pitched[max(0, k-2):min(len(pitched), k+3)] {
 			if j != i {
-				around[n], levels[n] = j, level[j]
+				levels[n] = level[j]
 				n++
 				if iabs(steps[i].midi-steps[j].midi) >= farSemitones {
 					far++
@@ -316,10 +317,19 @@ func dropNoiseNotes(steps []step, rms []float64, L grid[float32]) []step {
 			drop = append(drop, i)
 			continue
 		}
-		for m, j := range around[:n] {
-			flat[m] = flatness(j)
+		// Step 2.1: Find the flatness of each note near it once.
+		for p := max(done, k-2); p < min(len(pitched), k+3); p++ {
+			flat[p] = flatness(pitched[p])
 		}
-		if flatness(i)-medianOf(flat[:n]) >= noisierDB {
+		done = min(len(pitched), k+3)
+		n = 0
+		for p := max(0, k-2); p < done; p++ {
+			if p != k {
+				around[n] = flat[p]
+				n++
+			}
+		}
+		if flat[k]-medianOf(around[:n]) >= noisierDB {
 			drop = append(drop, i)
 		}
 	}
