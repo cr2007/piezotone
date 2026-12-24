@@ -1,8 +1,11 @@
 package piezotone
 
 import (
+	"math"
 	"math/rand/v2"
+	"runtime"
 	"slices"
+	"sync"
 	"testing"
 )
 
@@ -121,6 +124,87 @@ func TestAddDrumsTicksInRestsAndStrikesHeldNotes(t *testing.T) {
 	} {
 		if got := addDrums(c.in, c.pk); !slices.Equal(got, c.out) {
 			t.Errorf("%s: got %v, want %v", c.name, got, c.out)
+		}
+	}
+}
+
+func TestExpm1IsMonotoneOnEveryShortLogValue(t *testing.T) {
+	if testing.Short() {
+		t.Skip("checks about 1.1e9 float32 values")
+	}
+	largestShortLog := float32(math.Log1p(100 * math.MaxFloat32))
+	last := math.Float32bits(math.Nextafter32(largestShortLog, math.MaxFloat32))
+	parts := uint64(runtime.GOMAXPROCS(0))
+	var wg sync.WaitGroup
+	for p := range parts {
+		wg.Go(func() {
+			from, to := uint64(last)*p/parts, uint64(last)*(p+1)/parts
+			prev := math.Expm1(float64(math.Float32frombits(uint32(from))))
+			for b := from + 1; b <= to; b++ {
+				v := math.Expm1(float64(math.Float32frombits(uint32(b))))
+				if v < prev {
+					t.Errorf("math.Expm1(%g) = %g is less than math.Expm1 of the float32 below it, %g", math.Float32frombits(uint32(b)), v, prev)
+					return
+				}
+				prev = v
+			}
+		})
+	}
+	wg.Wait()
+}
+
+func percussiveFluxByThreeExpm1(L grid[float32]) []float64 {
+	n, nb := L.rows, L.cols
+	src := make([]float64, n*nb)
+	for i, v := range L.v {
+		src[i] = float64(v)
+	}
+	harmonic, percussive := make([]float64, n*nb), make([]float64, n*nb)
+	for k := range nb {
+		slideMedianByInsertDelete(harmonic[k:], src[k:], nb, n, 8)
+	}
+	for f := range n {
+		slideMedianByInsertDelete(percussive[f*nb:], src[f*nb:], 1, nb, 8)
+	}
+	env, cur, prev := make([]float64, n), make([]float64, nb), make([]float64, nb)
+	for f := range n {
+		for k := range nb {
+			h, p := math.Expm1(harmonic[f*nb+k]), math.Expm1(percussive[f*nb+k])
+			m := 0.0
+			if p+h > 0 {
+				m = p * p / (p*p + 9*h*h)
+			}
+			cur[k] = math.Log1p(math.Expm1(src[f*nb+k]) * m)
+			if f > 0 {
+				env[f] += math.Max(0, cur[k]-prev[k])
+			}
+		}
+		cur, prev = prev, cur
+	}
+	return env
+}
+
+func TestPercussiveFluxMatchesThreeExpm1PerCell(t *testing.T) {
+	rng := rand.New(rand.NewPCG(9, 10))
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(0))
+	for _, n := range []int{1, 2, 9, 17, 18, 19, 40, 301} {
+		for _, nb := range []int{1, 3, 80} {
+			for _, levels := range []int{2, 5, 1 << 20} {
+				L := newGrid[float32](n, nb)
+				for i := range L.v {
+					L.v[i] = float32(rng.IntN(levels)) / float32(levels) * 6
+				}
+				want := percussiveFluxByThreeExpm1(L)
+				for _, procs := range []int{1, 3, 8} {
+					runtime.GOMAXPROCS(procs)
+					got := percussiveFlux(L)
+					for f := range want {
+						if math.Float64bits(got[f]) != math.Float64bits(want[f]) {
+							t.Fatalf("n %d, bins %d, levels %d, GOMAXPROCS %d, frame %d: flux %v, want %v", n, nb, levels, procs, f, got[f], want[f])
+						}
+					}
+				}
+			}
 		}
 	}
 }

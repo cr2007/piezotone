@@ -2,7 +2,9 @@ package piezotone
 
 import (
 	"math"
+	"runtime"
 	"slices"
+	"sync"
 )
 
 // TickMIDI is the pitch of a drum tick in a rest (C7).
@@ -17,28 +19,9 @@ const (
 // the flux of its percussive part, picked as librosa.onset.onset_detect
 // picks them.
 func drumOnsets(L grid[float32]) []bool {
-	// Step 1: Find the percussive flux from medians over time and bins.
-	n, nb := L.rows, L.cols
-	const medianHalf, margin = 8, 3
-	env := make([]float64, n)
-	percussivePart, cur, prev := make([]float64, nb), make([]float64, nb), make([]float64, nb)
-	keepPercussive := func(k int, m []float64) { percussivePart[k] = m[0] }
-	slideMedian(L.v, nb, n, medianHalf, func(t int, harmonicPart []float64) {
-		slideMedian(L.row(t), 1, nb, medianHalf, keepPercussive)
-		// Step 1.1: Mask each bin softly and add its rise to the flux.
-		for k := range nb {
-			h, p := math.Expm1(harmonicPart[k]), math.Expm1(percussivePart[k])
-			m := 0.0
-			if p+h > 0 {
-				m = p * p / (p*p + margin*margin*h*h)
-			}
-			cur[k] = math.Log1p(math.Expm1(float64(L.v[t*nb+k])) * m)
-			if t > 0 {
-				env[t] += math.Max(0, cur[k]-prev[k])
-			}
-		}
-		cur, prev = prev, cur
-	})
+	// Step 1: Find the percussive flux.
+	n := L.rows
+	env := percussiveFlux(L)
 	// Step 2: Pick the peaks of the flux by the rules of librosa.
 	hi := slices.Max(env)
 	pk := make([]bool, n)
@@ -64,6 +47,65 @@ func drumOnsets(L grid[float32]) []bool {
 		}
 	}
 	return pk
+}
+
+// percussiveFlux returns the rise of the percussive part of L over the
+// frame before, for each frame. It masks each bin softly by the medians of
+// expm1(L) over time and over bins. The medians select values, and
+// [math.Expm1] is monotone on float32 inputs, so it calls Expm1 once per
+// cell. It splits the frames into one band per GOMAXPROCS.
+func percussiveFlux(L grid[float32]) []float64 {
+	n, nb := L.rows, L.cols
+	const medianHalf, margin, ringRows = 8, 3, 2*8 + 2
+	env := make([]float64, n)
+	band := func(from, to int) {
+		// Step 1: Fill a ring of expm1(L) rows, from the frames before the band.
+		lo, hi := max(0, from-1-medianHalf), min(n, to+medianHalf)
+		ring := make([]float64, ringRows*nb)
+		fill := func(t int) {
+			for k, v := range L.row(t) {
+				ring[(t-lo)%ringRows*nb+k] = math.Expm1(float64(v))
+			}
+		}
+		for t := lo; t < min(lo+medianHalf+1, hi); t++ {
+			fill(t)
+		}
+		percussivePart, cur, prev := make([]float64, nb), make([]float64, nb), make([]float64, nb)
+		keepPercussive := func(k int, m []float64) { percussivePart[k] = m[0] }
+		slideMedian(ring, nb, hi-lo, medianHalf, func(i int, harmonicPart []float64) {
+			// Step 2: Fill the row that the next slide reads.
+			t := lo + i
+			if t+medianHalf+1 < hi {
+				fill(t + medianHalf + 1)
+			}
+			if t < from-1 || t >= to {
+				return
+			}
+			// Step 3: Mask each bin softly and add its rise to the flux.
+			e := ring[i%ringRows*nb:][:nb]
+			slideMedian(e, 1, nb, medianHalf, keepPercussive)
+			for k := range nb {
+				h, p := harmonicPart[k], percussivePart[k]
+				m := 0.0
+				if p+h > 0 {
+					m = p * p / (p*p + margin*margin*h*h)
+				}
+				cur[k] = math.Log1p(e[k] * m)
+				if t >= from && t > 0 {
+					env[t] += math.Max(0, cur[k]-prev[k])
+				}
+			}
+			cur, prev = prev, cur
+		})
+	}
+	// Step 4: Run one band of frames per goroutine.
+	var wg sync.WaitGroup
+	bands := min(runtime.GOMAXPROCS(0), n)
+	for b := range bands {
+		wg.Go(func() { band(b*n/bands, (b+1)*n/bands) })
+	}
+	wg.Wait()
+	return env
 }
 
 // addDrums puts the drum hits into steps. A hit inside a held note,
@@ -110,12 +152,14 @@ func addDrums(steps []step, hits []bool) []step {
 // slideMedian calls each for each of the count rows of src, a matrix of
 // cols columns. It gives the median of each column over the 2*half+1 rows
 // around row i; the window is shorter at the ends. each must not keep row.
+// src holds row r at r mod len(src)/cols, so it can be a ring of 2*half+2
+// rows in which each(i) fills row i+half+1.
 func slideMedian[T float32 | float64](src []T, cols, count, half int, each func(i int, row []float64)) {
 	// Step 1: Fill a sorted window per column with the first half rows.
 	w := 2*half + 1
 	buf := make([]float64, cols*w+cols)
 	wins, row := buf[:cols*w], buf[cols*w:]
-	size := 0
+	size, rows := 0, len(src)/max(cols, 1)
 	for j := range min(half, count) {
 		for c := range cols {
 			insertSorted(wins[c*w:c*w+size+1], float64(src[j*cols+c]))
@@ -125,7 +169,7 @@ func slideMedian[T float32 | float64](src []T, cols, count, half int, each func(
 	// Step 2: For each row, slide the windows and give their medians.
 	for i := range count {
 		in, out := i+half < count, i-half-1 >= 0
-		newRow, oldRow := src[min(i+half, count-1)*cols:][:cols], src[max(i-half-1, 0)*cols:][:cols]
+		newRow, oldRow := src[min(i+half, count-1)%rows*cols:][:cols], src[max(i-half-1, 0)%rows*cols:][:cols]
 		switch {
 		case in && out:
 			for c := range cols {
