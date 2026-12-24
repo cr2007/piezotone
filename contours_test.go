@@ -1,9 +1,11 @@
 package piezotone
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"reflect"
 	"slices"
 	"testing"
 )
@@ -168,4 +170,185 @@ func TestLogSalienceRowGivesTheBitsOfTheMaskedLogSalienceGrid(t *testing.T) {
 	if floored == 0 {
 		t.Fatal("no cell is masked: the test checks only the log")
 	}
+}
+
+func TestTrackContoursGivesTheContoursOfTheArrayOfPeaks(t *testing.T) {
+	r := rand.New(rand.NewPCG(5, 6))
+	contours := 0
+	for trial := range 500 {
+		sal := newGrid[float64](1+r.IntN(80), 1+r.IntN(72))
+		for i := range sal.rows {
+			for c := range sal.cols {
+				sal.row(i)[c] = math.Floor(r.Float64()*float64(1+trial%5)) * (1 + float64(c%3)) / 3
+			}
+		}
+		got, want := trackContours(sal), trackContoursAoS(sal)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("trial %d, %d x %d grid: contours %v, want %v", trial, sal.rows, sal.cols, got, want)
+		}
+		contours += len(got)
+	}
+	if contours < 100 {
+		t.Fatalf("%d contours in all trials, want 100 or more to test the growth", contours)
+	}
+}
+
+func TestExtendContourGivesBackTheWeakPeaksAtItsEnd(t *testing.T) {
+	f := framePeaks{
+		pitch: []float64{5, 5, 5, 5},
+		flags: []uint8{peakStrong | peakUsed, 0, peakStrong, 0},
+		first: []int{0, 1, 2, 3, 4},
+	}
+	got := extendContour(f, 0, 5, 1, nil)
+	want := []uint8{peakStrong | peakUsed, peakUsed, peakStrong | peakUsed, 0}
+	if len(got) != 2 || !slices.Equal(f.flags, want) {
+		t.Errorf("the contour got %d peaks and the flags are %v, want 2 and %v: another contour can need the last weak peak", len(got), f.flags, want)
+	}
+}
+
+// salPeakAoS is a local maximum of the salience of one frame, in
+// trackContoursAoS: trackContours before the structure of arrays, kept
+// as the reference.
+type salPeakAoS struct {
+	pitch        float64 // semitones from the lowest pitch, with a fraction
+	sal          float64
+	strong, used bool
+}
+
+// framePeaksAoS holds the salience peaks of all frames in one slice. The
+// peaks of frame i are peaks[first[i]:first[i+1]].
+type framePeaksAoS struct {
+	peaks []salPeakAoS
+	first []int
+}
+
+// frame returns the peaks of frame i.
+func (f framePeaksAoS) frame(i int) []salPeakAoS { return f.peaks[f.first[i]:f.first[i+1]] }
+
+// trackContoursAoS returns the pitch contours of the salience grid sal. Each
+// contour starts at the strongest unused peak and grows in both directions.
+func trackContoursAoS(sal grid[float64]) []pitchContour {
+	// Step 1: Find the peaks of each frame and mark the strong ones.
+	f := framePeaksAoS{first: make([]int, sal.rows+1)}
+	sum, strong := 0.0, 0
+	for i := range sal.rows {
+		row := sal.row(i)
+		for c, v := range row {
+			l, r := 0.0, 0.0
+			if c > 0 {
+				l = row[c-1]
+			}
+			if c+1 < len(row) {
+				r = row[c+1]
+			}
+			if v > l && v >= r {
+				off, _ := parabolicPeak(l, v, r)
+				f.peaks = append(f.peaks, salPeakAoS{pitch: float64(c) + off, sal: v})
+			}
+		}
+		f.first[i+1] = len(f.peaks)
+		top := 0.0
+		for _, p := range f.frame(i) {
+			top = max(top, p.sal)
+		}
+		for j := f.first[i]; j < f.first[i+1]; j++ {
+			if p := &f.peaks[j]; p.sal >= peakFrameShare*top {
+				p.strong, sum, strong = true, sum+p.sal, strong+1
+			}
+		}
+	}
+	if strong == 0 {
+		return nil
+	}
+	// Step 2: Mark the strong peaks far below the mean as weak.
+	mean, sq := sum/float64(strong), 0.0
+	for _, p := range f.peaks {
+		if p.strong {
+			sq += (p.sal - mean) * (p.sal - mean)
+		}
+	}
+	std := math.Sqrt(sq / float64(strong))
+	type ref struct{ frame, peak int }
+	order := make([]ref, 0, strong)
+	for i := range sal.rows {
+		for j := f.first[i]; j < f.first[i+1]; j++ {
+			p := &f.peaks[j]
+			p.strong = p.strong && p.sal >= mean-peakSpread*std
+			if p.strong {
+				order = append(order, ref{i, j})
+			}
+		}
+	}
+	slices.SortFunc(order, func(a, b ref) int {
+		return cmp.Or(cmp.Compare(f.peaks[b.peak].sal, f.peaks[a.peak].sal), cmp.Compare(a.peak, b.peak))
+	})
+	// Step 3: Grow a contour from each unused strong peak, highest first.
+	var contours []pitchContour
+	var fwd, bwd []float64
+	for _, r := range order {
+		p := &f.peaks[r.peak]
+		if p.used {
+			continue
+		}
+		p.used = true
+		fwd, bwd = extendContourAoS(f, r.frame, p.pitch, 1, fwd[:0]), extendContourAoS(f, r.frame, p.pitch, -1, bwd[:0])
+		if 1+len(fwd)+len(bwd) < minContourFrames {
+			continue
+		}
+		c := pitchContour{start: r.frame - len(bwd), pitch: make([]float64, 0, 1+len(fwd)+len(bwd))}
+		for k := len(bwd) - 1; k >= 0; k-- {
+			c.pitch = append(c.pitch, bwd[k])
+		}
+		c.pitch = append(append(c.pitch, p.pitch), fwd...)
+		contours = append(contours, c)
+	}
+	return contours
+}
+
+// extendContourAoS appends to out the pitches of the peaks that continue a
+// contour from frame i at pitch in direction d (1 or -1), and returns it.
+// It takes the nearest unused strong peak within contourStep semitones in
+// each frame, or a weak one for up to contourGapFrames frames. The contour
+// ends on a strong peak. It marks the peaks it takes as used.
+func extendContourAoS(f framePeaksAoS, i int, pitch float64, d int, out []float64) []float64 {
+	var weak [contourGapFrames]*salPeakAoS
+	gap := 0
+	for t := i + d; t >= 0 && t < len(f.first)-1; t += d {
+		// Step 1: Take the nearest strong peak, or a weak one in a gap.
+		p := nearestPeakAoS(f.frame(t), pitch, true)
+		if p == nil {
+			if gap == contourGapFrames {
+				break
+			}
+			if p = nearestPeakAoS(f.frame(t), pitch, false); p == nil {
+				break
+			}
+			weak[gap] = p
+			gap++
+		} else {
+			gap = 0
+		}
+		p.used = true
+		out = append(out, p.pitch)
+		pitch = p.pitch
+	}
+	// Step 2: Give back the weak peaks at the end.
+	for _, p := range weak[:gap] {
+		p.used = false
+	}
+	return out[:len(out)-gap]
+}
+
+// nearestPeakAoS returns the unused peak of the given strength nearest to
+// pitch and less than contourStep semitones from it, or nil.
+func nearestPeakAoS(ps []salPeakAoS, pitch float64, strong bool) *salPeakAoS {
+	var best *salPeakAoS
+	maxDist := contourStep
+	for j := range ps {
+		p := &ps[j]
+		if d := math.Abs(p.pitch - pitch); !p.used && p.strong == strong && d < maxDist {
+			best, maxDist = p, d
+		}
+	}
+	return best
 }
