@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jfreymuth/oggvorbis"
 	"github.com/mewkiz/flac"
 	"github.com/mewkiz/flac/frame"
 	"github.com/mewkiz/flac/meta"
@@ -290,6 +291,33 @@ func TestDecodeBadOggHeaderIsAnError(t *testing.T) {
 		}()
 		if err == nil || !strings.HasPrefix(err.Error(), "piezotone: Ogg Vorbis: ") || errors.Is(err, errTooLong) {
 			t.Errorf("%s: %d samples at %d Hz, %v; want a decode error that names the format", name, len(s), rate, err)
+		}
+	}
+}
+
+func TestOggvorbisStillPanicsSoATestReachesTheDecodeRecover(t *testing.T) {
+	ogg, err := os.ReadFile("testdata/sine440-mono.ogg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const vorbisHeader = 28 + 7
+	for name, b := range map[string][]byte{
+		"0 channels":                          patchOggPage(t, ogg, false, func(p []byte) { p[vorbisHeader+4] = 0 }),
+		"last granule before the last sample": patchOggPage(t, ogg, true, func(p []byte) { binary.LittleEndian.PutUint64(p[6:], 0) }),
+	} {
+		panicked := func() (p any) {
+			defer func() { p = recover() }()
+			r, err := oggvorbis.NewReader(bytes.NewReader(b))
+			if err != nil {
+				return nil
+			}
+			buf := make([]float32, 4096*r.Channels())
+			for n := 1; n > 0 && err == nil; n, err = r.Read(buf) {
+			}
+			return nil
+		}()
+		if panicked == nil {
+			t.Errorf("%s: oggvorbis no longer panics on this input, so no test reaches the recover in Decode; add a test seam for it (issue #31)", name)
 		}
 	}
 }
