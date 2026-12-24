@@ -317,3 +317,95 @@ func TestJoinVibratoJoinsShortSemitoneStepsWithoutAnAttack(t *testing.T) {
 		})
 	}
 }
+
+func TestMedianOfTakesTheMeanOfTheMiddleTwo(t *testing.T) {
+	for _, c := range []struct {
+		v    []float64
+		want float64
+	}{
+		{[]float64{3, 1, 2}, 2},
+		{[]float64{4, 1, 3, 2}, 2.5},
+		{[]float64{5}, 5},
+	} {
+		if got := medianOf(slices.Clone(c.v)); got != c.want {
+			t.Errorf("medianOf(%v) = %g, want %g", c.v, got, c.want)
+		}
+	}
+	if got := medianOf(nil); !math.IsNaN(got) {
+		t.Errorf("medianOf(nil) = %g, want NaN", got)
+	}
+}
+
+func TestFlatnessDB(t *testing.T) {
+	rows := [][]float32{
+		{0, 5, 0, 0},
+		{9, 1, 1, 1},
+		{0, float32(math.Log1p(1)), float32(math.Log1p(2)), float32(math.Log1p(2))},
+	}
+	L := newGrid[float32](len(rows), 4)
+	for i, r := range rows {
+		copy(L.row(i), r)
+	}
+	geoOverArith := 10 * math.Log10(math.Cbrt(1*4*4)/((1+4+4)/3.0))
+	for _, c := range []struct {
+		name      string
+		from, end int
+		want      float64
+	}{
+		{"a pure tone is the floor of -60 dB", 0, 1, -60},
+		{"white noise is 0 dB, also with a loud DC bin", 1, 2, 0},
+		{"partials of power 1, 4 and 4 give 10 log10 of the geometric over the arithmetic mean", 2, 3, geoOverArith},
+		{"the median of 3 frames is the middle frame", 0, 3, geoOverArith},
+	} {
+		if got := flatnessDB(L, c.from, c.end); math.Abs(got-c.want) > 1e-4 {
+			t.Errorf("%s: flatnessDB(frames %d to %d) = %g, want %g", c.name, c.from, c.end, got, c.want)
+		}
+	}
+}
+
+func TestDropNoiseNotes(t *testing.T) {
+	const bins = 8
+	for _, c := range []struct {
+		name  string
+		midis []int
+		level float64
+		noisy bool
+		want  int
+	}{
+		{"a far quiet note is a breath", []int{60, 62, 84, 64, 65}, 0.5, false, Rest},
+		{"a far noisy note is a consonant", []int{60, 62, 84, 64, 65}, 1, true, Rest},
+		{"a far tonal note at the same level stays", []int{60, 62, 84, 64, 65}, 1, false, 84},
+		{"a near quiet noisy note stays", []int{60, 62, 63, 64, 65}, 0.5, true, 63},
+		{"a quiet note exactly farSemitones from the median is far", []int{63, 63, 63 + farSemitones, 63, 63}, 0.5, false, Rest},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			midis := c.midis
+			steps := make([]step, len(midis))
+			rms := make([]float64, 10*len(midis))
+			L := newGrid[float32](len(rms), bins)
+			for k, m := range midis {
+				steps[k] = step{m, 100}
+				for i := 10 * k; i < 10*(k+1); i++ {
+					rms[i] = 1
+					L.row(i)[1+k] = 5
+					if k == 2 {
+						rms[i] = c.level
+						if c.noisy {
+							for j := range bins {
+								L.row(i)[j] = 1
+							}
+						}
+					}
+				}
+			}
+			got := dropNoiseNotes(steps, rms, L)
+			want := slices.Clone(midis)
+			want[2] = c.want
+			for k := range got {
+				if got[k].midi != want[k] {
+					t.Fatalf("notes %v, want MIDI %v", got, want)
+				}
+			}
+		})
+	}
+}
