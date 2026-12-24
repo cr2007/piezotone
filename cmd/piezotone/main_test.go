@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -139,6 +141,18 @@ func TestCLIRefusesToOverwriteTheInput(t *testing.T) {
 		if after, _ := os.ReadFile(file); !bytes.Equal(after, before) {
 			t.Fatalf("-o %s: the input changed from %d to %d bytes", out, len(before), len(after))
 		}
+	}
+}
+
+func TestCLIWritesOverAnotherExistingFile(t *testing.T) {
+	in, out := songFile(t), songFile(t)
+	var stderr bytes.Buffer
+	if code := cli([]string{"-o", out, in}, new(bytes.Buffer), &stderr); code != 0 {
+		t.Errorf("-o to another existing file: exit %d, %q; want exit 0", code, stderr.String())
+	}
+	missing := filepath.Join(t.TempDir(), "missing.mid")
+	if err := run([]string{"-o", out, missing}, new(bytes.Buffer), new(bytes.Buffer)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a missing input with an existing -o file gave %v; want a file-not-found error, not a same-file error", err)
 	}
 }
 
