@@ -613,3 +613,10 @@ func TestFromMIDILaterTempoAtTheSameTickWins(t *testing.T) {
 		}
 	}
 }
+
+func TestFromMIDIReadsTrackChunk32767(t *testing.T) {
+	file := []byte("MThd\x00\x00\x00\x06\x00\x01\xff\xff\x00\x60")
+	file = append(file, strings.Repeat("MTrk\x00\x00\x00\x00", math.MaxInt16)...)
+	file = append(file, "MTrk\x00\x00\x00\x08\x00\x90\x3c\x64\x60\x80\x3c\x00"...)
+	checkNotes(t, file, MIDIOptions{Track: -1, Channel: -1}, "60:500")
+}
