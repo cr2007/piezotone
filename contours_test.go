@@ -1,7 +1,9 @@
 package piezotone
 
 import (
+	"fmt"
 	"math"
+	"slices"
 	"testing"
 )
 
@@ -50,6 +52,62 @@ func TestMaskSubharmonicsFloorsOnlyContoursWithNoOddPartials(t *testing.T) {
 		}
 		if got := logSal.row(i)[real]; got != 0 {
 			t.Fatalf("frame %d: log salience %g on the contour with odd partials, want it unchanged (0)", i, got)
+		}
+	}
+}
+
+// salLine is a run of equal salience in one column of a salience grid,
+// in frames from to to-1.
+type salLine struct {
+	col, from, to int
+	sal           float64
+}
+
+func TestTrackContours(t *testing.T) {
+	const gap = contourGapFrames
+	for _, c := range []struct {
+		name   string
+		frames int
+		lines  []salLine
+		want   []string
+	}{
+		{"a plateau of two equal columns is one peak between them", 12, []salLine{{1, 0, 12, 1}, {2, 0, 12, 1}}, []string{"0:12@1.50"}},
+		{"a peak of exactly peakFrameShare of its frame top is strong", 20, []salLine{{1, 0, 10, 2}, {3, 0, 20, 1.4}}, []string{"0:10@1.00", "0:20@3.00"}},
+		{"a peak below peakFrameShare of its frame top starts no contour", 50, []salLine{{1, 0, 10, 2}, {3, 0, 10, 1.3}, {5, 10, 50, 1.3}}, []string{"0:10@1.00", "10:40@5.00"}},
+		{"a strong peak far below the mean of all strong peaks starts no contour", 30, []salLine{{1, 0, 20, 10}, {5, 20, 30, 1}}, []string{"0:20@1.00"}},
+		{"the spread of all strong peaks keeps a frequent lower line", 30, []salLine{{1, 0, 10, 10}, {5, 10, 30, 7}}, []string{"0:10@1.00", "10:20@5.00"}},
+		{"a contour grows back from its top to frame 0", 15, []salLine{{2, 0, 15, 10}, {2, 7, 8, 1}}, []string{"0:15@2.00"}},
+		{"a contour bridges contourGapFrames frames of weak peaks", 30, []salLine{{2, 0, 30, 5}, {2, 0, 10, 5}, {2, 10 + gap, 30, 5}, {6, 10, 10 + gap, 10}}, []string{"0:30@2.00", "10:10@6.00"}},
+		{"a contour ends after more than contourGapFrames weak frames", 31, []salLine{{2, 0, 31, 5}, {2, 0, 10, 5}, {2, 11 + gap, 31, 5}, {6, 10, 11 + gap, 10}}, []string{"0:10@2.00", "10:11@6.00", "21:10@2.00"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			sal := newGrid[float64](c.frames, 8)
+			for _, l := range c.lines {
+				for i := l.from; i < l.to; i++ {
+					sal.row(i)[l.col] += l.sal
+				}
+			}
+			var got []string
+			for _, ct := range trackContours(sal) {
+				got = append(got, fmt.Sprintf("%d:%d@%.2f", ct.start, len(ct.pitch), ct.pitch[0]))
+			}
+			if !slices.Equal(got, c.want) {
+				t.Errorf("contours (start:frames@pitch) %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestMaskSubharmonicsKeepsAContourWithExactlyMaxSubOddShare(t *testing.T) {
+	const frames, nc, col = 10, 8, 3
+	sal, odd, logSal := newGrid[float64](frames, nc), newGrid[float64](frames, nc), newGrid[float64](frames, nc)
+	for i := range frames {
+		sal.row(i)[col], odd.row(i)[col] = 10, 10*maxSubOddShare
+	}
+	maskSubharmonics(logSal, sal, odd)
+	for i := range frames {
+		if got := logSal.row(i)[col]; got != 0 {
+			t.Fatalf("frame %d: log salience %g, want it unchanged (0): an odd share of exactly %g is no subharmonic", i, got, maxSubOddShare)
 		}
 	}
 }

@@ -117,3 +117,33 @@ func TestEqualLoudnessDependsOnlyOnTheBinFrequencyInHz(t *testing.T) {
 		}
 	}
 }
+
+func TestEqualLoudnessGivesTheResponseOfTheEssentiaFilter(t *testing.T) {
+	want := map[int]float64{50: 0.047043408551, 150: 0.300545492531, 1000: 0.384291355525, 3000: 0.829769848979, 10000: 0.166140717761, 20000: 0.00266591668152}
+	g := equalLoudness(882, 44100)
+	if len(g) != 441 {
+		t.Fatalf("%d gains for an FFT of 882 samples, want 441, one for each bin below the Nyquist frequency", len(g))
+	}
+	for hz, w := range want {
+		if got := g[hz/50]; math.Abs(got-w) > 1e-9 {
+			t.Errorf("gain %.12g at %d Hz, want %.12g, the scipy.signal.freqz response of the 44.1 kHz coefficients in Essentia src/algorithms/filters/equalloudness.cpp", got, hz, w)
+		}
+	}
+	if g := equalLoudness(8, 88200); g[2] != 0 {
+		t.Errorf("gain %g at exactly 22.05 kHz, want 0", g[2])
+	}
+}
+
+func TestAddPartialAddsAnOddPartialToOddAsToSal(t *testing.T) {
+	const lo, amp = 30, 2
+	sal, odd := make([]float64, 40), make([]float64, 40)
+	addPartial(sal, odd, lo, 60.5, amp)
+	for _, k := range []int{60, 61} {
+		if math.Abs(sal[k-lo]-amp/2) > 1e-12 || odd[k-lo] != sal[k-lo] {
+			t.Errorf("MIDI %d, half a semitone from the fundamental: sal %g, odd %g; want %g in both", k, sal[k-lo], odd[k-lo], amp/2.0)
+		}
+	}
+	if k := 48; sal[k-lo] == 0 || odd[k-lo] != 0 {
+		t.Errorf("MIDI %d, an octave below: sal %g, odd %g; want sal above 0 and odd 0 for partial 2", k, sal[k-lo], odd[k-lo])
+	}
+}
