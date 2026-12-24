@@ -328,6 +328,36 @@ func TestFromMIDITrackPast2To32TicksIsAnError(t *testing.T) {
 	}
 }
 
+func TestFromMIDITrackPast2To32TicksOnlyAtItsEndIsAnError(t *testing.T) {
+	const longestSMFDelta = 0x0FFFFFFF
+	var tr smf.Track
+	tr.Add(0, midi.NoteOn(0, 72, 100))
+	tr.Add(10, midi.NoteOff(0, 72))
+	for range 16 {
+		tr.Add(longestSMFDelta, smf.MetaText("x"))
+	}
+	tr.Close(100)
+	if notes, err := FromMIDI(bytes.NewReader(encodeSMF(t, 960, tr)), MIDIOptions{Track: -1, Channel: -1}); err == nil {
+		t.Errorf("FromMIDI = %s, no error; want an error: the end-of-track event is past 2^32 ticks", short(notes))
+	}
+}
+
+func TestFromMIDITrackPast2To32TicksWithNoEndEventIsAnError(t *testing.T) {
+	const longestSMFDelta = 0x0FFFFFFF
+	var tr smf.Track
+	tr.Add(0, midi.NoteOn(0, 72, 100))
+	tr.Add(10, midi.NoteOff(0, 72))
+	for range 17 {
+		tr.Add(longestSMFDelta, smf.MetaText("x"))
+	}
+	tr.Close(0)
+	const endOfTrack = "\x00\xff\x2f\x00"
+	b, found := bytes.CutSuffix(encodeSMF(t, 960, tr), []byte(endOfTrack))
+	if notes, err := FromMIDI(bytes.NewReader(b), MIDIOptions{Track: -1, Channel: -1}); !found || err == nil {
+		t.Errorf("FromMIDI = %s, no error (end event cut: %v); want an error: an event is past 2^32 ticks", short(notes), found)
+	}
+}
+
 func TestFromMIDITempoWithNoDataIsAnError(t *testing.T) {
 	var tr smf.Track
 	tr.Add(0, midi.NoteOn(0, 72, 100))
