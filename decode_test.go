@@ -357,3 +357,36 @@ func TestDecodeMP3MixedBlockAt8kHzDecodes(t *testing.T) {
 		t.Fatalf("%d samples at %d Hz, %v; want %d samples at 8000 Hz: go-mp3 before v0.5.0 panics on this frame", len(s), rate, err, frames*samplesPerMPEG2Frame)
 	}
 }
+
+func TestDecodeStereoMP3AllocatesNoSlicePerFrame(t *testing.T) {
+	const rate = 44100
+	s := synth(refNotes(t), rate, true)
+	allocs := map[int]float64{}
+	for _, channels := range []int{1, 2} {
+		e, err := mp3.NewEncoder(mp3.EncoderConfig{SampleRate: rate, Channels: channels})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var b []byte
+		for i := 0; i < len(s); i += mp3.FrameSize {
+			frame := [][]float32{s[i:min(len(s), i+mp3.FrameSize)]}
+			if channels == 2 {
+				frame = append(frame, frame[0])
+			}
+			if b, err = e.EncodeFrame(b, frame); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if b, err = e.EncodeFrame(b, nil); err != nil {
+			t.Fatal(err)
+		}
+		allocs[channels] = testing.AllocsPerRun(3, func() {
+			if _, _, err := Decode(b); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	if allocs[2] > 3*allocs[1] {
+		t.Errorf("Decode made %v allocations for stereo and %v for mono; want at most 3 times as many: stereo frames go straight to the mono output", allocs[2], allocs[1])
+	}
+}

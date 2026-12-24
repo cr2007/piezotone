@@ -103,7 +103,7 @@ func decodeMP3(b []byte) (out []float32, rate int, err error) {
 			}
 		}
 		// Step 2.4: Add the samples and check the length limit.
-		out = append(out, mono(pcm[:n*info.Channels], info.Channels)...)
+		out = appendMono(out, pcm[:n*info.Channels], info.Channels)
 		if tooLong(len(out), rate) {
 			return nil, 0, errTooLong
 		}
@@ -207,7 +207,7 @@ func decodeOgg(b []byte) (s []float32, rate int, err error) {
 	s = withRoomFor(r.Length(), rate)
 	for {
 		n, err := r.Read(buf)
-		s = append(s, mono(buf[:n], channels)...)
+		s = appendMono(s, buf[:n], channels)
 		switch {
 		case tooLong(len(s), rate):
 			return nil, 0, errTooLong

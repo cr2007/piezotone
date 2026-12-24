@@ -175,20 +175,3 @@ func appendMono(out, s []float32, channels int) []float32 {
 	}
 	return out
 }
-
-// mono returns the mean of the channels of each frame of the interleaved
-// samples s. For one channel it returns s.
-func mono(s []float32, channels int) []float32 {
-	if channels == 1 {
-		return s
-	}
-	out := make([]float32, len(s)/channels)
-	for i := range out {
-		var sum float32
-		for _, v := range s[i*channels : (i+1)*channels] {
-			sum += v
-		}
-		out[i] = sum / float32(channels)
-	}
-	return out
-}
