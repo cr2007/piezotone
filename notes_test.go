@@ -409,3 +409,65 @@ func TestDropNoiseNotes(t *testing.T) {
 		})
 	}
 }
+
+func TestJoinABA(t *testing.T) {
+	onsetAt := func(frames ...int) []bool {
+		o := make([]bool, 100)
+		for _, f := range frames {
+			o[f] = true
+		}
+		return o
+	}
+	for _, c := range []struct {
+		name   string
+		steps  []step
+		onsets []bool
+		want   []step
+	}{
+		{"a step of exactly vibratoMS joins", []step{{60, 200}, {61, vibratoMS}, {60, 200}}, onsetAt(), []step{{60, 400 + vibratoMS}}},
+		{"a step that ends at an onset stays", []step{{60, 200}, {61, 80}, {60, 200}}, onsetAt(28), []step{{60, 200}, {61, 80}, {60, 200}}},
+		{"the onset check counts the frames of the steps before", []step{{62, 200}, {60, 200}, {61, 80}, {60, 200}}, onsetAt(40), []step{{62, 200}, {60, 200}, {61, 80}, {60, 200}}},
+		{"the onset check counts the frames of a join", []step{{60, 200}, {61, 80}, {60, 200}, {61, 80}, {60, 200}}, onsetAt(48), []step{{60, 480}, {61, 80}, {60, 200}}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := joinABA(slices.Clone(c.steps), c.onsets); !slices.Equal(got, c.want) {
+				t.Errorf("joinABA(%v) = %v, want %v", c.steps, got, c.want)
+			}
+		})
+	}
+}
+
+func TestHoldNotes(t *testing.T) {
+	onsets := make([]bool, 100)
+	onsets[40] = true
+	for _, c := range []struct {
+		name  string
+		steps []step
+		want  []step
+	}{
+		{"a step of exactly vibratoMS stays", []step{{60, 300}, {61, vibratoMS}}, []step{{60, 300}, {61, vibratoMS}}},
+		{"the onset check counts the frames of the steps before", []step{{62, 200}, {60, 200}, {61, 50}}, []step{{62, 200}, {60, 200}, {61, 50}}},
+		{"the note takes the pitch that holds most of its time", []step{{60, 100}, {61, 90}, {61, 90}}, []step{{61, 280}}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := holdNotes(slices.Clone(c.steps), onsets); !slices.Equal(got, c.want) {
+				t.Errorf("holdNotes(%v) = %v, want %v", c.steps, got, c.want)
+			}
+		})
+	}
+}
+
+func TestWeightedMedianTakesTheLowerKeyAtAnEvenSplit(t *testing.T) {
+	for _, c := range []struct {
+		w    map[int]int
+		want int
+	}{
+		{map[int]int{59: 1, 60: 1, 61: 1}, 60},
+		{map[int]int{60: 1, 61: 1}, 60},
+		{map[int]int{60: 100, 61: 180}, 61},
+	} {
+		if got := weightedMedian(c.w); got != c.want {
+			t.Errorf("weightedMedian(%v) = %d, want %d", c.w, got, c.want)
+		}
+	}
+}
