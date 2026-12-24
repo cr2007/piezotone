@@ -127,9 +127,6 @@ func newGrid[T float32 | float64](rows, cols int) grid[T] {
 // row returns row i of g. It shares the memory of g.
 func (g grid[T]) row(i int) []T { return g.v[i*g.cols : (i+1)*g.cols] }
 
-// sub returns rows a to b-1 of g as a grid that shares the memory of g.
-func (g grid[T]) sub(a, b int) grid[T] { return grid[T]{g.v[a*g.cols : b*g.cols], b - a, g.cols} }
-
 // windowed fills frame with the samples from start on, times win. A
 // sample outside the audio counts as 0.
 func windowed(frame []float64, samples []float32, start int, win []float64) {
