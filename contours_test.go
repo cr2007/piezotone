@@ -78,6 +78,9 @@ func TestTrackContours(t *testing.T) {
 		{"the spread of all strong peaks keeps a frequent lower line", 30, []salLine{{1, 0, 10, 10}, {5, 10, 30, 7}}, []string{"0:10@1.00", "10:20@5.00"}},
 		{"a contour grows back from its top to frame 0", 15, []salLine{{2, 0, 15, 10}, {2, 7, 8, 1}}, []string{"0:15@2.00"}},
 		{"a contour bridges contourGapFrames frames of weak peaks", 30, []salLine{{2, 0, 30, 5}, {2, 0, 10, 5}, {2, 10 + gap, 30, 5}, {6, 10, 10 + gap, 10}}, []string{"0:30@2.00", "10:10@6.00"}},
+		{"a contour follows a glide by the pitch of its last peak", 15, []salLine{{2, 0, 1, 10}, {2, 1, 10, 9}, {3, 5, 10, 8}, {3, 10, 15, 9}}, []string{"0:15@2.00"}},
+		{"the first peak of a contour is used", 16, []salLine{{3, 0, 1, 10}, {2, 1, 16, 9}, {3, 1, 16, 8}, {4, 1, 16, 9}, {5, 1, 16, 2}}, []string{"0:16@3.00", "1:15@3.62"}},
+		{"of two equally near peaks a contour takes the lower one", 13, []salLine{{3, 0, 1, 10}, {2, 1, 13, 9}, {3, 1, 13, 8}, {4, 1, 13, 9}}, []string{"0:13@3.00", "1:12@3.60"}},
 		{"a contour ends after more than contourGapFrames weak frames", 31, []salLine{{2, 0, 31, 5}, {2, 0, 10, 5}, {2, 11 + gap, 31, 5}, {6, 10, 11 + gap, 10}}, []string{"0:10@2.00", "10:11@6.00", "21:10@2.00"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
