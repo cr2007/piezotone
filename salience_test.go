@@ -147,3 +147,11 @@ func TestAddPartialAddsAnOddPartialToOddAsToSal(t *testing.T) {
 		t.Errorf("MIDI %d, an octave below: sal %g, odd %g; want sal above 0 and odd 0 for partial 2", k, sal[k-lo], odd[k-lo])
 	}
 }
+
+func TestPartialSemitonesGivesTheBitsOfTheLog2Expression(t *testing.T) {
+	for h := 1; h <= partials; h++ {
+		if got, want := partialSemitones[h-1], 12*math.Log2(float64(h)); math.Float64bits(got) != math.Float64bits(want) {
+			t.Errorf("partial %d: %v semitones above the fundamental, want %v, the bits of 12*math.Log2(%d)", h, got, want, h)
+		}
+	}
+}

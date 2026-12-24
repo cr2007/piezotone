@@ -153,6 +153,15 @@ func parabolicPeak(a, b, c float64) (offset, logAmp float64) {
 	return offset, b - 0.25*(a-c)*offset
 }
 
+// partialSemitones holds 12*log2(h) for partial h from 1 to partials:
+// the semitones from a fundamental up to its partial h.
+var partialSemitones = func() (s [partials]float64) {
+	for h := range s {
+		s[h] = 12 * math.Log2(float64(h+1))
+	}
+	return s
+}()
+
 // addPartial adds a partial at pitch (in MIDI, with a fraction) and of
 // amplitude amp to the salience in sal of each semitone from lo that it
 // can be partial h of, for h from 1 to partials. It adds
@@ -161,7 +170,7 @@ func parabolicPeak(a, b, c float64) (offset, logAmp float64) {
 func addPartial(sal, odd []float64, lo int, pitch, amp float64) {
 	w := 1.0
 	for h := 1; h <= partials; h++ {
-		f0 := pitch - 12*math.Log2(float64(h))
+		f0 := pitch - partialSemitones[h-1]
 		for k := int(math.Floor(f0)); k <= int(math.Ceil(f0)); k++ {
 			inRange := k >= lo && k < lo+len(sal)
 			if dist := math.Abs(f0 - float64(k)); inRange && dist < 1 {
