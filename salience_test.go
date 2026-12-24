@@ -76,7 +76,7 @@ func TestViterbiFindsAPathAsGoodAsTheQuadraticSearch(t *testing.T) {
 		for i := range g.v {
 			g.v[i] = -float64(r.IntN(levels)) / 8
 		}
-		got, want := viterbi(g), viterbiQuadratic(g)
+		got, want := viterbi(g.rows, g.cols, func(t int, row []float64) { copy(row, g.row(t)) }), viterbiQuadratic(g)
 		if d := math.Abs(pathScore(g, got) - pathScore(g, want)); d > 1e-9 {
 			t.Fatalf("trial %d: path score %g, the quadratic search %g", trial, pathScore(g, got), pathScore(g, want))
 		}

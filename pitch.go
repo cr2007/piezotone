@@ -77,7 +77,7 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 	nc := hi - lo + 1
 	win := hann(size)
 	noNotes := &NoNotesError{Seconds: float64(len(samples)) / float64(rate), Frames: n, Voicing: o.Voicing}
-	logSal, sal, odd := newGrid[float64](n, nc), newGrid[float64](n, nc), newGrid[float64](n, nc)
+	sal, odd, frameBest := newGrid[float64](n, nc), newGrid[float64](n, nc), make([]float64, n)
 	voiced := make([]bool, n)
 	var mu sync.Mutex
 	plan, gain := newMagFFT(size), equalLoudness(size, rate)
@@ -99,17 +99,13 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 				if noPartialInRange {
 					continue
 				}
-				// Step 5.2: Keep the log salience of a voiced frame.
+				// Step 5.2: Keep the best salience of a voiced frame.
 				bestContrast = max(bestContrast, contrast)
 				if contrast < o.Voicing {
 					continue
 				}
 				framesVoiced++
-				voiced[i] = true
-				row := logSal.row(i)
-				for c, s := range sal.row(i) {
-					row[c] = math.Log(s/best + 1e-6)
-				}
+				voiced[i], frameBest[i] = true, best
 			}
 			// Step 5.3: Add the counts of the block to the error.
 			mu.Lock()
@@ -120,10 +116,13 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 	})
 
 	// Step 6: Mask subharmonics, then find the best path per voiced run.
-	maskSubharmonics(logSal, sal, odd)
+	mask := maskSubharmonics(sal, odd)
 	midiPerFrame := slices.Repeat([]int{Rest}, n)
 	for _, run := range voicedRuns(voiced) {
-		for k, c := range viterbi(logSal.sub(run[0], run[1])) {
+		logSal := func(t int, row []float64) {
+			logSalienceRow(row, sal.row(run[0]+t), frameBest[run[0]+t], mask, (run[0]+t)*nc)
+		}
+		for k, c := range viterbi(run[1]-run[0], nc, logSal) {
 			midiPerFrame[run[0]+k] = lo + c
 		}
 	}

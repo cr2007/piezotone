@@ -934,7 +934,7 @@ theorem splitAndCut_split (n : Int) (h : 0 < n) :
 
 The model uses exact integer scores. Go uses `float64` scores, so a rounding error can change a
 comparison in Go. Column `c` and time `t` are natural numbers; `n` is the number of columns
-(`nc`) and `T` is the last time (`frames.rows - 1`). `e t c` is `frames.row(t)[c]`. -/
+(`nc`) and `T` is the last time (`rows - 1`). `e t c` is `row[c]` after `values(t, row)`. -/
 
 /-- Models the current Go code.
 `jumpCostPerSemitone*math.Abs(float64(c-p))` in `viterbi` (`salience.go`), with an integer `k`. -/

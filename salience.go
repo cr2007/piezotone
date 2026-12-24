@@ -95,21 +95,21 @@ func voicedRuns(voiced []bool) [][2]int {
 	return runs
 }
 
-// viterbi returns the column of each row of frames on the path with the
-// largest sum of values, less jumpCostPerSemitone per column of change.
-// It takes O(rows*cols) time: a sweep from each side finds the best
-// previous column.
-func viterbi(frames grid[float64]) []int {
+// viterbi returns the column of each of rows rows of nc values on the
+// path with the largest sum of values, less jumpCostPerSemitone per
+// column of change. values puts the values of row t into its row. It
+// takes O(rows*nc) time: a sweep from each side finds the best previous
+// column.
+func viterbi(rows, nc int, values func(t int, row []float64)) []int {
 	// Step 1: Start from the values of the first row.
-	nc := frames.cols
-	score := slices.Clone(frames.row(0))
-	next := make([]float64, nc)
+	score, next, row := make([]float64, nc), make([]float64, nc), make([]float64, nc)
+	values(0, score)
 	left, right := make([]int, nc), make([]int, nc)
-	bestPrev := make([]uint8, frames.rows*nc)
+	bestPrev := make([]uint8, rows*nc)
 	jump := func(c, p int) float64 { return score[p] - jumpCostPerSemitone*math.Abs(float64(c-p)) }
 	// Step 2: For each later row, find the best previous column of each column.
-	for t := 1; t < frames.rows; t++ {
-		row := frames.row(t)
+	for t := 1; t < rows; t++ {
+		values(t, row)
 		// Step 2.1: Sweep up for the best previous column at or below c.
 		for c := range nc {
 			left[c] = c
@@ -135,9 +135,9 @@ func viterbi(frames grid[float64]) []int {
 		score, next = next, score
 	}
 	// Step 3: Follow the back pointers from the best last column.
-	path := make([]int, frames.rows)
+	path := make([]int, rows)
 	path[len(path)-1] = slices.Index(score, slices.Max(score))
-	for t := frames.rows - 1; t > 0; t-- {
+	for t := rows - 1; t > 0; t-- {
 		path[t-1] = int(bestPrev[t*nc+path[t]])
 	}
 	return path

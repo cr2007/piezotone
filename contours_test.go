@@ -3,6 +3,7 @@ package piezotone
 import (
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"slices"
 	"testing"
 )
@@ -40,18 +41,18 @@ func TestOddShareMarksTheOctaveBelowATone(t *testing.T) {
 
 func TestMaskSubharmonicsFloorsOnlyContoursWithNoOddPartials(t *testing.T) {
 	const frames, nc, sub, real = 30, 40, 10, 22
-	sal, odd, logSal := newGrid[float64](frames, nc), newGrid[float64](frames, nc), newGrid[float64](frames, nc)
+	sal, odd := newGrid[float64](frames, nc), newGrid[float64](frames, nc)
 	for i := range frames {
 		sal.row(i)[sub], sal.row(i)[real] = 1, 1
 		odd.row(i)[real] = 0.6
 	}
-	maskSubharmonics(logSal, sal, odd)
+	mask := maskSubharmonics(sal, odd)
 	for i := range frames {
-		if got := logSal.row(i)[sub]; got != math.Log(1e-6) {
-			t.Fatalf("frame %d: log salience %g on the contour with no odd partials, want the floor %g", i, got, math.Log(1e-6))
+		if !isMasked(mask, i*nc+sub) {
+			t.Fatalf("frame %d: the contour with no odd partials is not masked", i)
 		}
-		if got := logSal.row(i)[real]; got != 0 {
-			t.Fatalf("frame %d: log salience %g on the contour with odd partials, want it unchanged (0)", i, got)
+		if isMasked(mask, i*nc+real) {
+			t.Fatalf("frame %d: the contour with odd partials is masked", i)
 		}
 	}
 }
@@ -103,14 +104,68 @@ func TestTrackContours(t *testing.T) {
 
 func TestMaskSubharmonicsKeepsAContourWithExactlyMaxSubOddShare(t *testing.T) {
 	const frames, nc, col = 10, 8, 3
-	sal, odd, logSal := newGrid[float64](frames, nc), newGrid[float64](frames, nc), newGrid[float64](frames, nc)
+	sal, odd := newGrid[float64](frames, nc), newGrid[float64](frames, nc)
 	for i := range frames {
 		sal.row(i)[col], odd.row(i)[col] = 10, 10*maxSubOddShare
 	}
-	maskSubharmonics(logSal, sal, odd)
+	mask := maskSubharmonics(sal, odd)
 	for i := range frames {
-		if got := logSal.row(i)[col]; got != 0 {
-			t.Fatalf("frame %d: log salience %g, want it unchanged (0): an odd share of exactly %g is no subharmonic", i, got, maxSubOddShare)
+		if isMasked(mask, i*nc+col) {
+			t.Fatalf("frame %d: masked, want it kept: an odd share of exactly %g is no subharmonic", i, maxSubOddShare)
 		}
+	}
+}
+
+// maskSubharmonicsGrid is maskSubharmonics before the mask bitset: it
+// sets the cells of logSal to the floor. It is the reference.
+func maskSubharmonicsGrid(logSal, sal, odd grid[float64]) {
+	floor := math.Log(1e-6)
+	for _, c := range trackContours(sal) {
+		if oddShare(sal, odd, c) >= maxSubOddShare {
+			continue
+		}
+		for k, p := range c.pitch {
+			row := logSal.row(c.start + k)
+			for col := max(0, int(math.Floor(p))); col <= min(len(row)-1, int(math.Ceil(p))); col++ {
+				row[col] = floor
+			}
+		}
+	}
+}
+
+func TestLogSalienceRowGivesTheBitsOfTheMaskedLogSalienceGrid(t *testing.T) {
+	r := rand.New(rand.NewPCG(3, 4))
+	floored := 0
+	for trial := range 300 {
+		frames, nc := 20+r.IntN(60), 1+r.IntN(72)
+		sal, odd, logSal := newGrid[float64](frames, nc), newGrid[float64](frames, nc), newGrid[float64](frames, nc)
+		best := make([]float64, frames)
+		for i := range frames {
+			for c := range nc {
+				s := (math.Floor(r.Float64()*4) + r.Float64()) / 4
+				sal.row(i)[c], odd.row(i)[c] = s, s*r.Float64()*0.7
+				best[i] = max(best[i], s)
+			}
+			for c, s := range sal.row(i) {
+				logSal.row(i)[c] = math.Log(s/best[i] + 1e-6)
+			}
+		}
+		maskSubharmonicsGrid(logSal, sal, odd)
+		mask := maskSubharmonics(sal, odd)
+		row := make([]float64, nc)
+		for i := range frames {
+			logSalienceRow(row, sal.row(i), best[i], mask, i*nc)
+			for c, want := range logSal.row(i) {
+				if math.Float64bits(row[c]) != math.Float64bits(want) {
+					t.Fatalf("trial %d, frame %d, column %d: log salience %v, want %v from the masked grid", trial, i, c, row[c], want)
+				}
+				if isMasked(mask, i*nc+c) {
+					floored++
+				}
+			}
+		}
+	}
+	if floored == 0 {
+		t.Fatal("no cell is masked: the test checks only the log")
 	}
 }

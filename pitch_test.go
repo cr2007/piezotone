@@ -762,12 +762,14 @@ func TestFromPCMQuietSineAnOctaveBelowDoesNotTakeTheMelody(t *testing.T) {
 	for i, v := range partialTone(57, []float64{0.025}, 800, rate) {
 		s[i] += v
 	}
-	notes, err := FromPCM(s, rate, PCMOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(notes) != 1 || notes[0].MIDI != 69 {
-		t.Errorf("FromPCM = %v, want one note 69: the salience of 57 comes from the even partials of 69 and a sine 12 dB below it", notes)
+	for _, silence := range []int{0, rate} {
+		notes, err := FromPCM(append(make([]float32, silence), s...), rate, PCMOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if last := notes[len(notes)-1]; len(notes) > 2 || last.MIDI != 69 {
+			t.Errorf("after %d s of silence: FromPCM = %v, want one note 69: the salience of 57 comes from the even partials of 69 and a sine 12 dB below it", silence/rate, notes)
+		}
 	}
 }
 

@@ -34,22 +34,45 @@ type pitchContour struct {
 	pitch []float64 // semitones from the lowest pitch, with a fraction
 }
 
-// maskSubharmonics sets the log salience logSal to its floor on each
-// contour of the salience grid sal that gets less than maxSubOddShare of
-// its salience from odd partials (grid odd), so that [viterbi] does not
-// follow a subharmonic of the melody.
-func maskSubharmonics(logSal, sal, odd grid[float64]) {
-	floor := math.Log(1e-6)
+// maskSubharmonics returns a bitset with one bit per cell of the salience
+// grid sal (bit i*cols+c for frame i, column c). It sets the bits on each
+// contour that gets less than maxSubOddShare of its salience from odd
+// partials (grid odd), so that [viterbi] does not follow a subharmonic of
+// the melody.
+func maskSubharmonics(sal, odd grid[float64]) []uint64 {
+	mask := make([]uint64, (len(sal.v)+63)/64)
 	for _, c := range trackContours(sal) {
 		if oddShare(sal, odd, c) >= maxSubOddShare {
 			continue
 		}
 		for k, p := range c.pitch {
-			row := logSal.row(c.start + k)
-			for col := max(0, int(math.Floor(p))); col <= min(len(row)-1, int(math.Ceil(p))); col++ {
-				row[col] = floor
+			base := (c.start + k) * sal.cols
+			for col := max(0, int(math.Floor(p))); col <= min(sal.cols-1, int(math.Ceil(p))); col++ {
+				mask[uint(base+col)/64] |= 1 << (uint(base+col) % 64)
 			}
 		}
+	}
+	return mask
+}
+
+// isMasked reports whether bit i of mask is set.
+func isMasked(mask []uint64, i int) bool { return mask[uint(i)/64]>>(uint(i)%64)&1 == 1 }
+
+// logSalFloor is the log salience of a masked cell: log(1e-6), the log
+// salience of a salience of 0.
+var logSalFloor = math.Log(1e-6)
+
+// logSalienceRow puts into row the log salience log(s/best + 1e-6) of
+// each value s of the salience row sal, or logSalFloor where bit base+c
+// of mask is set.
+func logSalienceRow(row, sal []float64, best float64, mask []uint64, base int) {
+	row = row[:len(sal)]
+	for c, s := range sal {
+		if isMasked(mask, base+c) {
+			row[c] = logSalFloor
+			continue
+		}
+		row[c] = math.Log(s/best + 1e-6)
 	}
 }
 
