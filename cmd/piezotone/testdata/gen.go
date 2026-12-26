@@ -17,6 +17,8 @@ import (
 	"gitlab.com/gomidi/midi/v2/smf"
 )
 
+// main writes song.mid and tune.wav to testdata/in, and the MP3, FLAC and
+// Ogg Vorbis copies of tune.wav with ffmpeg.
 func main() {
 	if err := os.MkdirAll("testdata/in", 0o755); err != nil {
 		log.Fatal(err)
@@ -35,13 +37,17 @@ func main() {
 	}
 }
 
+// write writes b to the file name and stops the program on an error.
 func write(name string, b []byte) {
 	if err := os.WriteFile(name, b, 0o644); err != nil {
 		log.Fatal(err)
 	}
 }
 
+// song returns a MIDI file of four tracks: two tempos, chords with more
+// notes than the tune, the tune, and drums with the most notes.
 func song() []byte {
+	// Step 1: Make the tempo, chord and drum tracks.
 	var tempo, chordsWithMoreNotesThanTheTune, drumsWithTheMostNotes smf.Track
 	tempo.Add(0, smf.MetaTempo(100))
 	tempo.Add(7680, smf.MetaTempo(140))
@@ -60,6 +66,7 @@ func song() []byte {
 		drumsWithTheMostNotes.Add(240, midi.NoteOff(9, 36))
 	}
 	drumsWithTheMostNotes.Close(0)
+	// Step 2: Write the tempo and chord tracks, and set the count to 4.
 	s := smf.New()
 	s.TimeFormat = smf.MetricTicks(480)
 	for _, tr := range []smf.Track{tempo, chordsWithMoreNotesThanTheTune} {
@@ -74,6 +81,7 @@ func song() []byte {
 	head := b.Bytes()
 	const trackCountOffset, tempoChordsTuneDrums = 10, 4
 	binary.BigEndian.PutUint16(head[trackCountOffset:], tempoChordsTuneDrums)
+	// Step 3: Append the tune and the drum track.
 	var dr bytes.Buffer
 	d := smf.New()
 	d.TimeFormat = smf.MetricTicks(480)
@@ -88,7 +96,11 @@ func song() []byte {
 	return append(append(head, unnamedTuneWithRunningStatusAfterLyrics()...), drumChunk...)
 }
 
+// unnamedTuneWithRunningStatusAfterLyrics returns the MTrk chunk of the
+// tune. It has no track name, and its notes use running status, also after
+// a lyric meta event.
 func unnamedTuneWithRunningStatusAfterLyrics() []byte {
+	// Step 1: Write each event after its delta time as a VLQ.
 	var t []byte
 	ev := func(delta uint32, b ...byte) {
 		var v []byte
@@ -101,6 +113,7 @@ func unnamedTuneWithRunningStatusAfterLyrics() []byte {
 	const noteOnCh0, quarter, eighth = 0x90, 480, 240
 	on := func(delta uint32, key byte) { ev(delta, key, 100) }
 	off := func(delta uint32, key byte) { ev(delta, key, 0) }
+	// Step 2: Play the tune twice, with status bytes left out.
 	for range 2 {
 		ev(0, noteOnCh0, c5, 100)
 		ev(0, 0xFF, 0x05, 1, 'a')
@@ -126,11 +139,15 @@ func unnamedTuneWithRunningStatusAfterLyrics() []byte {
 		on(0, b4)
 		off(quarter, b4)
 	}
+	// Step 3: End the track and add the chunk header.
 	ev(0, 0xFF, 0x2F, 0)
 	return append(binary.BigEndian.AppendUint32([]byte("MTrk"), uint32(len(t))), t...)
 }
 
+// tune returns a 16 kHz mono 16-bit WAV of the melody with harmonics, over a
+// quieter C3 and G3 and with two noise hits at 1.6 s and 1.9 s.
 func tune() []byte {
+	// Step 1: Play the melody with an attack and a release.
 	const rate = 16000
 	type tone struct {
 		midi float64
@@ -154,6 +171,7 @@ func tune() []byte {
 			s = append(s, v)
 		}
 	}
+	// Step 2: Add the low chord and the two noise hits.
 	seed := uint32(1)
 	for i := range s {
 		t := float64(i) / rate
@@ -166,6 +184,7 @@ func tune() []byte {
 			}
 		}
 	}
+	// Step 3: Write the WAV header and the samples.
 	var b bytes.Buffer
 	le := binary.LittleEndian
 	b.WriteString("RIFF")
