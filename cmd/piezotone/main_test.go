@@ -14,11 +14,15 @@ import (
 	"gitlab.com/gomidi/midi/v2/smf"
 )
 
+// songFile returns the path of a MIDI file that plays A2, B2 and C#3 for
+// 250 ms each.
 func songFile(t *testing.T) string {
 	t.Helper()
 	return midiFile(t, []uint8{45, 47, 49}, 240)
 }
 
+// midiFile returns the path of a new MIDI file that plays keys one after the
+// other, each for ticks at 480 ticks per quarter note and 120 BPM.
 func midiFile(t *testing.T, keys []uint8, ticks uint32) string {
 	t.Helper()
 	var tr smf.Track
@@ -74,18 +78,24 @@ func TestRunMIDIFormatWritesNotesThatReadBack(t *testing.T) {
 
 func TestRunRefusesBadArgumentsAndFiles(t *testing.T) {
 	bad := filepath.Join(t.TempDir(), "x.txt")
-	os.WriteFile(bad, []byte("not audio"), 0o600)
-	for _, args := range [][]string{{}, {"a", "b"}, {bad}, {"/no/such/file"}, {"-format", "wav", bad}} {
-		if err := run(args, new(bytes.Buffer), new(bytes.Buffer)); err == nil {
-			t.Errorf("run(%q): no error", args)
-		}
+	if err := os.WriteFile(bad, []byte("not audio"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestRunRefusesAFileThatIsNotRegular(t *testing.T) {
-	err := run([]string{os.DevNull}, new(bytes.Buffer), new(bytes.Buffer))
-	if err == nil || !strings.Contains(err.Error(), "not a regular file") {
-		t.Errorf("run(%q) gave %v; want a refusal before the read, so that a FIFO or /dev/zero cannot fill the memory", os.DevNull, err)
+	for _, c := range []struct {
+		rule string
+		args []string
+		want string
+	}{
+		{"no FILE", nil, "give one FILE"},
+		{"two FILEs", []string{"a", "b"}, "give one FILE"},
+		{"a file that is not MIDI or audio", []string{bad}, "unknown file format"},
+		{"a missing file", []string{"/no/such/file"}, "/no/such/file"},
+		{"an unknown -format", []string{"-format", "wav", bad}, "unknown format"},
+		{"a device, refused before the read so that /dev/zero cannot fill the memory", []string{os.DevNull}, "not a regular file"},
+	} {
+		if err := run(c.args, new(bytes.Buffer), new(bytes.Buffer)); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: run(%q) gave %v, want an error with %q", c.rule, c.args, err, c.want)
+		}
 	}
 }
 
