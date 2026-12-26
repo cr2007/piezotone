@@ -105,24 +105,6 @@ func TestReadWAVMixesEachBitDepthToMono(t *testing.T) {
 	}
 }
 
-func TestReadWAVRefusesBadFiles(t *testing.T) {
-	good := writeWAV([]float32{0.1, 0.2}, 44100, 1, 16, waveFormatPCM, false)
-	adpcm := bytes.Clone(good)
-	const formatTagOffset, waveFormatADPCM = 20, 2
-	adpcm[formatTagOffset] = waveFormatADPCM
-	for name, b := range map[string][]byte{
-		"not RIFF":        []byte("RIFX0000WAVE"),
-		"short":           good[:10],
-		"no data chunk":   good[:36],
-		"ADPCM":           adpcm,
-		"data before fmt": append([]byte("RIFF\x00\x00\x00\x00WAVEdata\x02\x00\x00\x00\x00\x00"), good[12:]...),
-	} {
-		if _, _, err := ReadWAV(bytes.NewReader(b)); err == nil {
-			t.Errorf("%s: no error", name)
-		}
-	}
-}
-
 func TestReadWAVRefusesAFormatBeforeItReadsTheData(t *testing.T) {
 	const formatTagOffset, bitsOffset, minutes = 20, 34, 16
 	for _, c := range []struct{ format, bits byte }{{waveFormatPCM, 12}, {waveFormatPCM, 64}, {waveFormatFloat, 16}, {2, 16}} {
@@ -140,20 +122,26 @@ func TestReadWAVRefusesAFormatBeforeItReadsTheData(t *testing.T) {
 func TestReadWAVAcceptsOnlyValidHeaders(t *testing.T) {
 	pcm16 := wavChunk("data", []byte{0x00, 0x40, 0x00, 0x80})
 	halfAndMinusOne := []float32{0.5, -1}
+	good := riffFile("RIFF", "WAVE", wavFmt(waveFormatPCM, 1, 8000, 16), pcm16)
 	float64Data := wavChunk("data", binary.LittleEndian.AppendUint64(binary.LittleEndian.AppendUint64(nil, math.Float64bits(0.25)), math.Float64bits(-0.5)))
-	const cbSize, validBits, noChannelMask, subformatPCM = "\x16\x00", "\x10\x00", "\x00\x00\x00\x00", "\x01\x00"
+	const waveFormatADPCM, subformatTagEnd = 2, 10
 	for _, c := range []struct {
 		name string
 		file []byte
 		want []float32
 	}{
+		{"16-bit PCM", good, halfAndMinusOne},
+		{"file cut inside the RIFF header", good[:10], nil},
+		{"file cut after the fmt chunk has no data chunk", good[:36], nil},
 		{"RIFX is not RIFF", riffFile("RIFX", "WAVE", wavFmt(waveFormatPCM, 1, 8000, 16), pcm16), nil},
 		{"AVI is not WAVE", riffFile("RIFF", "AVI ", wavFmt(waveFormatPCM, 1, 8000, 16), pcm16), nil},
+		{"data chunk before the fmt chunk", slices.Concat(good[:12], pcm16, good[12:]), nil},
 		{"fmt chunk of 8 bytes", riffFile("RIFF", "WAVE", wavFmt(waveFormatPCM, 1, 8000, 16)[:8], pcm16), nil},
 		{"fmt chunk of 17 bytes has a pad byte", riffFile("RIFF", "WAVE", wavFmt(waveFormatPCM, 1, 8000, 16, 0), pcm16), halfAndMinusOne},
 		{"extensible fmt chunk with no subformat", riffFile("RIFF", "WAVE", wavFmt(waveFormatExtensible, 1, 8000, 16, 0, 0), pcm16), nil},
-		{"extensible fmt chunk that ends after the subformat tag", riffFile("RIFF", "WAVE", wavFmt(waveFormatExtensible, 1, 8000, 16, []byte(cbSize+validBits+noChannelMask+subformatPCM)...), pcm16), halfAndMinusOne},
+		{"extensible fmt chunk that ends after the subformat tag", riffFile("RIFF", "WAVE", wavFmt(waveFormatExtensible, 1, 8000, 16, extensibleTail(16, waveFormatPCM)[:subformatTagEnd]...), pcm16), halfAndMinusOne},
 		{"sample rate 0", riffFile("RIFF", "WAVE", wavFmt(waveFormatPCM, 1, 0, 16), pcm16), nil},
+		{"ADPCM", riffFile("RIFF", "WAVE", wavFmt(waveFormatADPCM, 1, 8000, 16), pcm16), nil},
 		{"12-bit PCM", riffFile("RIFF", "WAVE", wavFmt(waveFormatPCM, 1, 8000, 12), pcm16), nil},
 		{"64-bit float", riffFile("RIFF", "WAVE", wavFmt(waveFormatFloat, 1, 8000, 64), float64Data), []float32{0.25, -0.5}},
 	} {
