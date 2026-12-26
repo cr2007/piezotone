@@ -83,8 +83,8 @@ the notes against the MIDI melody with [mir_eval](https://github.com/mir-evaluat
 
 | Mix | Note F-measure | Pitch correct (frames) |
 |-----|----------------|------------------------|
-| Lead clearly on top | 0.75 | 81% |
-| Lead as loud as the backing | 0.38 | 41% |
+| Lead clearly on top | 0.83 | 94% |
+| Lead as loud as the backing | 0.52 | 59% |
 
 A blind listening test used a phone ringtone with a sung lead, harmony and sparse drums. The
 listener rated the output 76 of 100 without `-drums` and 89 with it. For a song with a steady
@@ -117,7 +117,7 @@ Each note is a whole semitone. The OpenDisplay buzzer can play quarter tones, bu
 not write them.
 
 Audio can be at most 30 min long. Above 48 kHz, the limit is 30 min of 48 kHz samples (86.4
-million): 15 min at 96 kHz. The memory grows with the samples: about 50 MB for each minute at
+million): 15 min at 96 kHz. The memory grows with the samples: about 40 MB for each minute at
 44.1 kHz. A compressed file can hold hours of silence in a few MB, so piezotone stops longer audio
 with an error.
 
@@ -205,8 +205,8 @@ go test ./...
   the diff. `go run testdata/gen.go` in `cmd/piezotone` writes the inputs again (it needs ffmpeg).
 - The fuzz tests cover the parsers and the output formats, for example
   `go test -fuzz FuzzFromMIDI -fuzztime 60s .`
-- `go test -run '^$' -bench FromPCM .` times 26 s of audio: about 0.15 s, or 0.37 s with drums,
-  on a 4-core, 8-thread laptop. FromPCM uses up to GOMAXPROCS threads.
+- `go test -run '^$' -bench FromPCM .` times 26 s of audio: about 0.1 s, or 0.17 s with drums,
+  on a laptop. FromPCM uses up to GOMAXPROCS threads.
 - CI also runs the formal checks of [ADR 0007](docs/adr/0007-formal-checks.md). The TLA+ specs in
   `docs/tla` model the decoder loops and the CLI end states. The Lean proofs in `docs/lean` cover
   the integer parts of `opendisplay.Fit`, `rtttl.Encode` and the Viterbi search.
