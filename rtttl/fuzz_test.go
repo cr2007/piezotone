@@ -11,6 +11,8 @@ import (
 	"github.com/cr2007/piezotone"
 )
 
+// fuzzNotes turns each 3 bytes of b into a note: the first byte modulo 129
+// is the key (128 is a rest), the next 2 bytes are the duration in ms.
 func fuzzNotes(b []byte) []piezotone.Note {
 	const restByte, bytesPerNote = 128, 3
 	var out []piezotone.Note

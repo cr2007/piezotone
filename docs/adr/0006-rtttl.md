@@ -20,7 +20,7 @@ RTTTL (Nokia Ring Tone Text Transfer Language) has no single standard. Players d
 - `TestEncodeSpecExample` writes the JingleBell example of the specification byte for byte, also when it must find the tempo itself.
 - `TestEncodeShortLowNotesDoNotMoveALongMainNote`: a 4 s C5 stays in octave 5 when 300 ms of C2, D2 and E2 follow it. With the first rule it played as C7.
 - The golden tune (octave 5 with one C3) now stays in octave 5, and only the C3 folds up. The first rule moved the whole tune to octave 6.
-- `TestEncodeNameDropsControlCharacters`: the name "a ESC [8m LF b NEL" gives "a[8mb", and "x 0xC2 : 0x85 y" gives "xy". `FuzzEncode` fails when the name section holds a control character.
+- `TestEncodeName`: the name "a ESC [8m LF b NEL" gives "a[8mb", and "x 0xC2 : 0x85 y" gives "xy". `FuzzEncode` fails when the name section holds a control character.
 - Tests: `rtttl_test.go`, `FuzzEncode`, the golden tests.
 
 ## Consequences

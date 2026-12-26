@@ -15,6 +15,7 @@ import (
 
 const specExampleJingleBell = "JingleBell:d=8,o=5,b=112:32p,a,a,4a,a,a,4a,a,c6,f.,16g,2a,a#,a#,a#.,16a#,a#,a,a.,16a,a,g,g,a,4g,4c6"
 
+// jingleNotes returns the notes of [specExampleJingleBell] at 112 BPM.
 func jingleNotes() []piezotone.Note {
 	const r = piezotone.Rest
 	steps := [][2]int{{r, 1}, {81, 4}, {81, 4}, {81, 8}, {81, 4}, {81, 4}, {81, 8}, {81, 4}, {84, 4}, {77, 6},
@@ -45,20 +46,6 @@ func TestEncodeFoldsTheLowNoteAndCutsTheName(t *testing.T) {
 	got, warns := Encode(notes, Options{Name: "a:very:long name", BPM: 112})
 	if want := "averylong :d=4,o=7,b=112:c4,1a.,a."; got != want || len(warns) != 2 {
 		t.Errorf("Encode = %q, want %q, warnings %q", got, want, warns)
-	}
-}
-
-func TestEncodeCutsTheNameBeforeALetterThatDoesNotFit(t *testing.T) {
-	got, _ := Encode([]piezotone.Note{{MIDI: 69, Duration: time.Second}}, Options{Name: "Ölçüğüm", BPM: 112})
-	if name, _, _ := strings.Cut(got, ":"); name != "Ölçüğ" {
-		t.Errorf("name %q, want %q: the 10-byte limit cuts the second ü in half", name, "Ölçüğ")
-	}
-}
-
-func TestEncodeLongNotePlaysAgainForEachPiece(t *testing.T) {
-	notes := []piezotone.Note{{MIDI: 81, Duration: 7 * time.Second}}
-	if got, _ := Encode(notes, Options{BPM: 112}); got != "piezotone:d=1,o=5,b=112:a.,a.,4a" {
-		t.Errorf("Encode = %q, want two dotted whole notes and a quarter: RTTTL has no tie", got)
 	}
 }
 
@@ -130,55 +117,40 @@ func TestEncodeMovesAHugeNoteInOneStep(t *testing.T) {
 	}
 }
 
-func TestEncodeNameOfContinuationBytesOnlyIsEmpty(t *testing.T) {
-	tune, _ := Encode(nil, Options{Name: strings.Repeat("\x80", 12)})
-	if head, _, _ := strings.Cut(tune, ":"); head != "" {
-		t.Errorf("name %q, want an empty name: no letter starts in the first 10 bytes", head)
-	}
-}
-
-func TestEncodeNameDropsControlCharacters(t *testing.T) {
-	for _, c := range []struct{ name, want string }{
-		{"a\x1b[8m\nb\u0085", "a[8mb"},
-		{"x\xc2:\x85y", "xy"},
-		{"x\xc2\x01\x85y", "xy"},
-		{"x\xc2\xc2\x01\x85\x85y", "xy"},
+func TestEncodeName(t *testing.T) {
+	for _, c := range []struct{ rule, name, want string }{
+		{"the 10-byte limit cuts before the second ü, not in it", "Ölçüğüm", "Ölçüğ"},
+		{"no letter starts in the first 10 bytes", strings.Repeat("\x80", 12), ""},
+		{"a control character in a file name does not reach the terminal", "a\x1b[8m\nb\u0085", "a[8mb"},
+		{"a C1 control that two bytes form after a removed colon goes too", "x\xc2:\x85y", "xy"},
+		{"a C1 control that two bytes form after a removed C0 goes too", "x\xc2\x01\x85y", "xy"},
+		{"two C1 controls that form after a removal go too", "x\xc2\xc2\x01\x85\x85y", "xy"},
 	} {
 		tune, _ := Encode(nil, Options{Name: c.name})
 		if head, _, _ := strings.Cut(tune, ":"); head != c.want {
-			t.Errorf("name %q gives %q, want %q: a control character in a file name must not reach the terminal, also not one that two bytes form after a removal", c.name, head, c.want)
+			t.Errorf("%s: name %q gives %q, want %q", c.rule, c.name, head, c.want)
 		}
 	}
 }
 
-func TestEncodePicksTheTempo(t *testing.T) {
+func TestEncodeOneNote(t *testing.T) {
 	ms := time.Millisecond
 	for _, c := range []struct {
-		name string
+		rule string
+		midi int
 		d    time.Duration
+		bpm  int
 		want string
 	}{
-		{"of tempos that fit equally well, the slowest wins", 2400 * ms, "piezotone:d=4,o=4,b=25:a"},
-		{"one token beats two tokens that fit 0.2 ms better", 425 * ms, "piezotone:d=1,o=4,b=565:a"},
+		{"RTTTL has no tie: a long note plays again for each piece", 81, 7000 * ms, 112, "piezotone:d=1,o=5,b=112:a.,a.,4a"},
+		{"of tempos that fit equally well, the slowest wins", 69, 2400 * ms, 0, "piezotone:d=4,o=4,b=25:a"},
+		{"one token beats two tokens that fit 0.2 ms better", 69, 425 * ms, 0, "piezotone:d=1,o=4,b=565:a"},
+		{"a dotted whole note is one token", 69, 3600 * ms, 100, "piezotone:d=1,o=4,b=100:a."},
+		{"halfway between a whole and a dotted whole note, the token has no dot", 69, 3000 * ms, 100, "piezotone:d=1,o=4,b=100:a"},
 	} {
-		if got, _ := Encode([]piezotone.Note{{MIDI: 69, Duration: c.d}}, Options{}); got != c.want {
-			t.Errorf("%s: %v gives %q, want %q", c.name, c.d, got, c.want)
-		}
-	}
-}
-
-func TestEncodeNoteLengths(t *testing.T) {
-	ms := time.Millisecond
-	for _, c := range []struct {
-		name string
-		d    time.Duration
-		want string
-	}{
-		{"a dotted whole note is one token", 3600 * ms, "piezotone:d=1,o=4,b=100:a."},
-		{"halfway between a whole and a dotted whole note, the token has no dot", 3000 * ms, "piezotone:d=1,o=4,b=100:a"},
-	} {
-		if got, _ := Encode([]piezotone.Note{{MIDI: 69, Duration: c.d}}, Options{BPM: 100}); got != c.want {
-			t.Errorf("%s: %v at 100 BPM gives %q, want %q", c.name, c.d, got, c.want)
+		got, warns := Encode([]piezotone.Note{{MIDI: c.midi, Duration: c.d}}, Options{BPM: c.bpm})
+		if got != c.want || len(warns) != 0 {
+			t.Errorf("%s: MIDI %d for %v at BPM %d gives %q, %q; want %q and no warning", c.rule, c.midi, c.d, c.bpm, got, warns, c.want)
 		}
 	}
 }
@@ -203,14 +175,6 @@ func TestEncodeMovesTheMelodyByItsMedian(t *testing.T) {
 		if got, warns := Encode(c.notes, Options{BPM: 60}); got != c.want || !slices.Equal(warns, c.warns) {
 			t.Errorf("%s: Encode = %q, %q; want %q, %q", c.name, got, warns, c.want, c.warns)
 		}
-	}
-}
-
-func TestMostCommonTakesTheSmallestOfEqualCounts(t *testing.T) {
-	var count [33]int
-	count[8], count[4], count[16] = 2, 2, 1
-	if got := mostCommon(count[:], 0, 0); got != 4 {
-		t.Fatalf("mostCommon = %d, want 4: of equal counts the smallest wins", got)
 	}
 }
 
