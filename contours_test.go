@@ -41,20 +41,33 @@ func TestOddShareMarksTheOctaveBelowATone(t *testing.T) {
 	}
 }
 
-func TestMaskSubharmonicsFloorsOnlyContoursWithNoOddPartials(t *testing.T) {
-	const frames, nc, sub, real = 30, 40, 10, 22
-	sal, odd := newGrid[float64](frames, nc), newGrid[float64](frames, nc)
-	for i := range frames {
-		sal.row(i)[sub], sal.row(i)[real] = 1, 1
-		odd.row(i)[real] = 0.6
+func TestMaskSubharmonicsMasksOnlyContoursWithLittleOddSalience(t *testing.T) {
+	type line struct {
+		col      int
+		sal, odd float64
+		masked   bool
 	}
-	mask := maskSubharmonics(sal, odd)
-	for i := range frames {
-		if !isMasked(mask, i*nc+sub) {
-			t.Fatalf("frame %d: the contour with no odd partials is not masked", i)
+	for _, c := range []struct {
+		name       string
+		frames, nc int
+		lines      []line
+	}{
+		{"a contour with no odd partials is masked, one with odd partials is kept", 30, 40, []line{{10, 1, 0, true}, {22, 1, 0.6, false}}},
+		{"an odd share of exactly maxSubOddShare is no subharmonic", 10, 8, []line{{3, 10, 10 * maxSubOddShare, false}}},
+	} {
+		sal, odd := newGrid[float64](c.frames, c.nc), newGrid[float64](c.frames, c.nc)
+		for i := range c.frames {
+			for _, l := range c.lines {
+				sal.row(i)[l.col], odd.row(i)[l.col] = l.sal, l.odd
+			}
 		}
-		if isMasked(mask, i*nc+real) {
-			t.Fatalf("frame %d: the contour with odd partials is masked", i)
+		mask := maskSubharmonics(sal, odd)
+		for i := range c.frames {
+			for _, l := range c.lines {
+				if isMasked(mask, i*c.nc+l.col) != l.masked {
+					t.Fatalf("%s: frame %d, column %d masked: %t, want %t", c.name, i, l.col, !l.masked, l.masked)
+				}
+			}
 		}
 	}
 }
@@ -101,20 +114,6 @@ func TestTrackContours(t *testing.T) {
 				t.Errorf("contours (start:frames@pitch) %v, want %v", got, c.want)
 			}
 		})
-	}
-}
-
-func TestMaskSubharmonicsKeepsAContourWithExactlyMaxSubOddShare(t *testing.T) {
-	const frames, nc, col = 10, 8, 3
-	sal, odd := newGrid[float64](frames, nc), newGrid[float64](frames, nc)
-	for i := range frames {
-		sal.row(i)[col], odd.row(i)[col] = 10, 10*maxSubOddShare
-	}
-	mask := maskSubharmonics(sal, odd)
-	for i := range frames {
-		if isMasked(mask, i*nc+col) {
-			t.Fatalf("frame %d: masked, want it kept: an odd share of exactly %g is no subharmonic", i, maxSubOddShare)
-		}
 	}
 }
 
