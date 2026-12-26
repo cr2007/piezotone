@@ -141,30 +141,19 @@ func checkTimes(t *testing.T, notes []Note) {
 }
 
 func TestFromPCMSilenceGivesNoNotesError(t *testing.T) {
-	for _, c := range []struct{ samples, frames int }{{44100, 100}, {44101, 101}} {
+	for _, c := range []struct{ samples, frames int }{{0, 0}, {44100, 100}, {44101, 101}} {
 		_, err := FromPCM(make([]float32, c.samples), 44100, PCMOptions{})
 		var nn *NoNotesError
 		if !errors.As(err, &nn) || nn.Voiced != 0 || nn.Seconds != float64(c.samples)/44100 {
-			t.Errorf("silence: %v", err)
+			t.Errorf("%d samples of silence: %v", c.samples, err)
 			continue
 		}
 		if nn.Frames != c.frames {
 			t.Errorf("%d samples: %d frames, want %d: each 10 ms that starts gets a frame", c.samples, nn.Frames, c.frames)
 		}
-		if nn.PeakDB != math.Inf(-1) || nn.RMSDB != math.Inf(-1) {
-			t.Errorf("silence: peak %g dBFS, RMS %g dBFS, want -Inf", nn.PeakDB, nn.RMSDB)
+		if nn.PeakDB != math.Inf(-1) || nn.RMSDB != math.Inf(-1) || !strings.Contains(err.Error(), " 0% voiced") {
+			t.Errorf("%d samples of silence: %v, want -Inf dBFS and 0%% voiced", c.samples, err)
 		}
-	}
-}
-
-func TestFromPCMEmptyInputGivesNoNotesErrorAsSilence(t *testing.T) {
-	_, err := FromPCM(nil, 44100, PCMOptions{})
-	var nn *NoNotesError
-	if !errors.As(err, &nn) || nn.Frames != 0 {
-		t.Fatalf("empty: %v", err)
-	}
-	if nn.PeakDB != math.Inf(-1) || nn.RMSDB != math.Inf(-1) || !strings.Contains(err.Error(), " 0% voiced") {
-		t.Errorf("empty: %v, want -Inf dBFS and 0%% voiced, as for silence", err)
 	}
 }
 
@@ -174,15 +163,21 @@ func TestNoNotesErrorGivesThePercentOfVoicedFrames(t *testing.T) {
 	}
 }
 
-func TestFromPCMRatesOf100HzAnd1MHzAreInTheRange(t *testing.T) {
+func TestFromPCMRateIsFrom100HzTo1MHz(t *testing.T) {
 	for _, c := range []struct {
+		name         string
 		rate         int
 		minHz, maxHz float64
-	}{{100, 5, 20}, {1_000_000, 0, 0}} {
+		want         string
+	}{
+		{"100 Hz", 100, 5, 20, "found no notes"},
+		{"1 MHz", 1_000_000, 0, 0, "found no notes"},
+		{"50 Hz, where 10 ms is 0 samples", 50, 5, 20, "sample rate"},
+		{"2^31-1 Hz", math.MaxInt32, 0, 0, "sample rate"},
+	} {
 		_, err := FromPCM(make([]float32, 100), c.rate, PCMOptions{MinHz: c.minHz, MaxHz: c.maxHz})
-		var nn *NoNotesError
-		if !errors.As(err, &nn) {
-			t.Errorf("100 samples of 0 at %d Hz: %v, want a NoNotesError", c.rate, err)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("100 samples of 0 at %s: %v, want an error with %q", c.name, err, c.want)
 		}
 	}
 }
@@ -202,10 +197,18 @@ func TestFromPCMPitchRangeIsEmpty(t *testing.T) {
 	}
 }
 
-func TestFromPCMFindsANoteInAOneSemitoneRange(t *testing.T) {
-	notes, err := FromPCM(synth([]tone{{69, 500}}, 44100, false), 44100, PCMOptions{MinHz: 440, MaxHz: 440, Voicing: 1})
-	if err != nil || pitched(notes) != 1 || notes[0].MIDI != 69 {
-		t.Errorf("A4, MinHz = MaxHz = 440, Voicing 1: %s, %v; want A4: the range has 1 semitone, and a contrast equal to Voicing is voiced", short(notes), err)
+func TestFromPCMPitchRangeIncludesMinHzAndMaxHz(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		o    PCMOptions
+	}{
+		{"MinHz = MaxHz = 440, Voicing 1: the range has 1 semitone, and a contrast equal to Voicing is voiced", PCMOptions{MinHz: 440, MaxHz: 440, Voicing: 1}},
+		{"MinHz at A4", PCMOptions{MinHz: MIDIHz(69)}},
+	} {
+		notes, err := FromPCM(synth([]tone{{69, 500}}, 44100, false), 44100, c.o)
+		if err != nil || pitched(notes) != 1 || notes[0].MIDI != 69 {
+			t.Errorf("A4, %s: %s, %v; want only A4", c.name, short(notes), err)
+		}
 	}
 }
 
@@ -329,19 +332,6 @@ func TestFromPCMTakesANonFiniteSampleAsZero(t *testing.T) {
 	}
 }
 
-func TestFromPCMRateAbove1MHzIsAnError(t *testing.T) {
-	if _, err := FromPCM(make([]float32, 100), math.MaxInt32, PCMOptions{}); err == nil || !strings.Contains(err.Error(), "sample rate") {
-		t.Errorf("rate 2^31-1: %v", err)
-	}
-}
-
-func TestFromPCMRateBelow100HzIsAnError(t *testing.T) {
-	_, err := FromPCM(make([]float32, 100), 50, PCMOptions{MinHz: 5, MaxHz: 20})
-	if err == nil || !strings.Contains(err.Error(), "sample rate") {
-		t.Errorf("rate 50 Hz, 10 ms is 0 samples: %v", err)
-	}
-}
-
 func TestFromPCMContrastIsZeroWithNoPartialInRange(t *testing.T) {
 	_, err := FromPCM(synth([]tone{{69 + 12*math.Log2(4000.0/440), 500}}, 44100, false), 44100, PCMOptions{MaxHz: 200})
 	var nn *NoNotesError
@@ -392,9 +382,16 @@ func TestFMeasureFindsTheMaximumMatchingAsMirEval(t *testing.T) {
 }
 
 func TestFromPCMLongerThan30MinIsAnError(t *testing.T) {
-	const rate = 1000
-	if _, err := FromPCM(make([]float32, 30*60*rate+1), rate, PCMOptions{}); !errors.Is(err, errTooLong) {
-		t.Errorf("30 min and 1 sample: %v, want errTooLong", err)
+	for _, c := range []struct {
+		name          string
+		rate, samples int
+	}{
+		{"30 min and 1 sample at 1 kHz", 1000, 30*60*1000 + 1},
+		{"15 min at 96 kHz, as many samples as 30 min at 48 kHz: memory grows with the samples, not with the minutes", 96000, 30*60*48000 + 1},
+	} {
+		if _, err := FromPCM(make([]float32, c.samples), c.rate, PCMOptions{}); !errors.Is(err, errTooLong) {
+			t.Errorf("%s: %v, want errTooLong", c.name, err)
+		}
 	}
 }
 
@@ -440,13 +437,6 @@ func TestFromPCMQuieterChordKeepsTheMelody(t *testing.T) {
 	}
 	if mean := sum / trials; mean < 0.95 {
 		t.Errorf("mean F-measure %.3f over %d melodies over a chord 12 dB lower, want 0.95 or more", mean, trials)
-	}
-}
-
-func TestFromPCMMoreThan30MinAt48kHzIsAnError(t *testing.T) {
-	const rate = 96000
-	if _, err := FromPCM(make([]float32, 30*60*48000+1), rate, PCMOptions{}); !errors.Is(err, errTooLong) {
-		t.Errorf("15 min at 96 kHz: %v, want errTooLong: memory grows with the samples, not with the minutes", err)
 	}
 }
 
@@ -642,16 +632,6 @@ func TestFrameRMSHearsOnlyTheSamplesAroundTheFrame(t *testing.T) {
 	}
 	if !slices.Equal(hear, []int{3}) {
 		t.Errorf("a click at sample 30, frames every 10 samples, width 10: frames %v hear it, want only frame 3", hear)
-	}
-}
-
-func TestFromPCMFindsANoteAtMinHz(t *testing.T) {
-	notes, err := FromPCM(synth([]tone{{69, 500}}, 44100, false), 44100, PCMOptions{MinHz: MIDIHz(69)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if pitched(notes) == 0 || slices.ContainsFunc(notes, func(n Note) bool { return n.MIDI != Rest && n.MIDI != 69 }) {
-		t.Errorf("A4 with MinHz at A4: %v, want only A4: the range includes MinHz", notes)
 	}
 }
 
