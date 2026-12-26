@@ -151,7 +151,7 @@ func headerName(s string) (string, []string) {
 		cut--
 	}
 	name = name[:cut]
-	return name, []string{fmt.Sprintf("cut the name to %q: the limit is %d characters", name, maxNameBytes)}
+	return name, []string{fmt.Sprintf("cut the name to %q: the limit is %d bytes", name, maxNameBytes)}
 }
 
 // lengths returns the RTTTL lengths that play d at bpm. A note longer than a

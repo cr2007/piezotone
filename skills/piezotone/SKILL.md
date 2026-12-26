@@ -25,7 +25,7 @@ It is pure Go with no cgo, so the same command works on Linux, macOS and Windows
 | A clean one-voice MIDI file | `midi` | `piezotone -format midi -o lead.mid song.mid` |
 
 `-o FILE` writes to a file instead of stdout. With `-format rtttl`, `-name` sets the tune name
-(10 characters at most); without it the file name is used.
+(10 bytes at most); without it the file name is used.
 
 ## Choose the input well
 
@@ -66,7 +66,7 @@ song with a steady hi-hat: the ticks then sound too busy.
 
 ## OpenDisplay limits
 
-The OpenDisplay buzzer plays 400 to 12000 Hz in 5 ms steps. One frame holds 104 notes (119
+The OpenDisplay buzzer plays 403 to 11840 Hz in 5 ms steps. One frame holds 104 notes (119
 without encryption) and plays for at most 30 s; `opendisplay buzz` sends a longer melody as
 several frames. piezotone moves notes by octaves into range and prints what it changed to stderr.
 For an older opendisplay CLI that sends one frame, cut the melody with `-max-notes 104`.

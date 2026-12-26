@@ -46,8 +46,8 @@ func TestEncodeSpecExample(t *testing.T) {
 func TestEncodeFoldsTheLowNoteAndCutsTheName(t *testing.T) {
 	notes := []piezotone.Note{{MIDI: 36, Duration: 535 * time.Millisecond}, {MIDI: 105, Start: 535 * time.Millisecond, Duration: 4 * time.Second}}
 	got, warns := Encode(notes, Options{Name: "a:very:long name", BPM: 112})
-	if want := "averylong :d=4,o=7,b=112:c4,1a.,a."; got != want || len(warns) != 2 {
-		t.Errorf("Encode = %q, want %q, warnings %q", got, want, warns)
+	if want := "averylong :d=4,o=7,b=112:c4,1a.,a."; got != want || len(warns) != 2 || !strings.HasSuffix(warns[0], "the limit is 10 bytes") {
+		t.Errorf("Encode = %q, want %q, warnings %q; the name warning must give the limit in bytes", got, want, warns)
 	}
 }
 

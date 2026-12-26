@@ -225,14 +225,22 @@ func TestFitWarningsTellWhatChanged(t *testing.T) {
 		want  []Step
 		warns []string
 	}{
-		{"one octave below the range moves up by one", []Step{n(MinIndex-24, 100)}, FitOptions{}, []Step{n(MinIndex, 100)}, []string{"moved the melody up by 1 octave(s) into 400 to 12000 Hz"}},
-		{"one octave above the range moves down by one", []Step{n(MaxIndex+24, 100)}, FitOptions{}, []Step{n(MaxIndex, 100)}, []string{"moved the melody down by 1 octave(s) into 400 to 12000 Hz"}},
-		{"a cut counts each dropped piece of a long note", []Step{n(120, 1000), n(122, 3000)}, FitOptions{MaxMS: 1500}, []Step{n(120, 1000), n(122, 500)}, []string{"dropped the last 2.5 s (2 note(s)): one play holds at most 104 notes and 1 s"}},
-		{"a cut counts the rest of a note and each later note", []Step{n(120, 2*MaxNoteMS), n(121, MaxNoteMS)}, FitOptions{MaxNotes: 1}, []Step{n(120, MaxNoteMS)}, []string{"dropped the last 2.5 s (2 note(s)): one play holds at most 1 notes and 30 s"}},
+		{"one octave below the range moves up by one", []Step{n(MinIndex-24, 100)}, FitOptions{}, []Step{n(MinIndex, 100)}, []string{"moved the melody up by 1 octave(s) into 403 to 11840 Hz"}},
+		{"one octave above the range moves down by one", []Step{n(MaxIndex+24, 100)}, FitOptions{}, []Step{n(MaxIndex, 100)}, []string{"moved the melody down by 1 octave(s) into 403 to 11840 Hz"}},
+		{"a cut counts each dropped piece of a long note", []Step{n(120, 1000), n(122, 3000)}, FitOptions{MaxMS: 1500}, []Step{n(120, 1000), n(122, 500)}, []string{"dropped the last 2.5 s (2 note(s)): one play holds at most 104 note(s) and 1 s"}},
+		{"a cut counts the rest of a note and each later note", []Step{n(120, 2*MaxNoteMS), n(121, MaxNoteMS)}, FitOptions{MaxNotes: 1}, []Step{n(120, MaxNoteMS)}, []string{"dropped the last 2.5 s (2 note(s)): one play holds at most 1 note(s) and 30 s"}},
 	} {
 		if got, warns := fit(c.in, c.o); !slices.Equal(got, c.want) || !slices.Equal(warns, c.warns) {
 			t.Errorf("%s: fit = %v, %q; want %v, %q", c.name, got, warns, c.want, c.warns)
 		}
+	}
+}
+
+func TestWarningsGiveTheFrequenciesOfTheIndexRange(t *testing.T) {
+	hz := func(index int) float64 { return 13.75 * math.Pow(2, float64(index)/24) }
+	want := fmt.Sprintf("%.0f to %.0f Hz", hz(MinIndex), hz(MaxIndex))
+	if rangeHz != want {
+		t.Errorf("rangeHz = %q, want %q, the frequencies of MinIndex and MaxIndex", rangeHz, want)
 	}
 }
 
@@ -281,7 +289,7 @@ func oldShiftIntoRange(notes []Step) ([]Step, []string) {
 		if octaves < 0 {
 			dir, by = "down", -octaves
 		}
-		warns = append(warns, fmt.Sprintf("moved the melody %s by %d octave(s) into 400 to 12000 Hz", dir, by))
+		warns = append(warns, fmt.Sprintf("moved the melody %s by %d octave(s) into 403 to 11840 Hz", dir, by))
 	}
 	// Step 2: Fold each note that is still out of range.
 	folded := 0
@@ -297,7 +305,7 @@ func oldShiftIntoRange(notes []Step) ([]Step, []string) {
 		out = append(out, n)
 	}
 	if folded > 0 {
-		warns = append(warns, fmt.Sprintf("moved %d note(s) by octaves into 400 to 12000 Hz", folded))
+		warns = append(warns, fmt.Sprintf("moved %d note(s) by octaves into 403 to 11840 Hz", folded))
 	}
 	return out, warns
 }
@@ -430,12 +438,12 @@ func TestFitMatchesTheLeanModel(t *testing.T) {
 			}
 			switch {
 			case v.Shift > 0:
-				wantWarns = append(wantWarns, fmt.Sprintf("moved the melody up by %d octave(s) into 400 to 12000 Hz", v.Shift))
+				wantWarns = append(wantWarns, fmt.Sprintf("moved the melody up by %d octave(s) into 403 to 11840 Hz", v.Shift))
 			case v.Shift < 0:
-				wantWarns = append(wantWarns, fmt.Sprintf("moved the melody down by %d octave(s) into 400 to 12000 Hz", -v.Shift))
+				wantWarns = append(wantWarns, fmt.Sprintf("moved the melody down by %d octave(s) into 403 to 11840 Hz", -v.Shift))
 			}
 			if v.Folded > 0 {
-				wantWarns = append(wantWarns, fmt.Sprintf("moved %d note(s) by octaves into 400 to 12000 Hz", v.Folded))
+				wantWarns = append(wantWarns, fmt.Sprintf("moved %d note(s) by octaves into 403 to 11840 Hz", v.Folded))
 			}
 		case "grid":
 			dropped := 0

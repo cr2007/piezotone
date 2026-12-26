@@ -65,7 +65,7 @@ Salamon and Gomez (2012).
 | `rtttl` | `rtttl` | A Nokia RTTTL ringtone, octaves 4 to 7 | `tune:d=16,o=5,b=50:c,d,e,e,32p.,8g.,32f.,32e.,32d.,8c` |
 | `midi` | `midi` | A standard MIDI file (type 0) with one voice | binary; use `-o FILE` |
 
-The `opendisplay` profile fits the notes to the buzzer: 400 to 12000 Hz, 5 ms steps, at most
+The `opendisplay` profile fits the notes to the buzzer: 403 to 11840 Hz, 5 ms steps, at most
 1275 ms per note. `opendisplay buzz` plays a long melody as several frames. `-max-notes` cuts it
 for an older CLI that sends one frame.
 
@@ -136,10 +136,10 @@ piezotone [flags] FILE
 | `-min-note MS` | `60` | audio: the shortest note |
 | `-drums` | off | audio: strike held notes again on drum hits and tick on hits in rests; good for sparse drums, too busy for a steady hi-hat |
 | `-max-notes N` | `0` (keep all) | opendisplay: cut at N notes and 30 s, for an opendisplay CLI that sends one frame (104 notes in an encrypted session, 119 plain) |
-| `-name NAME` | file name | rtttl: the tune name, at most 10 characters |
+| `-name NAME` | file name | rtttl: the tune name, at most 10 bytes (10 ASCII characters) |
 
 FILE is a regular file of at most 2 GiB, not a pipe or a device. Warnings go to stderr, for example
-`piezotone: moved the melody up by 2 octave(s) into 400 to 12000 Hz`. The exit status is 0 for
+`piezotone: moved the melody up by 2 octave(s) into 403 to 11840 Hz`. The exit status is 0 for
 success and 2 for an error.
 
 `-format midi` writes binary data. Use `-o FILE` for it. Use `$(piezotone ...)` only with the text

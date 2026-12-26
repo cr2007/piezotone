@@ -5,6 +5,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -97,25 +98,26 @@ func TestWriteRefusesOnlyADeltaPastTheSMFLimit(t *testing.T) {
 	tests := []struct {
 		name    string
 		notes   []piezotone.Note
-		wantErr bool
+		wantErr string
 	}{
-		{"note one ms past the 4-byte VLQ", []piezotone.Note{{MIDI: 60, Duration: maxDelta + ms}}, true},
-		{"note past 2^32 ms", []piezotone.Note{{MIDI: 60, Duration: (1<<32 + 5) * ms}}, true},
-		{"rests that add up past the limit", []piezotone.Note{{MIDI: piezotone.Rest, Duration: maxDelta}, {MIDI: piezotone.Rest, Duration: ms}, {MIDI: 60, Duration: ms}}, true},
-		{"last rest past the limit", []piezotone.Note{{MIDI: 60, Duration: ms}, {MIDI: piezotone.Rest, Duration: maxDelta + ms}}, true},
-		{"negative duration", []piezotone.Note{{MIDI: 60, Duration: -ms}}, true},
-		{"a rest and a note of exactly the limit", []piezotone.Note{{MIDI: piezotone.Rest, Duration: maxDelta}, {MIDI: 60, Duration: maxDelta}}, false},
-		{"a note shorter than the rest before it", []piezotone.Note{{MIDI: piezotone.Rest, Duration: 500 * ms}, {MIDI: 60, Start: 500 * ms, Duration: 10 * ms}}, false},
-		{"a note shorter than 1 ms is a valid delta of 0 ms", []piezotone.Note{{MIDI: 60, Duration: 500 * time.Microsecond}}, false},
+		{"note one ms past the 4-byte VLQ", []piezotone.Note{{MIDI: 60, Duration: maxDelta + ms}}, "note 0:"},
+		{"note past 2^32 ms", []piezotone.Note{{MIDI: 60, Duration: (1<<32 + 5) * ms}}, "note 0:"},
+		{"rests that add up past the limit", []piezotone.Note{{MIDI: piezotone.Rest, Duration: maxDelta}, {MIDI: piezotone.Rest, Duration: ms}, {MIDI: 60, Duration: ms}}, "note 1:"},
+		{"last rest past the limit", []piezotone.Note{{MIDI: 60, Duration: ms}, {MIDI: piezotone.Rest, Duration: maxDelta + ms}}, "note 1:"},
+		{"negative duration", []piezotone.Note{{MIDI: 60, Duration: -ms}}, "note 0:"},
+		{"a rest and a note of exactly the limit", []piezotone.Note{{MIDI: piezotone.Rest, Duration: maxDelta}, {MIDI: 60, Duration: maxDelta}}, ""},
+		{"a note shorter than the rest before it", []piezotone.Note{{MIDI: piezotone.Rest, Duration: 500 * ms}, {MIDI: 60, Start: 500 * ms, Duration: 10 * ms}}, ""},
+		{"a note shorter than 1 ms is a valid delta of 0 ms", []piezotone.Note{{MIDI: 60, Duration: 500 * time.Microsecond}}, ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			var b bytes.Buffer
 			err := Write(&b, tc.notes)
-			if tc.wantErr && (err == nil || b.Len() != 0) {
-				t.Errorf("wrote %d bytes, error %v; want no bytes and an error", b.Len(), err)
+			refused := err != nil && b.Len() == 0 && strings.Contains(err.Error(), tc.wantErr)
+			if tc.wantErr != "" && !refused {
+				t.Errorf("wrote %d bytes, error %v; want no bytes and an error that names %q", b.Len(), err, tc.wantErr)
 			}
-			if !tc.wantErr && err != nil {
+			if tc.wantErr == "" && err != nil {
 				t.Errorf("error %v, want none", err)
 			}
 		})

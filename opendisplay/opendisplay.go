@@ -25,6 +25,9 @@ const (
 	MaxNotesSealed     = 104      // steps in one frame of an encrypted session
 )
 
+// rangeHz gives the frequencies of [MinIndex] and [MaxIndex] in a warning.
+const rangeHz = "403 to 11840 Hz"
+
 // Step is one buzzer step. Index is the firmware frequency index:
 // 13.75 Hz * 2^(Index/24), 24 steps per octave (50 cents). A rest has no pitch.
 type Step struct {
@@ -133,10 +136,10 @@ func shiftIntoRange(notes []Step) ([]Step, []string) {
 		if octaves < 0 {
 			dir, by = "down", -octaves
 		}
-		warns = append(warns, fmt.Sprintf("moved the melody %s by %d octave(s) into 400 to 12000 Hz", dir, by))
+		warns = append(warns, fmt.Sprintf("moved the melody %s by %d octave(s) into %s", dir, by, rangeHz))
 	}
 	if folded > 0 {
-		warns = append(warns, fmt.Sprintf("moved %d note(s) by octaves into 400 to 12000 Hz", folded))
+		warns = append(warns, fmt.Sprintf("moved %d note(s) by octaves into %s", folded, rangeHz))
 	}
 	var out []Step
 	for i, n := range notes {
@@ -214,7 +217,7 @@ func splitAndCut(notes []Step, o FitOptions) ([]Step, []string) {
 	if cutMS == 0 {
 		return res, nil
 	}
-	return res, []string{fmt.Sprintf("dropped the last %.1f s (%d note(s)): one play holds at most %d notes and %d s",
+	return res, []string{fmt.Sprintf("dropped the last %.1f s (%d note(s)): one play holds at most %d note(s) and %d s",
 		float64(cutMS)/1000, cutNotes, o.MaxNotes, o.MaxMS/1000)}
 }
 

@@ -42,7 +42,7 @@ beat of sparse drums.
 
 FILE: a regular file of at most 2 GiB, not a pipe or a device.
 
-opendisplay: the buzzer plays 400 to 12000 Hz, in steps of 5 ms. piezotone
+opendisplay: the buzzer plays 403 to 11840 Hz, in steps of 5 ms. piezotone
 moves notes by octaves into this range and writes what it changed to
 stderr. By default it does not cut the melody, because opendisplay buzz
 sends a long melody as several frames. With -max-notes N, it cuts the
@@ -99,7 +99,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	minNote := fs.Int("min-note", 60, "audio: shortest note in `MS`")
 	drums := fs.Bool("drums", false, "audio: strike held notes again on drum hits and tick on hits in rests (good for sparse drums)")
 	maxNotes := fs.Int("max-notes", 0, "opendisplay: cut the melody at `N` notes and 30 s, for an opendisplay CLI that sends one frame (104 notes encrypted, 119 plain); 0 keeps all")
-	name := fs.String("name", "", "rtttl: tune `NAME`, at most 10 characters (default: the file name)")
+	name := fs.String("name", "", "rtttl: tune `NAME`, at most 10 bytes (default: the file name)")
 	if err := fs.Parse(args); err != nil {
 		return errors.Join(errFlagPrinted, err)
 	}

@@ -18,19 +18,20 @@ const maxDelta = 0x0FFFFFFF
 // Files 1.0 (MIDI Manufacturers Association, 1996). Write returns an error
 // and writes nothing when a duration is negative, or when a note or a run of
 // silence is longer than 0x0FFFFFFF ms (about 74.5 h), the SMF delta limit.
+// The error gives the index of the note.
 func Write(w io.Writer, notes []piezotone.Note) error {
 	// Step 1: Write the events and check each delta time.
 	const tempo60BPM = "\x00\xff\x51\x03\x0f\x42\x40"
 	trk := []byte(tempo60BPM)
 	var restTicks int64
-	for _, n := range notes {
+	for i, n := range notes {
 		ms := n.Duration.Milliseconds()
 		silent := n.MIDI == piezotone.Rest || n.MIDI < 0 || n.MIDI > 127
 		if silent {
 			restTicks += ms
 		}
 		if ms < 0 || ms > maxDelta || restTicks > maxDelta {
-			return fmt.Errorf("midi: a duration is negative, or a note or silence is longer than %d ms, the SMF limit", maxDelta)
+			return fmt.Errorf("midi: note %d: its duration is negative, or the note or the silence up to it is longer than %d ms, the SMF limit", i, maxDelta)
 		}
 		if silent {
 			continue

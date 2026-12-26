@@ -7,7 +7,7 @@ Status: accepted, 2026-12
 The tests run the Go code on inputs that we can make. Two kinds of fault stay out of their reach:
 
 - A decoder loop does what a library call returns. A test cannot make go-mp3, mewkiz/flac or oggvorbis return a bad value, so the loop logic for those values was never run.
-- The README and the ADRs claim integer facts about every output: 400 to 12000 Hz, 5 ms steps with no drift, at most 1275 ms per step, a melody that is mostly in range does not move. A test checks some inputs, not all.
+- The README and the ADRs claim integer facts about every output: 403 to 11840 Hz, 5 ms steps with no drift, at most 1275 ms per step, a melody that is mostly in range does not move. A test checks some inputs, not all.
 
 Past bugs were of these kinds: 20 fixes fall into 6 root-cause classes, and 5 of the 6 are input domains that no test covered (`*_test.go` property tests now cover each class; each fails on the commit before its fix).
 
