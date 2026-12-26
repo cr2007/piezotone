@@ -44,126 +44,89 @@ func TestSegmentJoinsSegmentsShorterThanMinNote(t *testing.T) {
 	}
 }
 
-func TestOnsetPeaksAreTheLargestFluxWithin30ms(t *testing.T) {
-	for _, c := range []struct {
-		name string
-		flux map[int]float32
-		want []int
-	}{
-		{"an attack over 3 frames is one onset at its top", map[int]float32{10: 0.5, 11: 1, 12: 0.5}, []int{11}},
-		{"a weaker attack 30 ms before a stronger one is no onset", map[int]float32{10: 0.6, 13: 1}, []int{13}},
-		{"a weaker attack 30 ms after a stronger one is no onset", map[int]float32{10: 1, 13: 0.6}, []int{10}},
-		{"a weaker attack 70 ms before a stronger one is an onset", map[int]float32{10: 0.6, 17: 1}, []int{10, 17}},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			L := newGrid[float32](40, 1)
-			for i := 1; i < L.rows; i++ {
-				L.v[i] = L.v[i-1] + c.flux[i]
-			}
-			var got []int
-			onsets, _ := onsetPeaks(L)
-			for i, p := range onsets {
-				if p {
-					got = append(got, i)
-				}
-			}
-			if !slices.Equal(got, c.want) {
-				t.Errorf("onsets at frames %v, want %v", got, c.want)
-			}
-		})
+// trueAt returns the indices of the true values in b.
+func trueAt(b []bool) []int {
+	var at []int
+	for i, v := range b {
+		if v {
+			at = append(at, i)
+		}
 	}
+	return at
 }
 
-func TestOnsetPeaksIgnoreAPartialThatMovesOneBin(t *testing.T) {
-	L := newGrid[float32](40, 8)
-	for i := range L.rows {
+// trueOnlyAt returns n values that are true only at the given indices.
+func trueOnlyAt(n int, at ...int) []bool {
+	b := make([]bool, n)
+	for _, i := range at {
+		b[i] = true
+	}
+	return b
+}
+
+func TestOnsetPeaksAreFluxTopsAboveTheMean(t *testing.T) {
+	oneBin := func(gain float32, flux map[int]float32) grid[float32] {
+		L := newGrid[float32](40, 1)
+		for i := 1; i < L.rows; i++ {
+			L.v[i] = L.v[i-1] + gain*flux[i]
+		}
+		return L
+	}
+	movingPartial := newGrid[float32](40, 8)
+	for i := range movingPartial.rows {
 		bin := 3
 		if i >= 20 {
 			bin = 4
 		}
-		L.row(i)[bin] = 1
+		movingPartial.row(i)[bin] = 1
 		if i >= 30 {
-			L.row(i)[6] = 1
+			movingPartial.row(i)[6] = 1
 		}
 	}
-	var got []int
-	onsets, _ := onsetPeaks(L)
-	for i, p := range onsets {
-		if p {
-			got = append(got, i)
-		}
-	}
-	if !slices.Equal(got, []int{30}) {
-		t.Errorf("onsets at frames %v, want [30]: the move at frame 20 is no onset", got)
-	}
-}
-
-func TestOnsetPeaksMarkOnlyAStrongOnsetAsAnAttack(t *testing.T) {
-	L := newGrid[float32](40, 1)
-	for i := 1; i < L.rows; i++ {
-		L.v[i] = L.v[i-1] + map[int]float32{10: 0.12, 30: 1}[i]
-	}
-	var gotOnsets, gotAttacks []int
-	onsets, attacks := onsetPeaks(L)
-	for i := range onsets {
-		if onsets[i] {
-			gotOnsets = append(gotOnsets, i)
-		}
-		if attacks[i] {
-			gotAttacks = append(gotAttacks, i)
-		}
-	}
-	if !slices.Equal(gotOnsets, []int{10, 30}) || !slices.Equal(gotAttacks, []int{30}) {
-		t.Errorf("onsets %v, attacks %v; want onsets [10 30], attacks [30]", gotOnsets, gotAttacks)
-	}
-}
-
-func TestSnapStartsMovesAStartBackToTheNearestOnset(t *testing.T) {
 	for _, c := range []struct {
-		name   string
-		steps  []step
-		onsets []int
-		want   []step
+		name            string
+		L               grid[float32]
+		onsets, attacks []int
 	}{
-		{"a start moves back to the nearest onset", []step{{60, 200}, {62, 200}}, []int{15, 17}, []step{{60, 170}, {62, 230}}},
-		{"a short note moves back to its onset", []step{{60, 200}, {62, 60}}, []int{13}, []step{{60, 130}, {62, 130}}},
-		{"the note before keeps MinNoteMS", []step{{60, 100}, {62, 200}}, []int{3}, []step{{60, 100}, {62, 200}}},
-		{"the note before may shrink to exactly MinNoteMS", []step{{60, 100}, {62, 200}}, []int{6}, []step{{60, 60}, {62, 240}}},
-		{"a rest before may shrink to one frame", []step{{Rest, 90}, {62, 200}}, []int{1}, []step{{Rest, 10}, {62, 280}}},
-		{"a rest before does not shrink to 0 ms", []step{{60, 200}, {Rest, 50}, {62, 200}}, []int{20}, []step{{60, 200}, {Rest, 50}, {62, 200}}},
+		{"an attack over 3 frames is one onset at its top", oneBin(1, map[int]float32{10: 0.5, 11: 1, 12: 0.5}), []int{11}, []int{11}},
+		{"a weaker attack 30 ms before a stronger one is no onset", oneBin(1, map[int]float32{10: 0.6, 13: 1}), []int{13}, []int{13}},
+		{"a weaker attack 30 ms after a stronger one is no onset", oneBin(1, map[int]float32{10: 1, 13: 0.6}), []int{10}, []int{10}},
+		{"a weaker attack 70 ms before a stronger one is an onset", oneBin(1, map[int]float32{10: 0.6, 17: 1}), []int{10, 17}, []int{10, 17}},
+		{"a partial that moves one bin at frame 20 is no onset", movingPartial, []int{30}, []int{30}},
+		{"only a strong onset is an attack", oneBin(1, map[int]float32{10: 0.12, 30: 1}), []int{10, 30}, []int{30}},
+		{"4 times the flux gives the same onsets and attacks", oneBin(4, map[int]float32{10: 0.12, 30: 1}), []int{10, 30}, []int{30}},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			frames := 0
-			for _, s := range c.steps {
-				frames += s.ms / hopMS
-			}
-			pk := make([]bool, frames)
-			for _, i := range c.onsets {
-				pk[i] = true
-			}
-			if got := snapStarts(slices.Clone(c.steps), pk, pk, 6); !slices.Equal(got, c.want) {
-				t.Errorf("snapStarts = %v, want %v", got, c.want)
-			}
-		})
+		onsets, attacks := onsetPeaks(c.L)
+		if gotOnsets, gotAttacks := trueAt(onsets), trueAt(attacks); !slices.Equal(gotOnsets, c.onsets) || !slices.Equal(gotAttacks, c.attacks) {
+			t.Errorf("%s: onsets %v, attacks %v; want onsets %v, attacks %v", c.name, gotOnsets, gotAttacks, c.onsets, c.attacks)
+		}
 	}
 }
 
-func TestSnapStartsMovesANewPitchOnlyToAnAttack(t *testing.T) {
+func TestSnapStartsMovesAStartBackToAnAttack(t *testing.T) {
 	for _, c := range []struct {
-		name  string
-		steps []step
-		want  []step
+		name            string
+		steps           []step
+		onsets, attacks []int
+		want            []step
 	}{
-		{"a new pitch skips a weak onset inside the note before", []step{{60, 200}, {62, 200}}, []step{{60, 150}, {62, 250}}},
-		{"a repeat moves to a weak onset: splitRepeats found its attack", []step{{60, 200}, {60, 200}}, []step{{60, 170}, {60, 230}}},
+		{"a start moves back to the nearest attack", []step{{60, 200}, {62, 200}}, []int{15, 17}, []int{15, 17}, []step{{60, 170}, {62, 230}}},
+		{"a short note moves back to its attack", []step{{60, 200}, {62, 60}}, []int{13}, []int{13}, []step{{60, 130}, {62, 130}}},
+		{"the note before keeps MinNoteMS", []step{{60, 100}, {62, 200}}, []int{3}, []int{3}, []step{{60, 100}, {62, 200}}},
+		{"the note before may shrink to exactly MinNoteMS", []step{{60, 100}, {62, 200}}, []int{6}, []int{6}, []step{{60, 60}, {62, 240}}},
+		{"a rest before may shrink to one frame", []step{{Rest, 90}, {62, 200}}, []int{1}, []int{1}, []step{{Rest, 10}, {62, 280}}},
+		{"a rest before does not shrink to 0 ms", []step{{60, 200}, {Rest, 50}, {62, 200}}, []int{20}, []int{20}, []step{{60, 200}, {Rest, 50}, {62, 200}}},
+		{"a new pitch skips a weak onset inside the note before", []step{{60, 200}, {62, 200}}, []int{15, 17}, []int{15}, []step{{60, 150}, {62, 250}}},
+		{"a repeat moves to a weak onset: splitRepeats found its attack", []step{{60, 200}, {60, 200}}, []int{15, 17}, []int{15}, []step{{60, 170}, {60, 230}}},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			onsets, attacks := make([]bool, 40), make([]bool, 40)
-			onsets[15], onsets[17], attacks[15] = true, true, true
-			if got := snapStarts(slices.Clone(c.steps), onsets, attacks, 6); !slices.Equal(got, c.want) {
-				t.Errorf("snapStarts = %v, want %v", got, c.want)
-			}
-		})
+		frames := 0
+		for _, s := range c.steps {
+			frames += s.ms / hopMS
+		}
+		got := snapStarts(slices.Clone(c.steps), trueOnlyAt(frames, c.onsets...), trueOnlyAt(frames, c.attacks...), 6)
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: snapStarts = %v, want %v", c.name, got, c.want)
+		}
 	}
 }
 
@@ -293,24 +256,17 @@ func TestFixSpikesGivesAPartialThePitchOfItsNeighbor(t *testing.T) {
 }
 
 func TestJoinVibratoJoinsShortSemitoneStepsWithoutAnAttack(t *testing.T) {
-	onsetAt := func(frames ...int) []bool {
-		o := make([]bool, 100)
-		for _, f := range frames {
-			o[f] = true
-		}
-		return o
-	}
 	for _, c := range []struct {
 		name   string
 		steps  []step
 		onsets []bool
 		want   []step
 	}{
-		{"a semitone step between two equal notes joins them", []step{{60, 200}, {61, 80}, {60, 200}}, onsetAt(), []step{{60, 480}}},
-		{"a step that starts at an onset stays", []step{{60, 200}, {61, 80}, {60, 200}}, onsetAt(20), []step{{60, 200}, {61, 80}, {60, 200}}},
-		{"a rest between equal notes stays", []step{{60, 200}, {Rest, 80}, {60, 200}}, onsetAt(), []step{{60, 200}, {Rest, 80}, {60, 200}}},
-		{"a short step a semitone away joins the note before", []step{{60, 300}, {61, 90}, {62, 300}}, onsetAt(), []step{{60, 390}, {62, 300}}},
-		{"a step two semitones away stays", []step{{60, 300}, {62, 90}, {64, 300}}, onsetAt(), []step{{60, 300}, {62, 90}, {64, 300}}},
+		{"a semitone step between two equal notes joins them", []step{{60, 200}, {61, 80}, {60, 200}}, trueOnlyAt(100), []step{{60, 480}}},
+		{"a step that starts at an onset stays", []step{{60, 200}, {61, 80}, {60, 200}}, trueOnlyAt(100, 20), []step{{60, 200}, {61, 80}, {60, 200}}},
+		{"a rest between equal notes stays", []step{{60, 200}, {Rest, 80}, {60, 200}}, trueOnlyAt(100), []step{{60, 200}, {Rest, 80}, {60, 200}}},
+		{"a short step a semitone away joins the note before", []step{{60, 300}, {61, 90}, {62, 300}}, trueOnlyAt(100), []step{{60, 390}, {62, 300}}},
+		{"a step two semitones away stays", []step{{60, 300}, {62, 90}, {64, 300}}, trueOnlyAt(100), []step{{60, 300}, {62, 90}, {64, 300}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := joinVibrato(slices.Clone(c.steps), c.onsets); !slices.Equal(got, c.want) {
@@ -415,23 +371,16 @@ func TestDropNoiseNotes(t *testing.T) {
 }
 
 func TestJoinABA(t *testing.T) {
-	onsetAt := func(frames ...int) []bool {
-		o := make([]bool, 100)
-		for _, f := range frames {
-			o[f] = true
-		}
-		return o
-	}
 	for _, c := range []struct {
 		name   string
 		steps  []step
 		onsets []bool
 		want   []step
 	}{
-		{"a step of exactly vibratoMS joins", []step{{60, 200}, {61, vibratoMS}, {60, 200}}, onsetAt(), []step{{60, 400 + vibratoMS}}},
-		{"a step that ends at an onset stays", []step{{60, 200}, {61, 80}, {60, 200}}, onsetAt(28), []step{{60, 200}, {61, 80}, {60, 200}}},
-		{"the onset check counts the frames of the steps before", []step{{62, 200}, {60, 200}, {61, 80}, {60, 200}}, onsetAt(40), []step{{62, 200}, {60, 200}, {61, 80}, {60, 200}}},
-		{"the onset check counts the frames of a join", []step{{60, 200}, {61, 80}, {60, 200}, {61, 80}, {60, 200}}, onsetAt(48), []step{{60, 480}, {61, 80}, {60, 200}}},
+		{"a step of exactly vibratoMS joins", []step{{60, 200}, {61, vibratoMS}, {60, 200}}, trueOnlyAt(100), []step{{60, 400 + vibratoMS}}},
+		{"a step that ends at an onset stays", []step{{60, 200}, {61, 80}, {60, 200}}, trueOnlyAt(100, 28), []step{{60, 200}, {61, 80}, {60, 200}}},
+		{"the onset check counts the frames of the steps before", []step{{62, 200}, {60, 200}, {61, 80}, {60, 200}}, trueOnlyAt(100, 40), []step{{62, 200}, {60, 200}, {61, 80}, {60, 200}}},
+		{"the onset check counts the frames of a join", []step{{60, 200}, {61, 80}, {60, 200}, {61, 80}, {60, 200}}, trueOnlyAt(100, 48), []step{{60, 480}, {61, 80}, {60, 200}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := joinABA(slices.Clone(c.steps), c.onsets); !slices.Equal(got, c.want) {
@@ -442,8 +391,7 @@ func TestJoinABA(t *testing.T) {
 }
 
 func TestHoldNotes(t *testing.T) {
-	onsets := make([]bool, 100)
-	onsets[40] = true
+	onsets := trueOnlyAt(100, 40)
 	for _, c := range []struct {
 		name  string
 		steps []step
@@ -475,23 +423,6 @@ func TestWeightedMedianTakesTheLowerKeyAtAnEvenSplit(t *testing.T) {
 		if got := weightedMedian(c.w); got != c.want {
 			t.Errorf("weightedMedian(%v) = %d, want %d", c.w, got, c.want)
 		}
-	}
-}
-
-func TestOnsetPeaksDoNotDependOnTheLevel(t *testing.T) {
-	L := newGrid[float32](40, 1)
-	for i := 1; i < L.rows; i++ {
-		L.v[i] = L.v[i-1] + 4*map[int]float32{10: 0.12, 30: 1}[i]
-	}
-	var got []int
-	onsets, _ := onsetPeaks(L)
-	for i, on := range onsets {
-		if on {
-			got = append(got, i)
-		}
-	}
-	if !slices.Equal(got, []int{10, 30}) {
-		t.Errorf("onsets %v at 4 times the flux, want [10 30] as at 1 time", got)
 	}
 }
 
