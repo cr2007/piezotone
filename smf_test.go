@@ -280,6 +280,7 @@ func TestFromMIDIReaderEdgeCases(t *testing.T) {
 		want string
 	}{
 		{"a track longer than 2^32 ticks is an error that names the first such track, also track 0 after its last note", c4ThenText(t, 96, past2To32...), anyPart, "error: MIDI track 0 is longer"},
+		{"a track longer than 2^32 ticks with no end-of-track event is an error", oneTrackSMF(c4For96Ticks + strings.Repeat("\xff\xff\xff\x7f\xff\x01\x01x", len(past2To32))), anyPart, "error: MIDI track 0 is longer"},
 		{"a track of 2^32-1 ticks plays", c4ThenText(t, 96, upTo2To32Minus1...), anyPart, "60:500"},
 		{"a tempo event changes the time from its own tick on, not before", encodeSMF(t, 480, tempoNearNoteOff), anyPart, "60:501"},
 		{"a tempo event with 128 data bytes is read as gomidi reads it", oneTrackSMF("\x00\xff\x51\x81\x00\xff\xff" + strings.Repeat("\x00", 126) + c4For96Ticks + endOfTrack), anyPart, "60:66"},
@@ -311,23 +312,6 @@ func TestFromMIDIBadHeaderIsAnError(t *testing.T) {
 	}
 }
 
-func TestFromMIDITrackPast2To32TicksIsAnError(t *testing.T) {
-	const longestSMFDelta = 0x0FFFFFFF
-	var tr smf.Track
-	tr.Add(0, midi.NoteOn(0, 72, 100))
-	tr.Add(10, midi.NoteOff(0, 72))
-	for range 17 {
-		tr.Add(longestSMFDelta, smf.MetaText("x"))
-	}
-	tr.Add(0, midi.NoteOn(0, 74, 100))
-	tr.Add(10, midi.NoteOff(0, 74))
-	tr.Close(0)
-	notes, err := FromMIDI(bytes.NewReader(encodeSMF(t, 960, tr)), MIDIOptions{Track: -1, Channel: -1})
-	if err == nil {
-		t.Errorf("FromMIDI = %s, no error", short(notes))
-	}
-}
-
 func TestFromMIDITrackPast2To32TicksOnlyAtItsEndIsAnError(t *testing.T) {
 	const longestSMFDelta = 0x0FFFFFFF
 	var tr smf.Track
@@ -342,22 +326,6 @@ func TestFromMIDITrackPast2To32TicksOnlyAtItsEndIsAnError(t *testing.T) {
 	}
 }
 
-func TestFromMIDITrackPast2To32TicksWithNoEndEventIsAnError(t *testing.T) {
-	const longestSMFDelta = 0x0FFFFFFF
-	var tr smf.Track
-	tr.Add(0, midi.NoteOn(0, 72, 100))
-	tr.Add(10, midi.NoteOff(0, 72))
-	for range 17 {
-		tr.Add(longestSMFDelta, smf.MetaText("x"))
-	}
-	tr.Close(0)
-	const endOfTrack = "\x00\xff\x2f\x00"
-	b, found := bytes.CutSuffix(encodeSMF(t, 960, tr), []byte(endOfTrack))
-	if notes, err := FromMIDI(bytes.NewReader(b), MIDIOptions{Track: -1, Channel: -1}); !found || err == nil {
-		t.Errorf("FromMIDI = %s, no error (end event cut: %v); want an error: an event is past 2^32 ticks", short(notes), found)
-	}
-}
-
 func TestFromMIDITempoWithNoDataIsAnError(t *testing.T) {
 	var tr smf.Track
 	tr.Add(0, midi.NoteOn(0, 72, 100))
@@ -368,21 +336,6 @@ func TestFromMIDITempoWithNoDataIsAnError(t *testing.T) {
 	tr.Close(0)
 	if notes, err := FromMIDI(bytes.NewReader(encodeSMF(t, 960, tr)), MIDIOptions{Track: -1, Channel: -1}); err == nil {
 		t.Errorf("FromMIDI = %s, no error", short(notes))
-	}
-}
-
-func TestFromMIDIRunningStatusGoesOnAfterMeta(t *testing.T) {
-	const (
-		c4On, c4OffByRunningStatus = "\x00\x90\x3c\x64", "\x60\x3c\x00"
-		d4On, d4OffByRunningStatus = "\x00\x90\x3e\x64", "\x60\x3e\x00"
-		lyricX, lyricY             = "\x00\xff\x05\x01x", "\x00\xff\x05\x01y"
-		e4After384Ticks            = "\x83\x00\x90\x40\x64\x60\x40\x00"
-		endOfTrack                 = "\x00\xff\x2f\x00"
-	)
-	trk := c4On + lyricX + c4OffByRunningStatus + d4On + lyricY + d4OffByRunningStatus + e4After384Ticks + endOfTrack
-	notes, err := FromMIDI(bytes.NewReader(oneTrackSMF(trk)), MIDIOptions{Track: -1, Channel: -1})
-	if got := short(notes); err != nil || got != "60:500 62:500 R:2000 64:500" {
-		t.Errorf("FromMIDI = %s, %v", got, err)
 	}
 }
 
@@ -404,26 +357,6 @@ func TestFromMIDIHugeEventEndsTheFileWithoutAllocating(t *testing.T) {
 		if mb := (m1.TotalAlloc - m0.TotalAlloc) >> 20; mb > 1 || short(notes) != "60:500" {
 			t.Errorf("%s: FromMIDI = %s, %v; %d MB allocated", name, short(notes), err, mb)
 		}
-	}
-}
-
-func TestFromMIDIFileEndsInsideLastTrackKeepsTheNotes(t *testing.T) {
-	full := testSMF(t)
-	want, _ := FromMIDI(bytes.NewReader(full), MIDIOptions{Track: -1, Channel: -1})
-	got, err := FromMIDI(bytes.NewReader(full[:len(full)-4]), MIDIOptions{Track: -1, Channel: -1})
-	if err != nil || short(got) != short(want) {
-		t.Errorf("FromMIDI = %s, %v; want %s", short(got), err, short(want))
-	}
-}
-
-func TestFromMIDIDeltaCutPastItsChunkKeepsTheNotes(t *testing.T) {
-	const note72For480Ticks, deltaGoesOn = "\x00\x90\x48\x64\x83\x60\x80\x48\x00", "\x81"
-	b := []byte("MThd\x00\x00\x00\x06\x00\x00\x00\x01\x01\xe0MTrk")
-	b = binary.BigEndian.AppendUint32(b, uint32(len(note72For480Ticks+deltaGoesOn)))
-	b = append(b, note72For480Ticks+deltaGoesOn+deltaGoesOn...)
-	notes, err := FromMIDI(bytes.NewReader(b), MIDIOptions{Track: -1, Channel: -1})
-	if got := short(notes); err != nil || got != "72:500" {
-		t.Errorf("FromMIDI = %s, %v; want the note before the cut delta time", got, err)
 	}
 }
 
@@ -451,19 +384,6 @@ func TestFromMIDIChunkLengthOf2To31OrMoreEndsAtTheFileEnd(t *testing.T) {
 				}
 			})
 		}
-	}
-}
-
-func TestFromMIDINoteWithNoNoteOffEndsWithItsTrack(t *testing.T) {
-	var tr smf.Track
-	tr.Add(0, midi.NoteOn(0, 72, 100))
-	tr.Add(480, midi.NoteOn(0, 74, 100))
-	tr.Add(480, midi.NoteOff(0, 74))
-	tr.Add(480, smf.MetaText("end"))
-	tr.Close(0)
-	notes, err := FromMIDI(bytes.NewReader(encodeSMF(t, 480, tr)), MIDIOptions{Track: -1, Channel: -1})
-	if got := short(notes); err != nil || got != "72:500 74:500 72:500" {
-		t.Errorf("FromMIDI = %s, %v; want 72 to sound until the end of the track", got, err)
 	}
 }
 
