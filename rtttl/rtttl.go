@@ -121,6 +121,15 @@ type length struct {
 	dot bool
 }
 
+// ns returns how long l plays, in nanoseconds, when a whole note plays whole ns.
+func (l length) ns(whole float64) float64 {
+	v := whole / float64(l.dur)
+	if l.dot {
+		v *= 1.5
+	}
+	return v
+}
+
 // cleanName returns s without colons and control characters (C0, DEL and
 // C1), so that a file name cannot send escape codes to a terminal. It keeps
 // invalid UTF-8 bytes. When a kept byte forms a C1 control with the byte
@@ -150,12 +159,9 @@ func lengths(d time.Duration, bpm int) []length {
 		best, bestErr := length{32, false}, math.Inf(1)
 		for _, dur := range []int{1, 2, 4, 8, 16, 32} {
 			for _, dot := range []bool{false, true} {
-				v := whole / float64(dur)
-				if dot {
-					v *= 1.5
-				}
-				if e := math.Abs(left - v); e < bestErr {
-					best, bestErr = length{dur, dot}, e
+				l := length{dur, dot}
+				if e := math.Abs(left - l.ns(whole)); e < bestErr {
+					best, bestErr = l, e
 				}
 			}
 		}
@@ -168,22 +174,20 @@ func lengths(d time.Duration, bpm int) []length {
 	}
 }
 
+// costPerExtraPiece is the tempo error that each extra token of a note adds.
+const costPerExtraPiece = 100 * time.Millisecond
+
 // tempoError returns how far the RTTTL lengths at bpm are from the note
-// durations, in nanoseconds, plus 100 ms for each extra token.
+// durations, in nanoseconds, plus [costPerExtraPiece] for each extra token.
 func tempoError(notes []piezotone.Note, bpm int) float64 {
 	whole := 4 * float64(time.Minute) / float64(bpm)
 	e := 0.0
 	for _, n := range notes {
-		got := 0.0
 		ls := lengths(n.Duration, bpm)
-		const costPerExtraPiece = 100 * time.Millisecond
 		e += float64(len(ls)-1) * float64(costPerExtraPiece)
+		got := 0.0
 		for _, l := range ls {
-			v := whole / float64(l.dur)
-			if l.dot {
-				v *= 1.5
-			}
-			got += v
+			got += l.ns(whole)
 		}
 		e += math.Abs(got - float64(n.Duration))
 	}
