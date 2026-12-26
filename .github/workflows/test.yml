@@ -57,6 +57,12 @@ jobs:
           for cfg in docs/tla/*.cfg; do
             java -XX:+UseParallelGC -cp "$RUNNER_TEMP/tla2tools.jar" tlc2.TLC -noGenerateSpecTE -workers auto -metadir "$RUNNER_TEMP/states" -config "$cfg" "${cfg%.cfg}.tla"
           done
+      - name: TLA+ past bugs
+        run: docs/tla/mutants.sh "$RUNNER_TEMP/tla2tools.jar" "$RUNNER_TEMP/mutants"
+      - name: TLA+ state graph of the CLI is up to date
+        run: |
+          java -XX:+UseParallelGC -cp "$RUNNER_TEMP/tla2tools.jar" tlc2.TLC -noGenerateSpecTE -workers 1 -fp 0 -metadir "$RUNNER_TEMP/states" -dump dot,actionlabels "$RUNNER_TEMP/CLI.dot" -config docs/tla/CLI.cfg docs/tla/CLI.tla
+          diff cmd/piezotone/testdata/CLI.dot "$RUNNER_TEMP/CLI.dot"
       - name: Lean proofs
         run: |
           curl -fsSL -o "$RUNNER_TEMP/elan.tar.gz" https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz
@@ -64,3 +70,7 @@ jobs:
           tar -xzf "$RUNNER_TEMP/elan.tar.gz" -C "$RUNNER_TEMP"
           "$RUNNER_TEMP/elan-init" -y --no-modify-path --default-toolchain "$(cat docs/lean/lean-toolchain)"
           "$HOME/.elan/bin/lean" docs/lean/Piezotone.lean
+      - name: Lean test vectors are up to date
+        run: |
+          "$HOME/.elan/bin/lean" --run docs/lean/Piezotone.lean
+          git diff --exit-code -- opendisplay/testdata/lean-fit.jsonl rtttl/testdata/lean-encode.jsonl testdata/lean-viterbi.jsonl
