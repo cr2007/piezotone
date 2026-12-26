@@ -1,4 +1,5 @@
-# piezotone
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://github.com/cr2007/piezotone/raw/main/docs/img/banner-dark.png"><img src="https://github.com/cr2007/piezotone/raw/main/docs/img/banner-light.png" alt="Banner: a brass piezo disc with its red lead bent into a stepped melody, beside the name piezotone." width="100%"></picture></p>
+<p align="center"><sub>The red lead is bent into the first two lines of Amazing Grace, as piezotone writes them.</sub></p>
 
 piezotone turns MIDI and audio files into melodies for piezo buzzers. It is a Go library and a
 command. It has no cgo, so it builds for any Go target with `CGO_ENABLED=0`.
