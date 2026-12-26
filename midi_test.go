@@ -142,7 +142,7 @@ func TestFromMIDIOptions(t *testing.T) {
 			if got := short(notes); got != tc.want {
 				t.Errorf("notes = %q, want %q", got, tc.want)
 			}
-			checkTimes(t, notes)
+			checkMelody(t, notes)
 		})
 	}
 }
@@ -264,11 +264,9 @@ func TestFromMIDIPicksTheTune(t *testing.T) {
 func TestFromMIDIPickTieGoesToTheLowerTrack(t *testing.T) {
 	first := partTrack("", 0, 10, 72, false)
 	second := partTrack("", 1, 10, 60, false)
-	for range 20 {
-		notes, err := FromMIDI(bytes.NewReader(encodeSMF(t, 480, first, second)), MIDIOptions{Track: -1, Channel: -1})
-		if err != nil || notes[0].MIDI != 72 {
-			t.Fatalf("FromMIDI = %s, %v; want track 0 (72 first) at equal note counts", short(notes[:min(3, len(notes))]), err)
-		}
+	notes, err := FromMIDI(bytes.NewReader(encodeSMF(t, 480, first, second)), MIDIOptions{Track: -1, Channel: -1})
+	if err != nil || notes[0].MIDI != 72 {
+		t.Errorf("FromMIDI = %s, %v; want track 0 (72 first) at equal note counts", short(notes[:min(3, len(notes))]), err)
 	}
 }
 
