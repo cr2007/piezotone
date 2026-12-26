@@ -4,14 +4,14 @@ Rules for coding agents and people who change this repository.
 
 ## Writing
 
-- Write docs, comments and commit messages in ASD-STE100 Simplified Technical English. No em dashes, no emoji.
+- Write docs, comments and commit messages in ASD-STE100 Simplified Technical English. No em dashes, no emoji. `TestWritingRules` in `agents_test.go` checks the dashes, the emoji and a list of filler words in every `.go`, `.md`, `.tla`, `.cfg`, `.lean` and `.yml` file.
 - Cite a primary source for each algorithm or format in its ADR (`docs/adr`) or in the doc comment of an exported name.
 
 ## Comments
 
 `TestCommentForm` in `comments_test.go` checks these rules.
 
-- Every function and method has a Go doc comment (https://go.dev/doc/comment): a full sentence that starts with its name and says what it returns or does. Use "reports whether" for a boolean. Link exported names as `[Name]` or `[pkg.Name]`. Keep it brief: enough for an IDE hover, not a manual.
+- Every function and method has a Go doc comment (https://go.dev/doc/comment): a full sentence that starts with its name and says what it returns or does. Use "reports whether" for a boolean. Link exported names as `[Name]` or `[pkg.Name]`. Go doc has no `@param` tags: name the parameters and the units in the sentence. Keep it brief: enough for an IDE hover, not a manual.
 - Inside a function, write only step lines: `// Step N: <what this part does>`, or `// Step N.M: ...` inside a long step. At most 12 words. Numbers go up by one. Mark the major parts of a long function; a short function needs none.
 - Write no other implementation comments. Comments go stale, no check enforces them, and they hold excuses for a workaround. Put the reason somewhere else:
   - the what: a name (a function, a variable, a named constant or condition);
@@ -40,9 +40,10 @@ Rules for coding agents and people who change this repository.
 - `gofmt -l .`, `go vet ./...` and `go test ./...` must pass. CI runs them on Linux, macOS and Windows.
 - `TestGolden` compares the CLI output byte for byte. When a change should change the output, check the change, run
   `go test ./cmd/piezotone -run Golden -update` and review the diff. Never update the files to hide a failure.
-- After a change to a parser, run its fuzz test for 60 s with a memory limit and `-fuzzminimizetime 5s`: `capped -m 4G go test -run '^$' -fuzz <Name> -fuzztime 60s -fuzzminimizetime 5s .`. A fuzz input can make a parser allocate gigabytes. With the default minimize time, one worker can spend the whole 60 s on one input, and the run passes after a few hundred inputs.
+- After a change to a parser, run its fuzz test for 60 s with a memory limit and `-fuzzminimizetime 5s`: `capped -m 4G go test -run '^$' -fuzz <Name> -fuzztime 60s -fuzzminimizetime 5s .`. A fuzz input can make a parser allocate gigabytes. With the default minimize time, one worker can spend the whole 60 s on one input, and the run passes after a few hundred inputs. A fuzz target maps its inputs only into the range where its checks hold.
 - After a change to `pitch.go`, `spectrum.go`, `salience.go`, `notes.go` or `drums.go`, `go test -run '^$' -bench FromPCM .` must not get slower.
 - After a change to a decoder loop or the CLI exit path, run its TLA+ spec in `docs/tla`. After a change to `Fit`, `Encode` or `viterbi`, run `lean docs/lean/Piezotone.lean`. ADR 0007 gives the commands. CI runs every spec and the Lean file on Linux (job `formal`).
+- The Lean vectors (`lean-*.jsonl` in `testdata`, `opendisplay/testdata` and `rtttl/testdata`) and `cmd/piezotone/testdata/CLI.dot` are generated: after a change to the model, write them again with the commands in ADR 0007 and review the diff. Never edit them, or a replay test, to hide a difference. When a fix closes a bug that a spec covers, add its mutant to `docs/tla/mutants.sh`.
 - Remove a test only when it kills no mutant that no other test kills, and no spec or past bug needs it. Keep error-path tests: gremlins has no mutant that deletes a statement, so they kill no mutant.
 
 ## MIDI
