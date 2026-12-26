@@ -32,7 +32,7 @@ It is pure Go with no cgo, so the same command works on Linux, macOS and Windows
 The input decides the result more than any flag, so check it first.
 
 - **MIDI gives the best result.** The notes are exact. piezotone takes a track named like a lead
-  (Vocal, Melody), else the busiest part that plays one note at a time above middle C, else the
+  (Vocal, Melody) with at least 20 notes, else the busiest part that plays one note at a time above middle C, else the
   part with the most notes. It skips the drums (channel 9). When notes overlap, the highest note plays, which
   usually keeps the melody. If the wrong part plays, pick it with `-track N` or `-channel N`.
 - **Audio (WAV, MP3, FLAC, Ogg) works when one voice is the loudest**: a whistle, a hum, one
@@ -51,14 +51,15 @@ Read it like this:
 - A low share of voiced frames means most of the sound has no stable pitch: speech, noise, drums
   or a sound effect.
 - The best pitch contrast is how many times stronger the best pitch of the clearest frame was
-  than the mean pitch. A clear tone gives 5 or more; white noise stays below 3. A frame needs the
-  `-voicing` value (default 3).
+  than the mean pitch. A clear tone usually gives 5 or more. White noise stays below 3 at a sample rate
+  of 11 kHz or more. A frame needs the `-voicing` value (default 3).
 
 To accept rougher pitch, lower the voicing a little at a time: `-voicing 2.5`, then 2.
-Higher values find more notes but also more wrong ones, so listen to the result. For a sound effect
+Lower values find more notes but also more wrong ones, so listen to the result. For a sound effect
 or speech, one or two notes is often the best possible result. That is the buzzer's limit, not a bug.
 
-`-min-note MS` (default 60) drops notes shorter than MS. Raise it to remove short glitches.
+`-min-note MS` (default 60) joins a note shorter than MS to the note before it. Raise it to remove
+short glitches.
 
 `-drums` keeps the beat: a held note is struck again on each drum hit, and a drum hit in a rest
 becomes a short high tick. Use it for a ringtone or jingle with sparse drums. Leave it off for a

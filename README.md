@@ -34,9 +34,10 @@ piezotone follows the loudest voice, so a mix with no clear lead gives a poor me
 ## How it works
 
 From a MIDI file, piezotone takes the tune: a track named like a lead (for example "Vocal" or
-"Melody"), else the busiest part that plays one note at a time above middle C, else the part with
-the most notes. It skips the drums on channel 9 (10 in General MIDI numbering). When notes overlap,
-the highest note sounds. Use `-track` and `-channel` to pick another part.
+"Melody") with at least 20 notes, else the busiest part that plays one note at a time above middle
+C, else the part with the most notes. It skips the drums on channel 9 (10 in General MIDI
+numbering). When notes overlap, the highest note sounds. Use `-track` and `-channel` to pick another
+part.
 
 From audio, piezotone sums the spectrum at the partials of each semitone, every 10 ms (harmonic
 summation). A smooth path (Viterbi) then follows the loudest voice. This keeps the melody over a
@@ -93,7 +94,8 @@ hi-hat, the listener preferred the output without `-drums` (86 against 32).
 piezotone was tested on one OpenDisplay e-paper display (800 x 480, black and white, firmware
 2.27.1) with go-opendisplay, at duty 10%. A microphone measured that display at duty 30%. All 59
 semitones from G#4 (415 Hz) to F#9 (11.8 kHz) play within 1.2 cents of equal temperament (mean
-0.4 cents). Note starts are within 10 ms of the plan, also across frames.
+0.4 cents). Note starts are within 10 ms of the plan in a 29 s scale, and within 30 ms in a song of
+2 frames.
 
 ## Limits
 
@@ -111,7 +113,7 @@ A piezo plays square-wave tones only.
 ```
 
 The pitch contrast is how many times stronger the best pitch is than the mean pitch. A clear tone
-gives 5 or more; white noise stays below 3. For a rough pitch, try `-voicing 2.5` to `2`.
+usually gives 5 or more. White noise stays below 3 at a sample rate of 11 kHz or more. For a rough pitch, try `-voicing 2.5` to `2`.
 
 Each note is a whole semitone. The OpenDisplay buzzer can play quarter tones, but piezotone does
 not write them.

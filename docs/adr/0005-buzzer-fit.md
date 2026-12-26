@@ -19,7 +19,7 @@ The OpenDisplay firmware 2.x buzzer plays indexes 117 to 234 (403 Hz to 11840 Hz
 
 ## Evidence
 
-- Device, 2026-12-02 (volume 30, local `piezo-sweep` skill): a 29 s scale with no rests, mean error 0.3 cents, onsets within 10 ms, no drift. Equal notes with a 5 to 40 ms gap all dip 9 to 13 dB, so the 5 ms gap keeps them apart. POP909 song 003 through the CLI (25 s, 2 frames): mean 1.5 cents, onsets within 30 ms.
+- Device, 2026-12-02 (volume 30, local `piezo-sweep` skill): a 29 s scale with no rests, mean error 0.3 cents, onsets within 10 ms, no drift. Equal notes with a 5 to 40 ms gap all dip 9 to 13 dB, so the 5 ms gap keeps them apart. POP909 song 003 through the CLI (25 s, 2 frames): mean 1.5 cents, onsets within 30 ms. A sweep of the 59 semitones from G#4 to F#9 at volume 30: within 1.2 cents, mean 0.4 cents.
 - Tests: `opendisplay_test.go`, `TestRunNoCutByDefault`, the golden tests.
 
 ## Consequences
