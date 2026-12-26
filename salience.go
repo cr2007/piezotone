@@ -7,9 +7,9 @@ import (
 )
 
 const (
-	partials            = 8
-	partialDecay        = 0.8
-	jumpCostPerSemitone = 0.15
+	partials            = 8    // partials of a semitone that harmonic summation adds
+	partialDecay        = 0.8  // weight of partial h+1 over the weight of partial h
+	jumpCostPerSemitone = 0.15 // log salience that viterbi pays per semitone of change
 )
 
 // Coefficients of the ReplayGain equal-loudness filter at 44.1 kHz, as in
@@ -54,6 +54,7 @@ func equalLoudness(n, rate int) []float64 {
 // its ratio to the mean salience, or 0 and 0 when no peak adds to sal. mag
 // is a work buffer.
 func harmonicSalience(spec magFFT, gain, frame, mag, sal, odd []float64, lo, rate int) (best, contrast float64) {
+	// Step 1: Add the partials of each peak within 40 dB of the top.
 	top := spec.run(frame, gain, mag)
 	clear(sal)
 	clear(odd)
@@ -67,6 +68,7 @@ func harmonicSalience(spec magFFT, gain, frame, mag, sal, odd []float64, lo, rat
 		pitch := midiOf((float64(j) + offset) * float64(rate) / float64(len(frame)))
 		addPartial(sal, odd, lo, pitch, math.Exp(logAmp))
 	}
+	// Step 2: Find the best salience and its ratio to the mean.
 	sum := 0.0
 	for _, v := range sal {
 		best, sum = max(best, v), sum+v

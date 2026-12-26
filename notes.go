@@ -6,15 +6,15 @@ import (
 )
 
 const (
-	snapBackMS   = 80
+	snapBackMS   = 80   // a note start moves back to an attack up to this far
 	onsetRise    = 0.05 // an onset is this part of the top flux above the mean flux around it
 	attackRise   = 0.15 // an attack that may move a note start is this part above it
-	splitRise    = 2.0
-	scoopMS      = 80
-	farSemitones = 12 // a note this far from the notes around it may be noise
-	noisierDB    = 6  // a far note this much flatter than the notes around it is noise
-	quietDB      = -5 // a far note this much quieter than the notes around it is a breath
-	vibratoMS    = 100
+	splitRise    = 2.0  // a repeated note splits where the rise at its partials is above this
+	scoopMS      = 80   // a scoop into the next note is this long or shorter
+	farSemitones = 12   // a note this far from the notes around it may be noise
+	noisierDB    = 6    // a far note this much flatter than the notes around it is noise
+	quietDB      = -5   // a far note this much quieter than the notes around it is a breath
+	vibratoMS    = 100  // a vibrato step is this long or shorter
 )
 
 // median returns, for each label, the median of the win labels around it.
@@ -428,6 +428,7 @@ func holdNotes(steps []step, onsets []bool) []step {
 	for _, s := range steps {
 		start := f
 		f += s.ms / hopMS
+		// Step 1: Join a short departure with no onset into the note.
 		if len(out) > 0 {
 			cur := &out[len(out)-1]
 			isDeparture := s.midi != Rest && cur.midi != Rest && iabs(s.midi-cur.midi) <= 1 && s.ms < vibratoMS
@@ -439,6 +440,7 @@ func holdNotes(steps []step, onsets []bool) []step {
 				continue
 			}
 		}
+		// Step 2: Start a new note and count its frames.
 		out = append(out, s)
 		clear(frames[lo : hi+1])
 		lo, hi = 0, -1

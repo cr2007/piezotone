@@ -20,6 +20,7 @@ type PCMOptions struct {
 	Drums        bool    // strike held notes again on drum hits and put a tick on hits in rests
 }
 
+// hopMS is the time from one analysis frame to the next.
 const hopMS = 10
 
 // FromPCM finds the main melody of mono samples and cuts it into notes. For
@@ -29,8 +30,9 @@ const hopMS = 10
 // over a quieter backing chord or bass. It does not work for music in which
 // no one voice is clearly the loudest. When it finds no pitched note, the
 // error is a [*NoNotesError]. A sample that is NaN or infinite counts as 0.
-// Audio longer than 30 min, or 30 min of 48 kHz samples at a higher rate, is an error.
-// docs/adr/0003 gives the steps, their sources and the evidence.
+// Audio longer than 30 min, or 30 min of 48 kHz samples at a higher rate,
+// is an error. docs/adr/0003 gives the steps, their sources and the
+// evidence.
 func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 	// Step 1: Check the input and fill in the default options.
 	const minRateForOneSamplePerHop = 1000 / hopMS
@@ -57,6 +59,7 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 	}
 	size := largestPow2UpTo(rate / 10)
 	n := int((int64(len(samples))*1000 + int64(rate)*hopMS - 1) / (int64(rate) * hopMS))
+
 	// Step 3: Set each sample that is NaN or infinite to 0.
 	notFinite := func(v float32) bool { return math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) }
 	if slices.ContainsFunc(samples, notFinite) {

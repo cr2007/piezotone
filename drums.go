@@ -11,8 +11,8 @@ import (
 const TickMIDI = 96
 
 const (
-	drumStrikeGapMS = 25
-	drumTickMS      = 15
+	drumStrikeGapMS = 25 // rest before a held note that a hit strikes again
+	drumTickMS      = 15 // length of a tick on a hit in a rest
 )
 
 // drumOnsets marks the drum hits in the short log spectrum L: the peaks of
