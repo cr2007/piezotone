@@ -13,10 +13,12 @@ import (
 	"github.com/cr2007/piezotone"
 )
 
+// parseMelody reads the melody notation m back into steps. It is written
+// apart from [Melody], as the reference for its note names.
 func parseMelody(m string) ([]Step, error) {
 	semis := map[byte]int{'C': 0, 'D': 2, 'E': 4, 'F': 5, 'G': 7, 'A': 9, 'B': 11}
 	var out []Step
-	for _, tok := range strings.Fields(m) {
+	for tok := range strings.FieldsSeq(m) {
 		name, msText, ok := strings.Cut(tok, ":")
 		ms, err := strconv.Atoi(msText)
 		if !ok || err != nil || ms < UnitMS || ms > MaxNoteMS || ms%UnitMS != 0 {
@@ -51,6 +53,8 @@ func parseMelody(m string) ([]Step, error) {
 	return out, nil
 }
 
+// checkPlayable fails t when the melody m does not read back as notes, or
+// when it does not fit one sealed frame of the buzzer.
 func checkPlayable(t *testing.T, m string, notes []Step) {
 	t.Helper()
 	steps, err := parseMelody(m)
@@ -222,6 +226,7 @@ func TestFitWarningsTellWhatChanged(t *testing.T) {
 		{"one octave below the range moves up by one", []Step{n(MinIndex-24, 100)}, FitOptions{}, []Step{n(MinIndex, 100)}, []string{"moved the melody up by 1 octave(s) into 400 to 12000 Hz"}},
 		{"one octave above the range moves down by one", []Step{n(MaxIndex+24, 100)}, FitOptions{}, []Step{n(MaxIndex, 100)}, []string{"moved the melody down by 1 octave(s) into 400 to 12000 Hz"}},
 		{"a cut counts each dropped piece of a long note", []Step{n(120, 1000), n(122, 3000)}, FitOptions{MaxMS: 1500}, []Step{n(120, 1000), n(122, 500)}, []string{"dropped the last 2.5 s (2 note(s)): one play holds at most 104 notes and 1 s"}},
+		{"a cut counts the rest of a note and each later note", []Step{n(120, 2*MaxNoteMS), n(121, MaxNoteMS)}, FitOptions{MaxNotes: 1}, []Step{n(120, MaxNoteMS)}, []string{"dropped the last 2.5 s (2 note(s)): one play holds at most 1 notes and 30 s"}},
 	} {
 		if got, warns := fit(c.in, c.o); !slices.Equal(got, c.want) || !slices.Equal(warns, c.warns) {
 			t.Errorf("%s: fit = %v, %q; want %v, %q", c.name, got, warns, c.want, c.warns)
@@ -362,12 +367,5 @@ func TestSplitAndCutStopsAtTheCut(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("splitAndCut still runs after 10 s: it splits the part past the cut piece by piece")
-	}
-}
-
-func TestSplitAndCutCountsEachPieceThatItDrops(t *testing.T) {
-	steps, warns := splitAndCut([]Step{{Index: 120, MS: 2 * MaxNoteMS}, {Index: 121, MS: MaxNoteMS}}, FitOptions{MaxNotes: 1, MaxMS: math.MaxInt})
-	if len(steps) != 1 || len(warns) != 1 || !strings.Contains(warns[0], "(2 note(s))") {
-		t.Errorf("got %v and %q; want one step and a warning about 2 dropped notes: the rest of the first note and the second note", steps, warns)
 	}
 }
