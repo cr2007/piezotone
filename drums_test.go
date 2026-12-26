@@ -91,36 +91,23 @@ func TestDrumOnsetsPicksPeaksAsLibrosa(t *testing.T) {
 				L.row(f)[k] = level
 			}
 		}
-		var got []int
-		for f, hit := range drumOnsets(L) {
-			if hit {
-				got = append(got, f)
-			}
-		}
-		if !slices.Equal(got, c.want) {
+		if got := trueAt(drumOnsets(L)); !slices.Equal(got, c.want) {
 			t.Errorf("%s: hits at frames %v, want %v", c.name, got, c.want)
 		}
 	}
 }
 
 func TestAddDrumsTicksInRestsAndStrikesHeldNotes(t *testing.T) {
-	hitsAt := func(n int, frames ...int) []bool {
-		pk := make([]bool, n)
-		for _, f := range frames {
-			pk[f] = true
-		}
-		return pk
-	}
 	for _, c := range []struct {
 		name string
 		in   []step
 		pk   []bool
 		out  []step
 	}{
-		{"a hit on the first frame of a rest is a tick at its start", []step{{69, 100}, {Rest, 200}}, hitsAt(30, 10), []step{{69, 100}, {TickMIDI, drumTickMS}, {Rest, 185}}},
-		{"a hit less than a tick before the end of a rest is no tick", []step{{Rest, 100}}, hitsAt(10, 9), []step{{Rest, 100}}},
-		{"the rest goes on after a tick", []step{{Rest, 200}}, hitsAt(20, 5), []step{{Rest, 50}, {TickMIDI, drumTickMS}, {Rest, 135}}},
-		{"a hit within 25 ms of a strike does not strike again", []step{{69, 400}}, hitsAt(40, 20, 21), []step{{69, 175}, {Rest, drumStrikeGapMS}, {69, 200}}},
+		{"a hit on the first frame of a rest is a tick at its start", []step{{69, 100}, {Rest, 200}}, trueOnlyAt(30, 10), []step{{69, 100}, {TickMIDI, drumTickMS}, {Rest, 185}}},
+		{"a hit less than a tick before the end of a rest is no tick", []step{{Rest, 100}}, trueOnlyAt(10, 9), []step{{Rest, 100}}},
+		{"the rest goes on after a tick", []step{{Rest, 200}}, trueOnlyAt(20, 5), []step{{Rest, 50}, {TickMIDI, drumTickMS}, {Rest, 135}}},
+		{"a hit within 25 ms of a strike does not strike again", []step{{69, 400}}, trueOnlyAt(40, 20, 21), []step{{69, 175}, {Rest, drumStrikeGapMS}, {69, 200}}},
 	} {
 		if got := addDrums(c.in, c.pk); !slices.Equal(got, c.out) {
 			t.Errorf("%s: got %v, want %v", c.name, got, c.out)
