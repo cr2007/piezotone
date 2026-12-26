@@ -527,10 +527,10 @@ func TestFromMIDITimesMatchTheTicks(t *testing.T) {
 					part = longestDelta
 				}
 				gap += uint64(part)
-				trk.WriteString(vlq(part) + "\xff\x01\x00")
+				fmt.Fprintf(&trk, "%s\xff\x01\x00", vlq(part))
 			}
 			length := uint32(1 + r.IntN(4*ppq))
-			trk.WriteString("\x00\x90" + string(rune(60+k)) + "\x64" + vlq(length) + "\x80" + string(rune(60+k)) + "\x00")
+			fmt.Fprintf(&trk, "\x00\x90%c\x64%s\x80%c\x00", 60+k, vlq(length), 60+k)
 			ms := func(t uint64) int64 { return int64(math.Round(float64(t) * 500 / ppq)) }
 			if gap > 0 && k > 0 {
 				want = append(want, fmt.Sprintf("R:%d", ms(ticks+gap)-ms(ticks)))
