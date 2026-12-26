@@ -16,48 +16,29 @@ import (
 )
 
 func writeWAV(samples []float32, rate, channels, bits, format int, extensible bool) []byte {
-	var data bytes.Buffer
+	var data []byte
 	for _, s := range samples {
+		v := float64(s)
 		switch {
 		case format == waveFormatFloat:
-			binary.Write(&data, binary.LittleEndian, s)
+			data = binary.LittleEndian.AppendUint32(data, math.Float32bits(s))
 		case bits == 8:
-			data.WriteByte(byte(int(math.Round(float64(s)*127)) + 128))
+			data = append(data, byte(int(math.Round(v*127))+128))
 		case bits == 16:
-			binary.Write(&data, binary.LittleEndian, int16(math.Round(float64(s)*32767)))
+			data = binary.LittleEndian.AppendUint16(data, uint16(int16(math.Round(v*32767))))
 		case bits == 24:
-			v := int32(math.Round(float64(s) * 8388607))
-			data.Write([]byte{byte(v), byte(v >> 8), byte(v >> 16)})
+			x := int32(math.Round(v * 8388607))
+			data = append(data, byte(x), byte(x>>8), byte(x>>16))
 		case bits == 32:
-			binary.Write(&data, binary.LittleEndian, int32(math.Round(float64(s)*2147483647)))
+			data = binary.LittleEndian.AppendUint32(data, uint32(int32(math.Round(v*2147483647))))
 		}
 	}
-	align := channels * bits / 8
-	fmtc := new(bytes.Buffer)
-	tag := format
+	fmtBody := wavFmt(format, channels, rate, bits)
 	if extensible {
-		tag = waveFormatExtensible
+		fmtBody = wavFmt(waveFormatExtensible, channels, rate, bits, extensibleTail(bits, format)...)
 	}
-	binary.Write(fmtc, binary.LittleEndian, []uint16{uint16(tag), uint16(channels)})
-	binary.Write(fmtc, binary.LittleEndian, []uint32{uint32(rate), uint32(rate * align)})
-	binary.Write(fmtc, binary.LittleEndian, []uint16{uint16(align), uint16(bits)})
-	if extensible {
-		binary.Write(fmtc, binary.LittleEndian, []uint16{22, uint16(bits), 0, 0, uint16(format)})
-		restOfSubformatGUID := make([]byte, 14)
-		fmtc.Write(restOfSubformatGUID)
-	}
-	var b bytes.Buffer
-	b.WriteString("RIFF")
-	binary.Write(&b, binary.LittleEndian, uint32(4+8+fmtc.Len()+8+3+1+8+data.Len()))
-	b.WriteString("WAVEfmt ")
-	binary.Write(&b, binary.LittleEndian, uint32(fmtc.Len()))
-	b.Write(fmtc.Bytes())
-	oddChunkWithPadByte := []byte("JUNK\x03\x00\x00\x00\x01\x02\x03\x00")
-	b.Write(oddChunkWithPadByte)
-	b.WriteString("data")
-	binary.Write(&b, binary.LittleEndian, uint32(data.Len()))
-	b.Write(data.Bytes())
-	return b.Bytes()
+	oddChunkWithPadByte := wavChunk("JUNK", []byte{1, 2, 3})
+	return riffFile("RIFF", "WAVE", fmtBody, slices.Concat(oddChunkWithPadByte, wavChunk("data", data)))
 }
 
 func wavChunk(id string, body []byte) []byte {
@@ -79,8 +60,18 @@ func wavFmt(format, channels, rate, bits int, extra ...byte) []byte {
 	return append(b, extra...)
 }
 
+func extensibleTail(validBits, subformat int) []byte {
+	const cbSize, noChannelMask = "\x16\x00", "\x00\x00\x00\x00"
+	b := binary.LittleEndian.AppendUint16([]byte(cbSize), uint16(validBits))
+	b = binary.LittleEndian.AppendUint16(append(b, noChannelMask...), uint16(subformat))
+	restOfSubformatGUID := make([]byte, 14)
+	return append(b, restOfSubformatGUID...)
+}
+
 func riffFile(magic, form string, fmtBody, data []byte) []byte {
-	return slices.Concat([]byte(magic), []byte{0, 0, 0, 0}, []byte(form), wavChunk("fmt ", fmtBody), data)
+	fmtChunk := wavChunk("fmt ", fmtBody)
+	size := binary.LittleEndian.AppendUint32(nil, uint32(len(form)+len(fmtChunk)+len(data)))
+	return slices.Concat([]byte(magic), size, []byte(form), fmtChunk, data)
 }
 
 func TestReadWAVMixesEachBitDepthToMono(t *testing.T) {
