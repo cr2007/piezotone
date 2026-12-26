@@ -4,6 +4,8 @@
 (* run returns. A decoder panic is a decode error (the recover in Decode).  *)
 (* PartialWrites: a write can fail after some bytes. readInput refuses a    *)
 (* file that is not regular or is past the input limit, before it reads.    *)
+(* NoWarningWithNoSteps is a witness: TLC must find a state that breaks it  *)
+(* (docs/tla/mutants.sh), so the Fit warnings print also with no step.      *)
 EXTENDS Integers, Sequences
 
 CONSTANTS PartialWrites
@@ -103,6 +105,8 @@ HintIffNoNotes ==
 ExitCode ==
     stage = "done" => /\ exit \in {0, 2}
                       /\ exit = 0 <=> err \in {"none", "help"}
+
+NoWarningWithNoSteps == ~(err = "noSteps" /\ \E i \in 1..Len(stderr) : stderr[i] = "warn")
 
 Termination == <>(stage = "done")
 =============================================================================

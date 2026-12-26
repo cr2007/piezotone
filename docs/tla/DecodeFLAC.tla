@@ -5,7 +5,8 @@
 (* Bytes is the length of the input. A frame is the sample count of each     *)
 (* subframe. CapPerHz stands for 30 min and LimitRate for 48000 Hz.          *)
 (* The recover in Decode turns a library panic into the end state            *)
-(* badFile.                                                                  *)
+(* badFile. SamplesBounded: at any rate, the loop holds at most one frame    *)
+(* past the limit at LimitRate.                                              *)
 EXTENDS Integers, Sequences
 
 CONSTANTS Bytes, MaxCh, MaxK, Rates, CapPerHz, LimitRate, Promises
@@ -85,6 +86,8 @@ CapHolds == /\ result = "ok" => Len(out) <= Cap(rate)
             /\ result = "tooLong" => Len(out) > Cap(rate)
 
 RateKnown == result \in {"ok", "tooLong"} => rate > 0
+
+SamplesBounded == Len(out) <= CapPerHz * LimitRate + MaxK
 
 Termination == <>(pc = "done")
 =============================================================================
