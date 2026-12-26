@@ -1,4 +1,4 @@
 # Golden outputs and inputs must keep their bytes on Windows checkouts.
 cmd/piezotone/testdata/** -text
-# README images stay in Git LFS, so the Go module zip holds small pointer files.
+# README images stay in Git LFS. docs/img/go.mod keeps them out of the Go module zip.
 docs/img/*.png filter=lfs diff=lfs merge=lfs -text
