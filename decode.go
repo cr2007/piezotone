@@ -32,12 +32,12 @@ func withRoomFor(claimed int64, rate int) []float32 {
 // IsMIDI reports whether b starts like a standard MIDI file.
 func IsMIDI(b []byte) bool { return bytes.HasPrefix(b, []byte("MThd")) }
 
-// Decode reads a WAV, MP3, FLAC or Ogg Vorbis file. It finds the format from
-// the first bytes, mixes the channels down to mono and returns the samples
-// and the sample rate. Integer PCM is in [-1, 1]; float WAV and lossy data
-// can go past it. It stops with an error after 30 min of compressed audio, or
-// after 30 min of 48 kHz samples at a higher rate. A panic in the MP3, FLAC
-// or Ogg Vorbis decoder becomes an error.
+// Decode reads a WAV, MP3, FLAC or Ogg Vorbis file b, with the format found
+// from its first bytes. It returns the samples mixed down to mono and the
+// sample rate in Hz. Integer PCM is in [-1, 1]; float WAV and lossy data can
+// go past it. It returns an error for audio longer than 30 min (above 48 kHz,
+// longer than 30 min of 48 kHz samples) and for a panic in the MP3, FLAC or
+// Ogg Vorbis decoder.
 func Decode(b []byte) (s []float32, rate int, err error) {
 	if len(b) >= 12 && string(b[:4]) == "RIFF" && string(b[8:12]) == "WAVE" {
 		return ReadWAV(bytes.NewReader(b))

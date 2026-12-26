@@ -26,6 +26,8 @@ func MIDIHz(m int) float64 { return 440 * math.Pow(2, float64(m-69)/12) }
 // midiOf returns the MIDI note number of the frequency hz, with a fraction.
 func midiOf(hz float64) float64 { return 69 + 12*math.Log2(hz/440) }
 
+// A step is one note or rest of a melody before [timed]: its MIDI note
+// number or [Rest], and its length in ms.
 type step struct{ midi, ms int }
 
 // timed returns steps as notes. Each note starts where the note before it ends.
