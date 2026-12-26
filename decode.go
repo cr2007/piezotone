@@ -93,10 +93,9 @@ func decodeMP3(b []byte) (out []float32, rate int, err error) {
 		if rate != 0 && info.SampleRate != rate {
 			return nil, 0, fmt.Errorf("piezotone: MP3: the sample rate changes from %d Hz to %d Hz", rate, info.SampleRate)
 		}
-		// Step 2.3: Read the delay and padding from the first frame.
-		first := rate == 0
-		rate = info.SampleRate
-		if first {
+		// Step 2.3: Take the rate, delay and padding from the first frame.
+		if rate == 0 {
+			rate = info.SampleRate
 			var isTagFrame bool
 			if skip, pad, isTagFrame = lameTag(frame); isTagFrame {
 				continue
