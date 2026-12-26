@@ -2,7 +2,8 @@
 # Integer facts of the piezotone output
 
 A Lean 4 model of the integer parts of the Go code, with proofs. Core Lean only (no Mathlib).
-Check: `lean docs/lean/Piezotone.lean`. It must give no output.
+Check: `lean docs/lean/Piezotone.lean`. It must give no output. `lean --run docs/lean/Piezotone.lean`
+writes the test vectors of section 7.
 
 Each definition has the name of its Go function and cites the Go file.
 The model uses unbounded `Int`. Go uses 64-bit `int`, so the model ignores overflow.
@@ -1375,4 +1376,121 @@ theorem viterbi3_eq_viterbi (n : Nat) (k : Int) (e : Nat → Nat → Int) (T : N
   rw [hpick]
   exact viterbiTrace3_eq n k e hn T _ t hc
 
+/-! ## 7. Test vectors
+
+`lean --run docs/lean/Piezotone.lean`, from the repository root, writes the outputs of the model
+definitions above for fixed inputs. Go tests replay them against the Go code. The inputs are
+exhaustive grids in small ranges around the boundaries of each function. -/
+
+/-- Models the current Go code. `MIDIIndex` in `opendisplay/opendisplay.go`. -/
+def MIDIIndex (m : Int) : Int := 2 * m - 18
+
+/-- Models the current Go code. `folded` of `octaverule.Move` with the `Range` of
+`shiftIntoRange`: the notes that move again after the shift of the melody. -/
+def opendisplay.folded (shift : Int) (xs : List Int) : Nat :=
+  (xs.filter fun x => opendisplay.octavesInto (x + indexesPerOctave * shift) != 0).length
+
+/-- Models the current Go code. `folded` of `octaverule.Move` with the `Range` of
+`moveIntoRange`. -/
+def rtttl.folded (shift : Int) (ms : List Int) : Nat :=
+  (ms.filter fun m => rtttl.octavesInto (m + 12 * shift) != 0).length
+
+/-- Test vector helper, not Go code. A JSON array of integers. -/
+def jsonInts (xs : List Int) : String := "[" ++ ",".intercalate (xs.map toString) ++ "]"
+
+/-- Test vector helper, not Go code. A JSON object; each value is JSON text. -/
+def jsonObj (fields : List (String × String)) : String :=
+  "{" ++ ",".intercalate (fields.map fun (k, v) => "\"" ++ k ++ "\":" ++ v) ++ "}"
+
+/-- Test vector helper, not Go code. Every list of length `n` with elements from `xs`. -/
+def tuples {α : Type} (xs : List α) : Nat → List (List α)
+  | 0 => [[]]
+  | n + 1 => xs.flatMap fun x => (tuples xs n).map (x :: ·)
+
+/-- Test vector helper, not Go code. The integers `lo` to `hi`. -/
+def ints (lo hi : Int) : List Int := (List.range (hi - lo + 1).toNat).map fun i => lo + Int.ofNat i
+
+/-- Test vector, `Fit`: pitched notes `(midi, ms)` and the shift, the fold count and the index
+of each note after `shiftIntoRange`. -/
+def fitOctaveVector (notes : List (Int × Int)) : String :=
+  let xs := notes.map fun n => MIDIIndex n.1
+  let shift := opendisplay.shiftIntoRangeOctaves (weightedMedian (notes.map fun n => (MIDIIndex n.1, n.2)))
+  jsonObj [("kind", "\"octave\""), ("midi", jsonInts (notes.map (·.1))),
+    ("ms", jsonInts (notes.map (·.2))), ("shift", toString shift),
+    ("folded", toString (opendisplay.folded shift xs)),
+    ("index", jsonInts (xs.map (opendisplay.shiftIntoRangeNote shift)))]
+
+/-- Test vector, `Fit`: note lengths in ms and their lengths on the 5 ms grid (`onGridMS`). -/
+def fitGridVector (ds : List Int) : String :=
+  jsonObj [("kind", "\"grid\""), ("ms", jsonInts ds), ("grid", jsonInts (onGridMS 0 0 ds))]
+
+/-- Test vector, `Fit`: the length of one note in ms and its pieces (`splitAndCutPieces`). -/
+def fitSplitVector (ms : Int) : String :=
+  jsonObj [("kind", "\"split\""), ("note", toString ms), ("pieces", jsonInts (splitAndCutPieces ms))]
+
+/-- Test vector, `Encode`: pitched notes `(midi, ms)` and the shift, the fold count and the
+MIDI key of each note after `moveIntoRange`. -/
+def encodeVector (notes : List (Int × Int)) : String :=
+  let ms := notes.map (·.1)
+  let shift := rtttl.bestOctaveShift (weightedMedian notes)
+  jsonObj [("midi", jsonInts ms), ("ms", jsonInts (notes.map (·.2))), ("shift", toString shift),
+    ("folded", toString (rtttl.folded shift ms)), ("key", jsonInts (ms.map (rtttl.encodeNote shift)))]
+
+/-- Test vector, `viterbi`: `nc` columns, the rows of values `m`, the path, its score and the
+number of paths with that score. Go gets the values `m * scale` and a jump cost of 0.15 per
+semitone; the model gets the integer values `unit * m` and a jump cost `k`, with
+`scale / unit = 0.15 / k`. -/
+def viterbiVector (scale : String) (unit k : Int) (nc : Nat) (rows : List (List Int)) : String :=
+  let e := fun (t c : Nat) => unit * (rows.getD t []).getD c 0
+  let T := rows.length - 1
+  let path := (List.range rows.length).map (viterbi nc k e T)
+  let score := fun (p : List Nat) => pathScore k e (fun t => p.getD t 0) T
+  let optimal := (tuples (List.range nc) rows.length).filter fun p => score p == score path
+  jsonObj [("scale", scale), ("unit", toString unit), ("k", toString k), ("nc", toString nc),
+    ("values", "[" ++ ",".intercalate (rows.map jsonInts) ++ "]"),
+    ("path", jsonInts (path.map Int.ofNat)), ("score", toString (score path)),
+    ("optimal", toString optimal.length)]
+
+/-- Test vector helper, not Go code. The text of a JSON Lines file. -/
+def jsonLines (xs : List String) : String := String.join (xs.map (· ++ "\n"))
+
+/-- Test vector helper, not Go code. The vectors of `Fit`. The octave notes are in range,
+1 or 2 octaves out (MIDI 67 and 56, 127 and 139), or far out. -/
+def fitVectors : List String :=
+  let single := ((ints (-2) 140).filter (· != -1) ++ [-1000000, 1000000]).map fun m => [(m, 5)]
+  let s := [0, 56, 67, 68, 126, 127]
+  let pairs := (tuples s 2).flatMap fun ms => (tuples [5, 10] 2).map fun ws => ms.zip ws
+  let triples := (tuples s 3).map fun ms => ms.map fun m => (m, 5)
+  let splits := (ints 1 10 ++ ints 250 260 ++ ints 505 515 ++ ints 760 770).map (5 * ·)
+  (single ++ pairs ++ triples).map fitOctaveVector
+    ++ ((List.range 3).flatMap fun n => tuples (ints 0 7) (n + 1)).map fitGridVector
+    ++ splits.map fitSplitVector
+
+/-- Test vector helper, not Go code. The vectors of `Encode`. The notes are in range, 1 or 2
+octaves out (MIDI 59 and 47, 108 and 120), or far out. -/
+def encodeVectors : List String :=
+  let single := ((ints (-2) 130).filter (· != -1) ++ [-1000000, 1000000]).map fun m => [(m, 100)]
+  let s := [0, 48, 59, 60, 107, 108]
+  let pairs := (tuples s 2).flatMap fun ms => (tuples [100, 200] 2).map fun ws => ms.zip ws
+  let triples := (tuples s 3).map fun ms => ms.map fun m => (m, 100)
+  (single ++ pairs ++ triples).map encodeVector
+
+/-- Test vector helper, not Go code. The vectors of `viterbi`, on 1 to 3 columns. First, every
+grid of 1 to 3 rows with the values 0 and 1/8: a value step is smaller than a jump of one
+semitone. Then every grid of 2 rows with values in units of the jump cost, 0 or 1 in the first
+row and 0 to 2 in the second: many paths tie. With 2 rows and these values, each float64 score
+in Go is its exact score, rounded once, so Go sees the same ties. -/
+def viterbiVectors : List String :=
+  ((List.range 3).flatMap fun r => (List.range 3).flatMap fun c =>
+    (tuples (tuples [0, 1] (c + 1)) (r + 1)).map (viterbiVector "0.125" 5 6 (c + 1)))
+  ++ (List.range 3).flatMap fun c =>
+    ((tuples [0, 1] (c + 1)).flatMap fun r0 => (tuples [0, 1, 2] (c + 1)).map fun r1 => [r0, r1]).map
+      (viterbiVector "0.15" 1 1 (c + 1))
+
 end Piezotone
+
+/-- Writes the test vectors of section 7 into the testdata folders of the Go packages. -/
+def main : IO Unit := do
+  IO.FS.writeFile "opendisplay/testdata/lean-fit.jsonl" (Piezotone.jsonLines Piezotone.fitVectors)
+  IO.FS.writeFile "rtttl/testdata/lean-encode.jsonl" (Piezotone.jsonLines Piezotone.encodeVectors)
+  IO.FS.writeFile "testdata/lean-viterbi.jsonl" (Piezotone.jsonLines Piezotone.viterbiVectors)

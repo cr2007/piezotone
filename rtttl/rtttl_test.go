@@ -1,9 +1,11 @@
 package rtttl
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -337,5 +339,91 @@ func TestEncodeSlowsABPMAboveTheFastestTempo(t *testing.T) {
 	got, warns = Encode([]piezotone.Note{{MIDI: 69, Duration: time.Second}}, Options{BPM: 900})
 	if !strings.Contains(got, ",b=900:") || len(warns) != 0 {
 		t.Errorf("BPM 900 gave %q and warnings %q; want b=900 and no warning: 900 is the fastest tempo", got, warns)
+	}
+}
+
+// leanEncodeVector is one line of testdata/lean-encode.jsonl, which
+// `lean --run docs/lean/Piezotone.lean` writes from the Lean model of the
+// octave rule of Encode.
+type leanEncodeVector struct {
+	MIDI, MS      []int
+	Shift, Folded int
+	Key           []int
+}
+
+// readLeanEncodeVectors returns the vectors in testdata/lean-encode.jsonl.
+func readLeanEncodeVectors(t *testing.T) []leanEncodeVector {
+	t.Helper()
+	b, err := os.ReadFile("testdata/lean-encode.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vs []leanEncodeVector
+	for line := range strings.Lines(string(b)) {
+		var v leanEncodeVector
+		if err := json.Unmarshal([]byte(line), &v); err != nil {
+			t.Fatalf("%q: %v", line, err)
+		}
+		vs = append(vs, v)
+	}
+	return vs
+}
+
+// rtttlKeys returns the MIDI key of each note of the RTTTL text s, or an
+// error for a rest or a token that it cannot read.
+func rtttlKeys(s string) ([]int, error) {
+	parts := strings.Split(s, ":")
+	if len(parts) != 3 {
+		return nil, fmt.Errorf("%q has %d sections, want 3", s, len(parts))
+	}
+	var dur, defaultOctave, bpm int
+	if _, err := fmt.Sscanf(parts[1], "d=%d,o=%d,b=%d", &dur, &defaultOctave, &bpm); err != nil {
+		return nil, fmt.Errorf("header %q: %w", parts[1], err)
+	}
+	pitchClasses := []string{"c", "c#", "d", "d#", "e", "f", "f#", "g", "g#", "a", "a#", "b"}
+	var keys []int
+	for _, tok := range strings.Split(parts[2], ",") {
+		note := strings.TrimRight(strings.TrimLeft(tok, "0123456789"), ".")
+		name := strings.TrimRight(note, "0123456789")
+		octave := defaultOctave
+		if digits := note[len(name):]; digits != "" {
+			if _, err := fmt.Sscanf(digits, "%d", &octave); err != nil {
+				return nil, fmt.Errorf("token %q: %w", tok, err)
+			}
+		}
+		pc := slices.Index(pitchClasses, name)
+		if pc < 0 {
+			return nil, fmt.Errorf("token %q is not a note", tok)
+		}
+		keys = append(keys, 12*(octave+1)+pc)
+	}
+	return keys, nil
+}
+
+// TestEncodeMatchesTheLeanModel replays the vectors of the Lean model of the
+// octave rule of Encode (docs/adr/0007): the shift, the fold count and the
+// key of each note. Each note is one token at 125 BPM.
+func TestEncodeMatchesTheLeanModel(t *testing.T) {
+	vs := readLeanEncodeVectors(t)
+	if len(vs) < 494 {
+		t.Fatalf("%d vectors, want the full grid: run lean --run docs/lean/Piezotone.lean", len(vs))
+	}
+	for _, v := range vs {
+		notes := make([]piezotone.Note, len(v.MIDI))
+		for i, m := range v.MIDI {
+			notes[i] = piezotone.Note{MIDI: m, Duration: time.Duration(v.MS[i]) * time.Millisecond}
+		}
+		var wantWarns []string
+		if v.Shift != 0 {
+			wantWarns = append(wantWarns, fmt.Sprintf("moved the melody by %+d octave(s) into octaves 4 to 7", v.Shift))
+		}
+		if v.Folded > 0 {
+			wantWarns = append(wantWarns, fmt.Sprintf("moved %d note(s) by octaves into octaves 4 to 7", v.Folded))
+		}
+		got, warns := Encode(notes, Options{Name: "lean", BPM: 125})
+		keys, err := rtttlKeys(got)
+		if err != nil || !slices.Equal(keys, v.Key) || !slices.Equal(warns, wantWarns) {
+			t.Errorf("vector %+v: Encode gave %q (keys %v, %v) and %q; the Lean model gives keys %v and %q", v, got, keys, err, warns, v.Key, wantWarns)
+		}
 	}
 }

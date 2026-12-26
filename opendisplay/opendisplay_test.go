@@ -1,9 +1,11 @@
 package opendisplay
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -367,5 +369,98 @@ func TestSplitAndCutStopsAtTheCut(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("splitAndCut still runs after 10 s: it splits the part past the cut piece by piece")
+	}
+}
+
+// leanFitVector is one line of testdata/lean-fit.jsonl, which
+// `lean --run docs/lean/Piezotone.lean` writes from the Lean model of Fit.
+type leanFitVector struct {
+	Kind          string
+	MIDI, MS      []int
+	Shift, Folded int
+	Index, Grid   []int
+	Note          int
+	Pieces        []int
+}
+
+// readLeanFitVectors returns the vectors in testdata/lean-fit.jsonl.
+func readLeanFitVectors(t *testing.T) []leanFitVector {
+	t.Helper()
+	b, err := os.ReadFile("testdata/lean-fit.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vs []leanFitVector
+	for line := range strings.Lines(string(b)) {
+		var v leanFitVector
+		if err := json.Unmarshal([]byte(line), &v); err != nil {
+			t.Fatalf("%q: %v", line, err)
+		}
+		vs = append(vs, v)
+	}
+	return vs
+}
+
+// TestFitMatchesTheLeanModel replays the vectors of the Lean model of Fit
+// (docs/adr/0007). An octave vector checks the shift, the fold count and
+// the index of each pitched note; a 5 ms rest between the notes keeps them
+// apart. A grid vector checks the length of each note on the 5 ms grid. A
+// split vector checks the pieces of one long note. The limits of FitOptions
+// are out of reach.
+func TestFitMatchesTheLeanModel(t *testing.T) {
+	vs := readLeanFitVectors(t)
+	if len(vs) < 1131 {
+		t.Fatalf("%d vectors, want the full grid: run lean --run docs/lean/Piezotone.lean", len(vs))
+	}
+	ms := func(n int) time.Duration { return time.Duration(n) * time.Millisecond }
+	noLimits := FitOptions{MaxNotes: 1 << 20, MaxMS: 1 << 30}
+	for _, v := range vs {
+		var notes []piezotone.Note
+		var want []Step
+		var wantWarns []string
+		switch v.Kind {
+		case "octave":
+			for i, m := range v.MIDI {
+				if i > 0 {
+					notes = append(notes, piezotone.Note{MIDI: piezotone.Rest, Duration: ms(UnitMS)})
+					want = append(want, Step{Rest: true, MS: UnitMS})
+				}
+				notes = append(notes, piezotone.Note{MIDI: m, Duration: ms(v.MS[i])})
+				want = append(want, Step{Index: v.Index[i], MS: v.MS[i]})
+			}
+			switch {
+			case v.Shift > 0:
+				wantWarns = append(wantWarns, fmt.Sprintf("moved the melody up by %d octave(s) into 400 to 12000 Hz", v.Shift))
+			case v.Shift < 0:
+				wantWarns = append(wantWarns, fmt.Sprintf("moved the melody down by %d octave(s) into 400 to 12000 Hz", -v.Shift))
+			}
+			if v.Folded > 0 {
+				wantWarns = append(wantWarns, fmt.Sprintf("moved %d note(s) by octaves into 400 to 12000 Hz", v.Folded))
+			}
+		case "grid":
+			dropped := 0
+			for i, d := range v.MS {
+				notes = append(notes, piezotone.Note{MIDI: 69 + i, Duration: ms(d)})
+				if v.Grid[i] == 0 {
+					dropped++
+					continue
+				}
+				want = append(want, Step{Index: MIDIIndex(69 + i), MS: v.Grid[i]})
+			}
+			if dropped > 0 {
+				wantWarns = append(wantWarns, fmt.Sprintf("dropped %d note(s) shorter than %d ms", dropped, UnitMS))
+			}
+		case "split":
+			notes = []piezotone.Note{{MIDI: 69, Duration: ms(v.Note)}}
+			for _, p := range v.Pieces {
+				want = append(want, Step{Index: MIDIIndex(69), MS: p})
+			}
+		default:
+			t.Fatalf("vector %+v: unknown kind", v)
+		}
+		got, warns := Fit(notes, noLimits)
+		if !slices.Equal(got, want) || !slices.Equal(warns, wantWarns) {
+			t.Errorf("%s vector %+v: Fit gave %v and %q; the Lean model gives %v and %q", v.Kind, v, got, warns, want, wantWarns)
+		}
 	}
 }

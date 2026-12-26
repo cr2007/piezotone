@@ -1,9 +1,12 @@
 package piezotone
 
 import (
+	"encoding/json"
 	"math"
 	"math/rand/v2"
+	"os"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -152,6 +155,70 @@ func TestPartialSemitonesGivesTheBitsOfTheLog2Expression(t *testing.T) {
 	for h := 1; h <= partials; h++ {
 		if got, want := partialSemitones[h-1], 12*math.Log2(float64(h)); math.Float64bits(got) != math.Float64bits(want) {
 			t.Errorf("partial %d: %v semitones above the fundamental, want %v, the bits of 12*math.Log2(%d)", h, got, want, h)
+		}
+	}
+}
+
+// leanViterbiVector is one line of testdata/lean-viterbi.jsonl, which
+// `lean --run docs/lean/Piezotone.lean` writes from the Lean model of
+// viterbi. The value of column c in row t is Values[t][c] * Scale in Go and
+// Values[t][c] * Unit in the model, where a jump of one semitone costs K.
+type leanViterbiVector struct {
+	Scale          float64
+	Unit, K, NC    int
+	Values         [][]int
+	Path           []int
+	Score, Optimal int
+}
+
+// readLeanViterbiVectors returns the vectors in testdata/lean-viterbi.jsonl.
+func readLeanViterbiVectors(t *testing.T) []leanViterbiVector {
+	t.Helper()
+	b, err := os.ReadFile("testdata/lean-viterbi.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vs []leanViterbiVector
+	for line := range strings.Lines(string(b)) {
+		var v leanViterbiVector
+		if err := json.Unmarshal([]byte(line), &v); err != nil {
+			t.Fatalf("%q: %v", line, err)
+		}
+		vs = append(vs, v)
+	}
+	return vs
+}
+
+// TestViterbiMatchesTheLeanModel replays the vectors of the Lean model of
+// viterbi (docs/adr/0007) on small grids. It checks the path and its exact
+// score in model units. On a grid with more than one best path, the path
+// checks the tie rule of the model.
+func TestViterbiMatchesTheLeanModel(t *testing.T) {
+	vs := readLeanViterbiVectors(t)
+	ties := 0
+	for _, v := range vs {
+		if v.Optimal > 1 {
+			ties++
+		}
+	}
+	if len(vs) < 940 || ties == 0 {
+		t.Fatalf("%d vectors, %d with a tie; want the full grid: run lean --run docs/lean/Piezotone.lean", len(vs), ties)
+	}
+	for _, v := range vs {
+		if math.Abs(v.Scale*float64(v.K)-jumpCostPerSemitone*float64(v.Unit)) > 1e-12 {
+			t.Fatalf("vector %+v: its units do not fit the jump cost %g of the code", v, jumpCostPerSemitone)
+		}
+		got := viterbi(len(v.Values), v.NC, func(t int, row []float64) {
+			for c := range row {
+				row[c] = float64(v.Values[t][c]) * v.Scale
+			}
+		})
+		score := v.Unit * v.Values[0][got[0]]
+		for t := 1; t < len(got); t++ {
+			score += v.Unit*v.Values[t][got[t]] - v.K*max(got[t]-got[t-1], got[t-1]-got[t])
+		}
+		if !slices.Equal(got, v.Path) || score != v.Score {
+			t.Errorf("vector %+v: path %v with score %d; the Lean model gives %v with score %d", v, got, score, v.Path, v.Score)
 		}
 	}
 }
