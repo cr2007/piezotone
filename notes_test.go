@@ -376,7 +376,9 @@ func TestDropNoiseNotes(t *testing.T) {
 		{"a far noisy note is a consonant", []int{60, 62, 84, 64, 65}, 1, true, Rest},
 		{"a far tonal note at the same level stays", []int{60, 62, 84, 64, 65}, 1, false, 84},
 		{"a near quiet noisy note stays", []int{60, 62, 63, 64, 65}, 0.5, true, 63},
-		{"a quiet note exactly farSemitones from the median is far", []int{63, 63, 63 + farSemitones, 63, 63}, 0.5, false, Rest},
+		{"a quiet note exactly farSemitones from the notes around it is far", []int{63, 63, 63 + farSemitones, 63, 63}, 0.5, false, Rest},
+		{"a quiet note far from only one of the two notes around it stays", []int{50, 93, 52}, 0.5, false, 52},
+		{"a far note 4 dB softer than the notes around it stays", []int{60, 57, 45, 57, 60}, 0.63, false, 45},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			midis := c.midis

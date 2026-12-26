@@ -14,7 +14,7 @@ const (
 	scoopMS      = 80
 	farSemitones = 12 // a note this far from the notes around it may be noise
 	noisierDB    = 6  // a far note this much flatter than the notes around it is noise
-	quietDB      = -3 // a far note this much quieter than the notes around it is a breath
+	quietDB      = -5 // a far note this much quieter than the notes around it is a breath
 	vibratoMS    = 100
 )
 
@@ -272,9 +272,9 @@ func fixSpikes(steps []step) []step {
 func iabs(x int) int { return max(x, -x) }
 
 // dropNoiseNotes turns a pitched note into a rest when it is farSemitones
-// or more from the median of up to 2 pitched notes on each side, and its
-// spectral flatness is noisierDB or more above theirs or its level quietDB
-// or more below theirs. Such a note comes from a consonant or a breath. rms
+// or more from more than half of up to 2 pitched notes on each side, and
+// its spectral flatness is noisierDB or more above theirs or its level
+// quietDB or more below theirs. Such a note comes from a consonant or a breath. rms
 // is the level and L the short log spectrum of each frame. It changes steps
 // in place.
 func dropNoiseNotes(steps []step, rms []float64, L grid[float32]) []step {
@@ -297,14 +297,17 @@ func dropNoiseNotes(steps []step, rms []float64, L grid[float32]) []step {
 	var drop []int
 	for k, i := range pitched {
 		var around []int
-		var midis, levels []float64
+		var levels []float64
+		far := 0
 		for _, j := range pitched[max(0, k-2):min(len(pitched), k+3)] {
 			if j != i {
-				around = append(around, j)
-				midis, levels = append(midis, float64(steps[j].midi)), append(levels, level[j])
+				around, levels = append(around, j), append(levels, level[j])
+				if iabs(steps[i].midi-steps[j].midi) >= farSemitones {
+					far++
+				}
 			}
 		}
-		if len(around) < 2 || math.Abs(float64(steps[i].midi)-medianOf(midis)) < farSemitones {
+		if len(around) < 2 || 2*far <= len(around) {
 			continue
 		}
 		if level[i]-medianOf(levels) <= quietDB {

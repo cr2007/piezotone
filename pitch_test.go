@@ -666,6 +666,16 @@ func TestFromPCMNoiseOrAQuietNoteFarFromTheMelodyMakesNoNote(t *testing.T) {
 		}
 		return s
 	}
+	consonant := func(ms int, hz, width float64) []float32 {
+		rng := rand.New(rand.NewPCG(3, 4))
+		r := math.Exp(-math.Pi * width / rate)
+		s, y1, y2 := make([]float32, ms*rate/1000), 0.0, 0.0
+		for i := range s {
+			y := 0.07*(rng.Float64()-0.5) + 2*r*math.Cos(2*math.Pi*hz/rate)*y1 - r*r*y2
+			s[i], y1, y2 = float32(y), y, y1
+		}
+		return s
+	}
 	scaled := func(s []float32, gain float64) []float32 {
 		for i := range s {
 			s[i] = float32(float64(s[i]) * gain)
@@ -679,6 +689,8 @@ func TestFromPCMNoiseOrAQuietNoteFarFromTheMelodyMakesNoNote(t *testing.T) {
 		want    []int
 	}{
 		{"an s between two sung notes", slices.Concat(sung(50), hiss(120, 0.25), sung(52)), []int{50, 52}},
+		{"a loud consonant between two sung notes", slices.Concat(sung(50), consonant(120, 3500, 100), sung(52)), []int{50, 52}},
+		{"a long low last note 3 dB softer stays", slices.Concat(sung(60), sung(57), scaled(voice([]tone{{45, 1500}}, rate, false), 0.6)), []int{60, 57, 45}},
 		{"a quiet low note between two sung notes", slices.Concat(sung(62), scaled(voice([]tone{{48, 150}}, rate, false), 0.3), sung(62)), []int{62, 62}},
 		{"a loud high note between two sung notes stays", slices.Concat(sung(57), voice([]tone{{83, 150}}, rate, false), sung(57)), []int{57, 83, 57}},
 	} {
