@@ -10,6 +10,7 @@ import (
 	"testing"
 )
 
+// sampleBytes returns s as little-endian float32 bytes.
 func sampleBytes(s []float32) []byte {
 	b := make([]byte, 0, 4*len(s))
 	for _, v := range s {
@@ -18,6 +19,7 @@ func sampleBytes(s []float32) []byte {
 	return b
 }
 
+// withSample sets s[i] to v and returns s.
 func withSample(s []float32, i int, v float64) []float32 {
 	s[i] = float32(v)
 	return s

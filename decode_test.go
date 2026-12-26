@@ -20,6 +20,8 @@ import (
 	mp3 "github.com/tphakala/go-mp3"
 )
 
+// encodeMP3 returns s as an MP3 file at rate Hz from the go-mp3 encoder,
+// with s on each of channels.
 func encodeMP3(t *testing.T, s []float32, rate, channels int) []byte {
 	t.Helper()
 	e, err := mp3.NewEncoder(mp3.EncoderConfig{SampleRate: rate, Channels: channels})
@@ -199,6 +201,8 @@ func TestDecodeMP3TagsDoNotChangeTheSamples(t *testing.T) {
 	}
 }
 
+// xingFrame returns an MPEG-1 Layer III frame header with a Xing or Info
+// tag id, its flags, a zero field for each flag that is set, and tail.
 func xingFrame(id string, flags uint32, tail []byte) []byte {
 	const mpeg1Layer3At44100, stereoSideInfo = "\xff\xfb\x90\x64", 32
 	f := append([]byte(mpeg1Layer3At44100), make([]byte, stereoSideInfo)...)
@@ -211,6 +215,8 @@ func xingFrame(id string, flags uint32, tail []byte) []byte {
 	return append(f, tail...)
 }
 
+// lameExtension returns a LAME tag of encoder with the encoder delay and
+// padding in samples, 12 bits each.
 func lameExtension(encoder string, delay, padding int) []byte {
 	b := append([]byte(encoder), make([]byte, 17)...)
 	return append(b, byte(delay>>4), byte(delay<<4|padding>>8), byte(padding))
@@ -278,6 +284,8 @@ func TestDecodeFLACScalesToFullScaleAndAveragesTheChannels(t *testing.T) {
 	}
 }
 
+// oggCRC returns the CRC-32 of an Ogg page: polynomial 0x04c11db7, no
+// reflection, start value 0 (RFC 3533, section 6).
 func oggCRC(page []byte) uint32 {
 	var c uint32
 	for _, b := range page {
@@ -289,6 +297,8 @@ func oggCRC(page []byte) uint32 {
 	return c
 }
 
+// patchOggPage returns a copy of the Ogg file b with the first page, or the
+// last page when last is true, changed by patch and given a new CRC.
 func patchOggPage(t *testing.T, b []byte, last bool, patch func(page []byte)) []byte {
 	t.Helper()
 	b = slices.Clone(b)

@@ -15,6 +15,10 @@ import (
 	"testing/iotest"
 )
 
+// writeWAV returns samples as a WAV file of format and bits, rounded to the
+// integer scale. A JUNK chunk of odd size comes before the data chunk. With
+// extensible, the fmt chunk is WAVE_FORMAT_EXTENSIBLE with format as the
+// subformat.
 func writeWAV(samples []float32, rate, channels, bits, format int, extensible bool) []byte {
 	var data []byte
 	for _, s := range samples {
@@ -41,6 +45,8 @@ func writeWAV(samples []float32, rate, channels, bits, format int, extensible bo
 	return riffFile("RIFF", "WAVE", fmtBody, slices.Concat(oddChunkWithPadByte, wavChunk("data", data)))
 }
 
+// wavChunk returns a RIFF chunk of id with body, and a pad byte after an odd
+// body.
 func wavChunk(id string, body []byte) []byte {
 	c := binary.LittleEndian.AppendUint32([]byte(id), uint32(len(body)))
 	c = append(c, body...)
@@ -50,6 +56,7 @@ func wavChunk(id string, body []byte) []byte {
 	return c
 }
 
+// wavFmt returns the body of a fmt chunk, then extra.
 func wavFmt(format, channels, rate, bits int, extra ...byte) []byte {
 	b := binary.LittleEndian.AppendUint16(nil, uint16(format))
 	b = binary.LittleEndian.AppendUint16(b, uint16(channels))
@@ -60,6 +67,9 @@ func wavFmt(format, channels, rate, bits int, extra ...byte) []byte {
 	return append(b, extra...)
 }
 
+// extensibleTail returns the WAVE_FORMAT_EXTENSIBLE part of a fmt chunk: the
+// extension size, validBits, no channel mask and a subformat GUID that starts
+// with subformat.
 func extensibleTail(validBits, subformat int) []byte {
 	const cbSize, noChannelMask = "\x16\x00", "\x00\x00\x00\x00"
 	b := binary.LittleEndian.AppendUint16([]byte(cbSize), uint16(validBits))
@@ -68,6 +78,7 @@ func extensibleTail(validBits, subformat int) []byte {
 	return append(b, restOfSubformatGUID...)
 }
 
+// riffFile returns a RIFF file of form with the fmt chunk fmtBody, then data.
 func riffFile(magic, form string, fmtBody, data []byte) []byte {
 	fmtChunk := wavChunk("fmt ", fmtBody)
 	size := binary.LittleEndian.AppendUint32(nil, uint32(len(form)+len(fmtChunk)+len(data)))

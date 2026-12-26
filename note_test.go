@@ -44,6 +44,8 @@ func TestCut(t *testing.T) {
 	}
 }
 
+// checkMelody fails t when a note does not start where the note before it
+// ends, has no length, or is not Rest or a MIDI key from 0 to 127.
 func checkMelody(t *testing.T, notes []Note) {
 	t.Helper()
 	var end int64
