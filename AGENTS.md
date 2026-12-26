@@ -44,7 +44,7 @@ Rules for coding agents and people who change this repository.
 - After a change to `pitch.go`, `spectrum.go`, `salience.go`, `notes.go` or `drums.go`, `go test -run '^$' -bench FromPCM .` must not get slower.
 - After a change to a decoder loop or the CLI exit path, run its TLA+ spec in `docs/tla`. After a change to `Fit`, `Encode` or `viterbi`, run `lean docs/lean/Piezotone.lean`. ADR 0007 gives the commands. CI runs every spec and the Lean file on Linux (job `formal`).
 - The Lean vectors (`lean-*.jsonl` in `testdata`, `opendisplay/testdata` and `rtttl/testdata`) and `cmd/piezotone/testdata/CLI.dot` are generated: after a change to the model, write them again with the commands in ADR 0007 and review the diff. Never edit them, or a replay test, to hide a difference. When a fix closes a bug that a spec covers, add its mutant to `docs/tla/mutants.sh`.
-- Remove a test only when it kills no mutant that no other test kills, and no spec or past bug needs it. Keep error-path tests: gremlins has no mutant that deletes a statement, so they kill no mutant.
+- Remove a test only when it kills no mutant that no other test kills, and no spec or past bug needs it. Keep error-path tests: gremlins has no mutant that deletes a statement, so they kill no mutant. An error-path test can go only when a kept test reaches the same error return. A merge into a table test that keeps every input and every check of the old tests needs no mutation run.
 
 ## MIDI
 
