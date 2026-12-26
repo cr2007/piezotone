@@ -454,13 +454,6 @@ func TestFromMIDIChunkLengthOf2To31OrMoreEndsAtTheFileEnd(t *testing.T) {
 	}
 }
 
-func TestFromMIDITrackChunkCountDoesNotWrapAt65536(t *testing.T) {
-	file := []byte("MThd\x00\x00\x00\x06\x00\x01\x00\x02\x00\x60")
-	file = append(file, strings.Repeat("MTrk\x00\x00\x00\x00", 65537)...)
-	file = append(file, "MTrk\x00\x00\x00\x08\x00\x90\x3c\x64\x60\x80\x3c\x00"...)
-	checkNotes(t, file, MIDIOptions{Track: -1, Channel: -1}, "error: more than 32767 track chunks")
-}
-
 func TestFromMIDINoteWithNoNoteOffEndsWithItsTrack(t *testing.T) {
 	var tr smf.Track
 	tr.Add(0, midi.NoteOn(0, 72, 100))
@@ -644,9 +637,19 @@ func TestFromMIDILaterTempoAtTheSameTickWins(t *testing.T) {
 	}
 }
 
-func TestFromMIDIReadsTrackChunk32767(t *testing.T) {
-	file := []byte("MThd\x00\x00\x00\x06\x00\x01\xff\xff\x00\x60")
-	file = append(file, strings.Repeat("MTrk\x00\x00\x00\x00", math.MaxInt16)...)
-	file = append(file, "MTrk\x00\x00\x00\x08\x00\x90\x3c\x64\x60\x80\x3c\x00"...)
-	checkNotes(t, file, MIDIOptions{Track: -1, Channel: -1}, "60:500")
+func TestFromMIDIReadsTrackChunksUpTo32767(t *testing.T) {
+	const c4Track = "MTrk\x00\x00\x00\x08\x00\x90\x3c\x64\x60\x80\x3c\x00"
+	for _, c := range []struct {
+		name, header string
+		emptyChunks  int
+		want         string
+	}{
+		{"chunk 32767 is read", "MThd\x00\x00\x00\x06\x00\x01\xff\xff\x00\x60", math.MaxInt16, "60:500"},
+		{"chunk 65537 is an error, not chunk 1 after a wrap at 65536", "MThd\x00\x00\x00\x06\x00\x01\x00\x02\x00\x60", 65537, "error: more than 32767 track chunks"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			file := c.header + strings.Repeat("MTrk\x00\x00\x00\x00", c.emptyChunks) + c4Track
+			checkNotes(t, []byte(file), MIDIOptions{Track: -1, Channel: -1}, c.want)
+		})
+	}
 }
