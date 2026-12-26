@@ -29,6 +29,9 @@ var Tempos = []int{25, 28, 31, 35, 40, 45, 50, 56, 63, 70, 80, 90, 100, 112, 125
 // MinOctave and MaxOctave are the octave range of the specification.
 const MinOctave, MaxOctave = 4, 7
 
+// maxNameBytes is the longest tune name of the specification, in bytes.
+const maxNameBytes = 10
+
 var names = [12]string{"c", "c#", "d", "d#", "e", "f", "f#", "g", "g#", "a", "a#", "b"}
 
 // Options set the header. A zero BPM picks the tempo from Tempos that fits
@@ -49,21 +52,8 @@ type token struct {
 // other notes into range. It cuts a melody longer than
 // [piezotone.MaxMelody]. The warnings tell what it changed.
 func Encode(notes []piezotone.Note, o Options) (string, []string) {
-	// Step 1: Drop colons and control characters, set the default, cut.
-	var warns []string
-	name := cleanName(o.Name)
-	if name == "" {
-		name = "piezotone"
-	}
-	if len(name) > 10 {
-		cut := 10
-		for cut > 0 && !utf8.RuneStart(name[cut]) {
-			cut--
-		}
-		name = name[:cut]
-		warns = append(warns, fmt.Sprintf("cut the name to %q: the limit is 10 characters", name))
-	}
-	// Step 2: Cut the melody and pick the tempo that fits best.
+	// Step 1: Make the name, cut the melody and pick the tempo.
+	name, warns := headerName(o.Name)
 	notes, cut := piezotone.Cut(notes, piezotone.MaxMelody)
 	if cut {
 		warns = append(warns, fmt.Sprintf("cut the melody at %v h", piezotone.MaxMelody.Hours()))
@@ -81,7 +71,7 @@ func Encode(notes []piezotone.Note, o Options) (string, []string) {
 			}
 		}
 	}
-	// Step 3: Move the notes into range and split them into tokens.
+	// Step 2: Move the notes into range and split them into tokens.
 	midi, moveWarns := moveIntoRange(notes)
 	warns = append(warns, moveWarns...)
 	var toks []token
@@ -90,7 +80,7 @@ func Encode(notes []piezotone.Note, o Options) (string, []string) {
 			toks = append(toks, token{midi[i], l.dur, l.dot})
 		}
 	}
-	// Step 4: Write the header and the tokens.
+	// Step 3: Write the header and the tokens.
 	d, oct := mostCommonLengthAndOctave(toks)
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s:d=%d,o=%d,b=%d:", name, d, oct, bpm)
@@ -130,12 +120,13 @@ func (l length) ns(whole float64) float64 {
 	return v
 }
 
-// cleanName returns s without colons and control characters (C0, DEL and
-// C1), so that a file name cannot send escape codes to a terminal. It keeps
-// invalid UTF-8 bytes. When a kept byte forms a C1 control with the byte
-// before it, for example "\xc2" and "\x85" after a removed colon, it drops
-// that control too.
-func cleanName(s string) string {
+// headerName returns s as the tune name of the header, and a warning when it
+// cuts s. It drops colons and control characters (C0, DEL and C1, also a C1
+// that two kept bytes form), so that a file name cannot send escape codes to
+// a terminal. It keeps invalid UTF-8 bytes. An empty name becomes
+// "piezotone". A name past [maxNameBytes] loses the letter that does not fit.
+func headerName(s string) (string, []string) {
+	// Step 1: Drop colons and control characters.
 	out := make([]byte, 0, len(s))
 	for len(s) > 0 {
 		r, n := utf8.DecodeRuneInString(s)
@@ -147,7 +138,20 @@ func cleanName(s string) string {
 		}
 		s = s[n:]
 	}
-	return string(out)
+	// Step 2: Use the default name, or cut before a split letter.
+	name := string(out)
+	if name == "" {
+		return "piezotone", nil
+	}
+	if len(name) <= maxNameBytes {
+		return name, nil
+	}
+	cut := maxNameBytes
+	for cut > 0 && !utf8.RuneStart(name[cut]) {
+		cut--
+	}
+	name = name[:cut]
+	return name, []string{fmt.Sprintf("cut the name to %q: the limit is %d characters", name, maxNameBytes)}
 }
 
 // lengths returns the RTTTL lengths that play d at bpm. A note longer than a
