@@ -9,19 +9,22 @@ FLAC and Ogg Vorbis. It writes OpenDisplay melody notation, an RTTTL ringtone or
 go install github.com/cr2007/piezotone/cmd/piezotone@latest
 ```
 
-In a clone of this repository, `cmd/piezotone/testdata/in/tune.wav` is a synthetic tune:
+In a clone of this repository (`git clone https://github.com/cr2007/piezotone`),
+`cmd/piezotone/testdata/in/tune.wav` is a synthetic tune:
 C5 D5 E5 E5, a rest, then G5 F5 E5 D5 C5. A quieter C3 and G3 drone plays under it, and in each
-note the third partial is louder than the fundamental. piezotone writes back the nine notes and
-the rest:
+note the third partial is louder than the fundamental. piezotone writes back the nine notes, the
+rest and a short gap between the two E5 notes:
 
 ```console
 $ piezotone cmd/piezotone/testdata/in/tune.wav
 C5:300 D5:300 E5:305 R:5 E5:300 R:190 G5:900 F5:250 E5:250 D5:250 C5:750
 ```
 
-Each token is a note and its length in ms, in the notation of `opendisplay buzz -melody`. `R` is a
-rest; the 5 ms rest lets the buzzer strike the repeated E5 again. Play it with
-`opendisplay buzz -melody "$(piezotone tune.wav)"`, or add `-format rtttl` for a ringtone.
+Each token is a note and its length in ms, in the notation of `opendisplay buzz -melody` from
+[go-opendisplay](https://github.com/cr2007/go-opendisplay). `R` is a rest; the 5 ms rest lets the
+buzzer strike the repeated E5 again. Play it with
+`opendisplay buzz -melody "$(piezotone cmd/piezotone/testdata/in/tune.wav)"`, or add
+`-format rtttl` for a ringtone.
 
 The output has one voice, because a buzzer plays one square-wave tone at a time. It keeps the pitch
 and the rhythm and loses the timbre. In a MIDI file, a chord becomes its highest note. In audio,
@@ -132,7 +135,7 @@ piezotone [flags] FILE
 | `-voicing V` | `3` | audio: the pitch contrast a frame needs; a lower value finds more notes |
 | `-min-note MS` | `60` | audio: the shortest note |
 | `-drums` | off | audio: strike held notes again on drum hits and tick on hits in rests; good for sparse drums, too busy for a steady hi-hat |
-| `-max-notes N` | `0` (keep all) | opendisplay: cut at N notes and 30 s, for an opendisplay CLI that sends one frame (104 encrypted, 119 plain) |
+| `-max-notes N` | `0` (keep all) | opendisplay: cut at N notes and 30 s, for an opendisplay CLI that sends one frame (104 notes in an encrypted session, 119 plain) |
 | `-name NAME` | file name | rtttl: the tune name, at most 10 characters |
 
 FILE is a regular file of at most 2 GiB, not a pipe or a device. Warnings go to stderr, for example
