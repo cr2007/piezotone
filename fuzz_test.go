@@ -78,7 +78,7 @@ func FuzzDecode(f *testing.F) {
 	f.Add(writeWAV(tone, 44100, 1, 16, waveFormatPCM, false))
 	f.Add(writeWAV(tone, 8000, 2, 24, waveFormatPCM, true))
 	f.Add(writeWAV(tone, 22050, 1, 32, waveFormatFloat, false))
-	f.Add(encodeMP3(&testing.T{}, tone, 44100))
+	f.Add(encodeMP3(&testing.T{}, tone, 44100, 1))
 	f.Add([]byte("fLaC"))
 	f.Add([]byte("OggS"))
 	f.Fuzz(func(t *testing.T, b []byte) {

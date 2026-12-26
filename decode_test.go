@@ -19,15 +19,16 @@ import (
 	mp3 "github.com/tphakala/go-mp3"
 )
 
-func encodeMP3(t *testing.T, s []float32, rate int) []byte {
+func encodeMP3(t *testing.T, s []float32, rate, channels int) []byte {
 	t.Helper()
-	e, err := mp3.NewEncoder(mp3.EncoderConfig{SampleRate: rate, Channels: 1})
+	e, err := mp3.NewEncoder(mp3.EncoderConfig{SampleRate: rate, Channels: channels})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var out []byte
 	for i := 0; i < len(s); i += mp3.FrameSize {
-		if out, err = e.EncodeFrame(out, [][]float32{s[i:min(len(s), i+mp3.FrameSize)]}); err != nil {
+		sameOnEachChannel := slices.Repeat([][]float32{s[i:min(len(s), i+mp3.FrameSize)]}, channels)
+		if out, err = e.EncodeFrame(out, sameOnEachChannel); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -40,7 +41,7 @@ func encodeMP3(t *testing.T, s []float32, rate int) []byte {
 func TestDecodeMP3KeepsTheRateAndTheNotes(t *testing.T) {
 	ref := refNotes(t)
 	for _, rate := range []int{44100, 48000} {
-		samples, got, err := Decode(encodeMP3(t, synth(ref, rate, true), rate))
+		samples, got, err := Decode(encodeMP3(t, synth(ref, rate, true), rate, 1))
 		if err != nil || got != rate {
 			t.Fatalf("Decode: %d Hz, %v", got, err)
 		}
@@ -149,7 +150,7 @@ func TestTooLongAllowsExactly30Min(t *testing.T) {
 }
 
 func TestDecodeMP3TagsDoNotChangeTheSamples(t *testing.T) {
-	file := encodeMP3(t, synth(refNotes(t), 44100, true), 44100)
+	file := encodeMP3(t, synth(refNotes(t), 44100, true), 44100, 1)
 	want, _, err := Decode(file)
 	if err != nil {
 		t.Fatal(err)
@@ -339,7 +340,7 @@ func TestDecodeOggWith65ChannelsKeepsAllSamples(t *testing.T) {
 }
 
 func TestDecodeMP3WithTwoSampleRatesIsAnError(t *testing.T) {
-	a, b := encodeMP3(t, synth(refNotes(t), 44100, true), 44100), encodeMP3(t, synth(refNotes(t), 48000, true), 48000)
+	a, b := encodeMP3(t, synth(refNotes(t), 44100, true), 44100, 1), encodeMP3(t, synth(refNotes(t), 48000, true), 48000, 1)
 	if s, rate, err := Decode(append(a, b...)); err == nil {
 		t.Errorf("44.1 kHz then 48 kHz: %d samples at %d Hz, no error; want an error, not one rate for all samples", len(s), rate)
 	}
@@ -363,23 +364,7 @@ func TestDecodeStereoMP3AllocatesNoSlicePerFrame(t *testing.T) {
 	s := synth(refNotes(t), rate, true)
 	allocs := map[int]float64{}
 	for _, channels := range []int{1, 2} {
-		e, err := mp3.NewEncoder(mp3.EncoderConfig{SampleRate: rate, Channels: channels})
-		if err != nil {
-			t.Fatal(err)
-		}
-		var b []byte
-		for i := 0; i < len(s); i += mp3.FrameSize {
-			frame := [][]float32{s[i:min(len(s), i+mp3.FrameSize)]}
-			if channels == 2 {
-				frame = append(frame, frame[0])
-			}
-			if b, err = e.EncodeFrame(b, frame); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if b, err = e.EncodeFrame(b, nil); err != nil {
-			t.Fatal(err)
-		}
+		b := encodeMP3(t, s, rate, channels)
 		allocs[channels] = testing.AllocsPerRun(3, func() {
 			if _, _, err := Decode(b); err != nil {
 				t.Fatal(err)
