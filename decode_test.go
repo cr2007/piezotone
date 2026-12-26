@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -112,6 +113,36 @@ func TestDecodeFindsTheFormatFromTheFirstBytes(t *testing.T) {
 	}
 }
 
+func FuzzDecode(f *testing.F) {
+	tone := make([]float32, 4410)
+	for i := range tone {
+		tone[i] = float32(math.Sin(2 * math.Pi * 440 * float64(i) / 44100))
+	}
+	f.Add(writeWAV(tone, 44100, 1, 16, waveFormatPCM, false))
+	f.Add(writeWAV(tone, 8000, 2, 24, waveFormatPCM, true))
+	f.Add(writeWAV(tone, 22050, 1, 32, waveFormatFloat, false))
+	f.Add(encodeMP3(&testing.T{}, tone, 44100, 1))
+	f.Add([]byte("fLaC"))
+	f.Add([]byte("OggS"))
+	f.Fuzz(func(t *testing.T, b []byte) {
+		s, rate, err := Decode(b)
+		if err != nil {
+			return
+		}
+		if rate <= 0 {
+			t.Fatalf("rate %d with no error", rate)
+		}
+		const maxSamplesForAFastRun = 1 << 13
+		if len(s) > maxSamplesForAFastRun {
+			return
+		}
+		notes, err := FromPCM(s, rate, PCMOptions{Drums: len(b)%2 == 0, MinNoteMS: int(b[len(b)-1]) % 70})
+		if err == nil {
+			checkMelody(t, notes)
+		}
+	})
+}
+
 func TestDecodeStopsAfter30Min(t *testing.T) {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		t.Skip("ffmpeg is not installed")
@@ -206,6 +237,18 @@ func TestLameTagReadsTheDelayAndPadding(t *testing.T) {
 			t.Errorf("%s: lameTag = %d, %d, %v; want %d, %d, %v", c.name, skip, pad, ok, c.skip, c.pad, c.ok)
 		}
 	}
+}
+
+func FuzzLameTag(f *testing.F) {
+	const monoMPEG1TagOffset = 21
+	tag := append(make([]byte, monoMPEG1TagOffset), "Info\x00\x00\x00\x0f"...)
+	tag = append(append(tag, make([]byte, 112)...), "Lavc63.24\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x24\x04\xa4"...)
+	f.Add(tag)
+	f.Fuzz(func(t *testing.T, frame []byte) {
+		if skip, pad, _ := lameTag(frame); skip < 0 || pad < 0 || skip > 4095+529 || pad > 4095 {
+			t.Fatalf("skip %d, pad %d", skip, pad)
+		}
+	})
 }
 
 func TestDecodeFLACScalesToFullScaleAndAveragesTheChannels(t *testing.T) {

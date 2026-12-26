@@ -43,3 +43,14 @@ func TestCut(t *testing.T) {
 		})
 	}
 }
+
+func checkMelody(t *testing.T, notes []Note) {
+	t.Helper()
+	var end int64
+	for i, n := range notes {
+		if n.Start.Nanoseconds() != end || n.Duration <= 0 || n.MIDI != Rest && (n.MIDI < 0 || n.MIDI > 127) {
+			t.Fatalf("note %d is bad: %+v (previous note ends at %d ns)", i, n, end)
+		}
+		end += n.Duration.Nanoseconds()
+	}
+}
