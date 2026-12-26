@@ -90,9 +90,10 @@ func Fit(notes []piezotone.Note, o FitOptions) ([]Step, []string) {
 	// Step 2: Make the steps and fit them.
 	steps := make([]Step, len(notes))
 	for i, n := range notes {
-		steps[i] = Step{Rest: true, MS: int(max(n.Duration, 0).Milliseconds())}
+		ms := int(max(n.Duration, 0).Milliseconds())
+		steps[i] = Step{Rest: true, MS: ms}
 		if n.MIDI != piezotone.Rest {
-			steps[i] = Step{Index: MIDIIndex(n.MIDI), MS: steps[i].MS}
+			steps[i] = Step{Index: MIDIIndex(n.MIDI), MS: ms}
 		}
 	}
 	fitted, fitWarns := fit(steps, o)
@@ -148,7 +149,6 @@ func shiftIntoRange(notes []Step) ([]Step, []string) {
 // onGrid puts the note boundaries on the 5 ms grid. It drops notes that become
 // 0 ms, merges rests that touch and puts a 5 ms rest between two equal notes.
 func onGrid(notes []Step) ([]Step, []string) {
-	var warns []string
 	t, end, short := 0, 0, 0
 	var q []Step
 	for _, n := range notes {
@@ -179,10 +179,10 @@ func onGrid(notes []Step) ([]Step, []string) {
 		}
 	}
 	// Step 3: Warn about the dropped notes.
-	if short > 0 {
-		warns = append(warns, fmt.Sprintf("dropped %d note(s) shorter than %d ms", short, UnitMS))
+	if short == 0 {
+		return q, nil
 	}
-	return q, warns
+	return q, []string{fmt.Sprintf("dropped %d note(s) shorter than %d ms", short, UnitMS)}
 }
 
 // splitAndCut splits notes longer than [MaxNoteMS] and cuts the melody at
