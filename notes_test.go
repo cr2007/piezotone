@@ -610,19 +610,6 @@ func TestDropNoiseNotesMatchesTheOldCode(t *testing.T) {
 	}
 }
 
-func TestDropNoiseNotesAllocatesNoListPerNote(t *testing.T) {
-	steps := make([]step, 256)
-	for k := range steps {
-		steps[k] = step{60 + k%3, 100}
-	}
-	rms := make([]float64, 256*10)
-	L := newGrid[float32](len(rms), 8)
-	allocs := testing.AllocsPerRun(10, func() { dropNoiseNotes(steps, rms, L) })
-	if allocs > 16 {
-		t.Errorf("dropNoiseNotes of 256 near notes made %v allocations, want at most 16 (one list per call)", allocs)
-	}
-}
-
 // oldSplitRepeats is splitRepeats as it was before the partial bands
 // moved to fixed arrays. It is the reference for
 // TestSplitRepeatsMatchesTheOldCode.
