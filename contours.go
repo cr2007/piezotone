@@ -148,7 +148,7 @@ func trackContours(sal grid[float64]) []pitchContour {
 	order := make([]ref, 0, strong)
 	for i := range sal.rows {
 		for j := f.first[i]; j < f.first[i+1]; j++ {
-			if f.flags[j] == peakStrong && !(f.sal[j] >= mean-peakSpread*std) {
+			if f.flags[j] == peakStrong && f.sal[j] < mean-peakSpread*std {
 				f.flags[j] = 0
 			}
 			if f.flags[j] == peakStrong {
