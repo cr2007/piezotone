@@ -34,9 +34,9 @@ const maxNameBytes = 10
 
 var names = [12]string{"c", "c#", "d", "d#", "e", "f", "f#", "g", "g#", "a", "a#", "b"}
 
-// Options set the header. A zero BPM picks the tempo from Tempos that fits
-// the note lengths best. A BPM above the last of Tempos becomes that tempo.
-// An empty Name is "piezotone".
+// Options set the header. A BPM of 0 or less picks the tempo from Tempos
+// that fits the note lengths best. A BPM of 1 to 24 becomes 25, and one
+// above 900 becomes 900. An empty Name is "piezotone".
 type Options struct {
 	Name string
 	BPM  int
@@ -59,6 +59,10 @@ func Encode(notes []piezotone.Note, o Options) (string, []string) {
 		warns = append(warns, fmt.Sprintf("cut the melody at %v h", piezotone.MaxMelody.Hours()))
 	}
 	bpm := o.BPM
+	if slowest := Tempos[0]; 0 < bpm && bpm < slowest {
+		warns = append(warns, fmt.Sprintf("set the tempo to %d BPM: %d is slower than the slowest tempo", slowest, bpm))
+		bpm = slowest
+	}
 	if fastest := Tempos[len(Tempos)-1]; bpm > fastest {
 		warns = append(warns, fmt.Sprintf("set the tempo to %d BPM: %d is faster than the fastest tempo", fastest, bpm))
 		bpm = fastest

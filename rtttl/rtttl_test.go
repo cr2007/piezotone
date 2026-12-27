@@ -331,6 +331,19 @@ func TestEncodeCutsTheMelodyAtMaxMelody(t *testing.T) {
 	}
 }
 
+func TestEncodeRaisesABPMBelowTheSlowestTempo(t *testing.T) {
+	for _, bpm := range []int{1, 24} {
+		got, warns := Encode([]piezotone.Note{{MIDI: 69, Duration: time.Second}}, Options{BPM: bpm})
+		if !strings.Contains(got, ",b=25:") || len(warns) != 1 {
+			t.Errorf("BPM %d gave %q and warnings %q; want b=25 and one warning", bpm, got, warns)
+		}
+	}
+	got, warns := Encode([]piezotone.Note{{MIDI: 69, Duration: time.Second}}, Options{BPM: 25})
+	if !strings.Contains(got, ",b=25:") || len(warns) != 0 {
+		t.Errorf("BPM 25 gave %q and warnings %q; want b=25 and no warning: 25 is the slowest tempo", got, warns)
+	}
+}
+
 func TestEncodeSlowsABPMAboveTheFastestTempo(t *testing.T) {
 	got, warns := Encode([]piezotone.Note{{MIDI: 69, Duration: time.Second}}, Options{BPM: 10000})
 	if !strings.Contains(got, ",b=900:") || len(warns) != 1 {
