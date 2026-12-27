@@ -261,6 +261,52 @@ func TestFromMIDIPicksTheTune(t *testing.T) {
 	}
 }
 
+func TestFromMIDIPickRulesIncludeTheirLimits(t *testing.T) {
+	// Step 1: Build a line of 18 notes, then 2 notes that sound together.
+	line := func(key uint8, togetherTicks uint32) smf.Track {
+		var tr smf.Track
+		for range 18 {
+			tr.Add(0, midi.NoteOn(0, key, 100))
+			tr.Add(50, midi.NoteOff(0, key))
+		}
+		tr.Add(0, midi.NoteOn(0, key, 100))
+		tr.Add(0, midi.NoteOn(0, key+1, 100))
+		tr.Add(togetherTicks, midi.NoteOff(0, key))
+		tr.Add(0, midi.NoteOff(0, key+1))
+		tr.Close(0)
+		return tr
+	}
+	var middleC smf.Track
+	for range 20 {
+		middleC.Add(0, midi.NoteOn(0, 60, 100))
+		middleC.Add(50, midi.NoteOff(0, 60))
+	}
+	middleC.Close(0)
+	// Step 2: Check that each limit itself still meets its rule.
+	busyChords := partTrack("", 1, 60, 40, true)
+	for _, tc := range []struct {
+		name  string
+		track smf.Track
+		picks bool
+	}{
+		{"a named lead of 20 notes", partTrack("Melody", 0, 20, 30, false), true},
+		{"a named lead of 19 notes", partTrack("Melody", 0, 19, 30, false), false},
+		{"a line of 20 notes", partTrack("", 0, 20, 72, false), true},
+		{"a line of 19 notes", partTrack("", 0, 19, 72, false), false},
+		{"a line with one voice for 90% of its time", line(72, 100), true},
+		{"a line with one voice for less than 90% of its time", line(72, 101), false},
+		{"a line with a mean key of 60", middleC, true},
+		{"a line with a mean key of 59", partTrack("", 0, 20, 57, false), false},
+	} {
+		file := encodeSMF(t, 480, busyChords, tc.track)
+		got, err := FromMIDI(bytes.NewReader(file), MIDIOptions{Track: -1, Channel: -1})
+		want, wantErr := FromMIDI(bytes.NewReader(file), MIDIOptions{Track: 1, Channel: -1})
+		if err != nil || wantErr != nil || slices.Equal(got, want) != tc.picks {
+			t.Errorf("%s, next to 60 chords: FromMIDI = %s, %v; want the line: %v (docs/adr/0001)", tc.name, short(got[:min(3, len(got))]), err, tc.picks)
+		}
+	}
+}
+
 func TestFromMIDIPickTieGoesToTheLowerTrack(t *testing.T) {
 	first := partTrack("", 0, 10, 72, false)
 	second := partTrack("", 1, 10, 60, false)
