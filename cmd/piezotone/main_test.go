@@ -96,6 +96,10 @@ func TestRunRefusesBadArgumentsAndFiles(t *testing.T) {
 		{"a file that is not MIDI or audio", []string{bad}, "unknown file format"},
 		{"a missing file", []string{"/no/such/file"}, "/no/such/file"},
 		{"an unknown -format", []string{"-format", "wav", bad}, "unknown format"},
+		{"-voicing 0, which the library reads as its default", []string{"-voicing", "0", bad}, "-voicing 0"},
+		{"-voicing NaN", []string{"-voicing", "NaN", bad}, "-voicing NaN"},
+		{"-min-note 0, which the library reads as its default", []string{"-min-note", "0", bad}, "-min-note 0"},
+		{"a negative -min-note", []string{"-min-note", "-5", bad}, "-min-note -5"},
 		{"a device, refused before the read so that /dev/zero cannot fill the memory", []string{os.DevNull}, "not a regular file"},
 	} {
 		if err := run(c.args, new(bytes.Buffer), new(bytes.Buffer)); err == nil || !strings.Contains(err.Error(), c.want) {

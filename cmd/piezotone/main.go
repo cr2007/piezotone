@@ -110,6 +110,12 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if *maxNotes < 0 {
 		return fmt.Errorf("-max-notes %d is negative; give N > 0 to cut, or 0 to keep all notes", *maxNotes)
 	}
+	if !(*voicing > 0) {
+		return fmt.Errorf("-voicing %v is not above 0; give V > 0, for example 2.5 to find more notes", *voicing)
+	}
+	if *minNote <= 0 {
+		return fmt.Errorf("-min-note %d is not above 0; give MS > 0, for example 30 for shorter notes", *minNote)
+	}
 	knownFormat := *format == "opendisplay" || *format == "rtttl" || *format == "midi"
 	if !knownFormat {
 		return fmt.Errorf("unknown format %q; use opendisplay, rtttl or midi", *format)
