@@ -112,6 +112,7 @@ func fit(notes []Step, o FitOptions) ([]Step, []string) {
 	if o.MaxMS <= 0 {
 		o.MaxMS = MaxPlayMS
 	}
+	o.MaxMS -= o.MaxMS % UnitMS
 	inRange, warns := shiftIntoRange(notes)
 	gridded, gridWarns := onGrid(inRange)
 	steps, cutWarns := splitAndCut(trimRests(gridded), o)
