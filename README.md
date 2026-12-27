@@ -87,9 +87,9 @@ the notes against the MIDI melody with [mir_eval](https://github.com/mir-evaluat
 | Lead clearly on top | 0.83 | 94% |
 | Lead as loud as the backing | 0.52 | 59% |
 
-A blind listening test used a phone ringtone with a sung lead, harmony and sparse drums. The
-listener rated the output 76 of 100 without `-drums` and 89 with it. For a song with a steady
-hi-hat, the listener preferred the output without `-drums` (86 against 32).
+A blind listening test on 2026-11-24 used a phone ringtone with a sung lead, harmony and sparse
+drums. The listener rated the output of that version 76 of 100 without `-drums` and 89 with it. For
+a song with a steady hi-hat, the listener preferred the output without `-drums` (86 against 32).
 
 piezotone was tested on one OpenDisplay e-paper display (800 x 480, black and white, firmware
 2.27.1) with go-opendisplay, at duty 10%. A microphone measured that display at duty 30%. All 59
