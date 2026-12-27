@@ -17,8 +17,10 @@ const drumChannel = 9
 // maxMIDIMS is the latest event time that [FromMIDI] accepts: 24 h in ms.
 const maxMIDIMS = 24 * 3600 * 1000
 
-// MIDIOptions picks the notes to play. A value of -1 means "any". When both
-// are -1, FromMIDI picks the track and channel of the tune (docs/adr/0001).
+// MIDIOptions picks the notes to play. A value below 0 means "any". When
+// both are below 0, FromMIDI picks the track and channel of the tune
+// (docs/adr/0001). The zero value does not pick: it plays track 0,
+// channel 0 only.
 type MIDIOptions struct {
 	Track   int // 0 is the first track
 	Channel int // 0 to 15

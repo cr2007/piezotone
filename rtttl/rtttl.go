@@ -50,7 +50,8 @@ type token struct {
 // Encode writes notes as RTTTL. It moves the melody by the fewest whole octaves
 // that put its duration-weighted median note in octaves 4 to 7, and folds the
 // other notes into range. It cuts a melody longer than
-// [piezotone.MaxMelody]. The warnings tell what it changed.
+// [piezotone.MaxMelody]. The warnings tell what it changed. It also rounds
+// each length to what RTTTL can write at the tempo, without a warning.
 func Encode(notes []piezotone.Note, o Options) (string, []string) {
 	// Step 1: Make the name, cut the melody and pick the tempo.
 	name, warns := headerName(o.Name)
