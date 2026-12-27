@@ -197,6 +197,43 @@ func TestFromPCMPitchRangeIsEmpty(t *testing.T) {
 	}
 }
 
+func TestFromPCMRefusesOptionsWithNoMeaning(t *testing.T) {
+	a4 := synth([]tone{{69, 500}}, 44100, false)
+	nan := math.NaN()
+	for _, o := range []PCMOptions{
+		{MinHz: nan}, {MinHz: -1}, {MaxHz: nan}, {MaxHz: -1}, {Voicing: nan}, {Voicing: -1}, {SilenceDB: nan}, {SilenceDB: 1}, {MinNoteMS: -1},
+	} {
+		if notes, err := FromPCM(a4, 44100, o); err == nil || !strings.Contains(err.Error(), "must be") {
+			t.Errorf("%+v: %s, %v; want an error that gives the limits", o, short(notes), err)
+		}
+	}
+}
+
+func TestFromPCMInfiniteOptionsMeanTheSameOnEachPlatform(t *testing.T) {
+	a4 := synth([]tone{{69, 500}}, 44100, false)
+	inf := math.Inf(1)
+	for _, c := range []struct {
+		name    string
+		o       PCMOptions
+		wantErr string
+	}{
+		{"MaxHz +Inf is no upper limit", PCMOptions{MaxHz: inf}, ""},
+		{"the smallest MinHz is no lower limit", PCMOptions{MinHz: math.SmallestNonzeroFloat64}, ""},
+		{"SilenceDB -Inf is no silence limit", PCMOptions{SilenceDB: -inf}, ""},
+		{"MinHz +Inf leaves no pitch", PCMOptions{MinHz: inf}, "pitch range is empty"},
+		{"the smallest MaxHz leaves no pitch", PCMOptions{MaxHz: math.SmallestNonzeroFloat64}, "pitch range is empty"},
+	} {
+		notes, err := FromPCM(a4, 44100, c.o)
+		if c.wantErr != "" {
+			if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+				t.Errorf("%s: %s, %v; want an error with %q", c.name, short(notes), err, c.wantErr)
+			}
+		} else if err != nil || pitched(notes) != 1 || notes[0].MIDI != 69 {
+			t.Errorf("%s: %s, %v; want only A4", c.name, short(notes), err)
+		}
+	}
+}
+
 func TestFromPCMPitchRangeIncludesMinHzAndMaxHz(t *testing.T) {
 	for _, c := range []struct {
 		name string

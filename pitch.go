@@ -13,11 +13,28 @@ import (
 
 // PCMOptions tunes [FromPCM]. Zero values use the defaults in brackets.
 type PCMOptions struct {
-	MinHz, MaxHz float64 // pitch search range [80, 5000]; notes stop at MIDI 127 (12.5 kHz)
-	Voicing      float64 // a frame whose best pitch is less than this many times the mean is unvoiced [3]
+	MinHz, MaxHz float64 // pitch search range [80, 5000]; a MaxHz of +Inf goes up to MIDI 127 (12.5 kHz)
+	Voicing      float64 // a frame whose best pitch is less than this many times the mean is unvoiced; lower finds more notes [3]
 	SilenceDB    float64 // a frame this far below the loudest frame is silent [-30]
 	MinNoteMS    int     // shorter segments join the segment before them [60]
 	Drums        bool    // strike held notes again on drum hits and put a tick on hits in rests
+}
+
+// check returns an error for an option that is NaN or has the wrong sign.
+func (o PCMOptions) check() error {
+	switch {
+	case !(o.MinHz >= 0):
+		return fmt.Errorf("piezotone: MinHz is %v; it must be > 0, or 0 for the default", o.MinHz)
+	case !(o.MaxHz >= 0):
+		return fmt.Errorf("piezotone: MaxHz is %v; it must be > 0, or 0 for the default", o.MaxHz)
+	case !(o.Voicing >= 0):
+		return fmt.Errorf("piezotone: Voicing is %v; it must be > 0, or 0 for the default", o.Voicing)
+	case !(o.SilenceDB <= 0):
+		return fmt.Errorf("piezotone: SilenceDB is %v; it must be < 0, or 0 for the default", o.SilenceDB)
+	case o.MinNoteMS < 0:
+		return fmt.Errorf("piezotone: MinNoteMS is %d; it must be > 0, or 0 for the default", o.MinNoteMS)
+	}
+	return nil
 }
 
 // hopMS is the time from one analysis frame to the next.
@@ -42,6 +59,9 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 	if tooLong(len(samples), rate) {
 		return nil, errTooLong
 	}
+	if err := o.check(); err != nil {
+		return nil, err
+	}
 	o.MinHz = cmp.Or(o.MinHz, 80)
 	o.MaxHz = cmp.Or(o.MaxHz, 5000)
 	o.Voicing = cmp.Or(o.Voicing, 3)
@@ -52,8 +72,8 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 	}
 
 	// Step 2: Find the semitone range, the frame size and the frame count.
-	lo := max(1, int(math.Ceil(midiOf(o.MinHz))))
-	hi := min(127, int(math.Floor(midiOf(o.MaxHz))))
+	lo := int(min(128, max(1, math.Ceil(midiOf(o.MinHz)))))
+	hi := int(min(127, max(0, math.Floor(midiOf(o.MaxHz)))))
 	if lo > hi || MIDIHz(lo) >= float64(rate)/2 {
 		return nil, errors.New("piezotone: the pitch range is empty at this sample rate")
 	}
