@@ -151,6 +151,17 @@ func TestAddPartialAddsAnOddPartialToOddAsToSal(t *testing.T) {
 	}
 }
 
+func TestAddPartialAddsEveryPartialUpToPartials(t *testing.T) {
+	const lo, pitch = 30, 70
+	sal, odd := make([]float64, 41), make([]float64, 41)
+	addPartial(sal, odd, lo, pitch, 1)
+	for h := 1; h <= partials; h++ {
+		if k := int(math.Round(pitch - partialSemitones[h-1])); sal[k-lo] == 0 {
+			t.Errorf("partial %d of MIDI %d: sal 0 at MIDI %d, want above 0", h, pitch, k)
+		}
+	}
+}
+
 func TestPartialSemitonesGivesTheBitsOfTheLog2Expression(t *testing.T) {
 	for h := 1; h <= partials; h++ {
 		if got, want := partialSemitones[h-1], 12*math.Log2(float64(h)); math.Float64bits(got) != math.Float64bits(want) {

@@ -93,6 +93,7 @@ func TestOnsetPeaksAreFluxTopsAboveTheMean(t *testing.T) {
 		{"a weaker attack 30 ms after a stronger one is no onset", oneBin(1, map[int]float32{10: 1, 13: 0.6}), []int{10}, []int{10}},
 		{"a weaker attack 70 ms before a stronger one is an onset", oneBin(1, map[int]float32{10: 0.6, 17: 1}), []int{10, 17}, []int{10, 17}},
 		{"a partial that moves one bin at frame 20 is no onset", movingPartial, []int{30}, []int{30}},
+		{"a weaker attack before a stronger one in the last frame is no onset", oneBin(1, map[int]float32{38: 0.6, 39: 1}), []int{39}, []int{39}},
 		{"only a strong onset is an attack", oneBin(1, map[int]float32{10: 0.12, 30: 1}), []int{10, 30}, []int{30}},
 		{"4 times the flux gives the same onsets and attacks", oneBin(4, map[int]float32{10: 0.12, 30: 1}), []int{10, 30}, []int{30}},
 	} {
@@ -116,6 +117,7 @@ func TestSnapStartsMovesAStartBackToAnAttack(t *testing.T) {
 		{"the note before may shrink to exactly MinNoteMS", []step{{60, 100}, {62, 200}}, []int{6}, []int{6}, []step{{60, 60}, {62, 240}}},
 		{"a rest before may shrink to one frame", []step{{Rest, 90}, {62, 200}}, []int{1}, []int{1}, []step{{Rest, 10}, {62, 280}}},
 		{"a rest before does not shrink to 0 ms", []step{{60, 200}, {Rest, 50}, {62, 200}}, []int{20}, []int{20}, []step{{60, 200}, {Rest, 50}, {62, 200}}},
+		{"a start on an attack stays there", []step{{60, 200}, {62, 200}}, []int{15, 20}, []int{15, 20}, []step{{60, 200}, {62, 200}}},
 		{"a new pitch skips a weak onset inside the note before", []step{{60, 200}, {62, 200}}, []int{15, 17}, []int{15}, []step{{60, 150}, {62, 250}}},
 		{"a repeat moves to a weak onset: splitRepeats found its attack", []step{{60, 200}, {60, 200}}, []int{15, 17}, []int{15}, []step{{60, 170}, {60, 230}}},
 	} {
@@ -229,6 +231,7 @@ func TestAbsorbScoopsFollowsTheAttackRuleOfADR0003(t *testing.T) {
 		{"a scoop 2 semitones below a note twice as long joins it", []step{{60, 50}, {62, 100}}, []step{{62, 150}}},
 		{"a short note before a long note 12 semitones away stays", []step{{60, 50}, {72, 400}}, []step{{60, 50}, {72, 400}}},
 		{"a short note before a note less than twice as long stays", []step{{60, 60}, {61, 100}}, []step{{60, 60}, {61, 100}}},
+		{"a scoop of exactly scoopMS joins", []step{{60, scoopMS}, {62, 400}}, []step{{62, 400 + scoopMS}}},
 		{"a short note at the end stays", []step{{60, 400}, {62, 50}}, []step{{60, 400}, {62, 50}}},
 	} {
 		if got := absorbScoops(slices.Clone(c.in)); !slices.Equal(got, c.out) {
