@@ -55,6 +55,9 @@ mutant mp3RateChange DecodeMP3 docs/tla/DecodeMP3.cfg \
 mutant flacLimitByTime DecodeFLAC docs/tla/DecodeFLAC.cfg \
   's|^Cap(r) == CapPerHz \* Min(r, LimitRate)$|Cap(r) == CapPerHz * r|' \
   "Invariant SamplesBounded is violated"
+mutant flacRateChange DecodeFLAC docs/tla/DecodeFLAC.cfg \
+  's|IF r # 0 /\\ r # rate THEN|IF FALSE THEN|' \
+  "Invariant OneRate is violated"
 mutant cliHelpExit2 CLI docs/tla/CLI.cfg \
   "s|exit' = IF err = \"help\" THEN 0 ELSE 2|exit' = 2|" \
   "Invariant ExitCode is violated"

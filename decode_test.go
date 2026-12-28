@@ -257,31 +257,67 @@ func FuzzLameTag(f *testing.F) {
 	})
 }
 
-func TestDecodeFLACScalesToFullScaleAndAveragesTheChannels(t *testing.T) {
-	const rate, bits, n = 8000, 16, 16
+// encodeFLAC returns a FLAC file with the format of info. Each header gives
+// one frame, and the frame holds the value of each channel in values.
+func encodeFLAC(t *testing.T, info meta.StreamInfo, headers []frame.Header, values [][]int32) []byte {
+	t.Helper()
 	var b bytes.Buffer
-	enc, err := flac.NewEncoder(&b, &meta.StreamInfo{BlockSizeMin: n, BlockSizeMax: n, SampleRate: rate, NChannels: 2, BitsPerSample: bits, NSamples: n})
+	enc, err := flac.NewEncoder(&b, &info)
 	if err != nil {
 		t.Fatal(err)
 	}
-	left, right := slices.Repeat([]int32{-32768}, n), slices.Repeat([]int32{16384}, n)
-	f := &frame.Frame{
-		Header: frame.Header{HasFixedBlockSize: true, BlockSize: n, SampleRate: rate, Channels: frame.ChannelsLR, BitsPerSample: bits},
-		Subframes: []*frame.Subframe{
-			{SubHeader: frame.SubHeader{Pred: frame.PredVerbatim}, Samples: left, NSamples: n},
-			{SubHeader: frame.SubHeader{Pred: frame.PredVerbatim}, Samples: right, NSamples: n},
-		},
-	}
-	if err := enc.WriteFrame(f); err != nil {
-		t.Fatal(err)
+	for i, h := range headers {
+		f := &frame.Frame{Header: h}
+		for _, v := range values[i] {
+			f.Subframes = append(f.Subframes, &frame.Subframe{SubHeader: frame.SubHeader{Pred: frame.PredVerbatim}, Samples: slices.Repeat([]int32{v}, int(h.BlockSize)), NSamples: int(h.BlockSize)})
+		}
+		if err := enc.WriteFrame(f); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := enc.Close(); err != nil {
 		t.Fatal(err)
 	}
-	got, gotRate, err := Decode(b.Bytes())
+	return b.Bytes()
+}
+
+func TestDecodeFLACScalesToFullScaleAndAveragesTheChannels(t *testing.T) {
+	const rate, bits, n = 8000, 16, 16
+	h := frame.Header{HasFixedBlockSize: true, BlockSize: n, SampleRate: rate, Channels: frame.ChannelsLR, BitsPerSample: bits}
+	b := encodeFLAC(t, meta.StreamInfo{BlockSizeMin: n, BlockSizeMax: n, SampleRate: rate, NChannels: 2, BitsPerSample: bits, NSamples: n}, []frame.Header{h}, [][]int32{{-32768, 16384}})
+	got, gotRate, err := Decode(b)
 	if want := slices.Repeat([]float32{-0.25}, n); err != nil || gotRate != rate || !slices.Equal(got, want) {
 		t.Errorf("Decode = %v, %d Hz, %v; want %v: -32768 is -1, 16384 is 0.5, and the mono sample is their mean", got, gotRate, err, want)
 	}
+}
+
+func TestDecodeFLACFollowsTheHeaderOfEachFrame(t *testing.T) {
+	const rate, n = 8000, 16
+	info := meta.StreamInfo{BlockSizeMin: n, BlockSizeMax: n, SampleRate: rate, NChannels: 1, BitsPerSample: 16, NSamples: 2 * n}
+	first := frame.Header{HasFixedBlockSize: true, BlockSize: n, SampleRate: rate, Channels: frame.ChannelsMono, BitsPerSample: 16}
+	t.Run("a change of the bits per sample keeps the scale", func(t *testing.T) {
+		second := first
+		second.BitsPerSample = 24
+		got, _, err := Decode(encodeFLAC(t, info, []frame.Header{first, second}, [][]int32{{1 << 14}, {1 << 22}}))
+		if want := slices.Repeat([]float32{0.5}, 2*n); err != nil || !slices.Equal(got, want) {
+			t.Errorf("Decode = %v, %v; want %v: 2^14 of 16 bits and 2^22 of 24 bits are both half scale", got, err, want)
+		}
+	})
+	t.Run("a change of the sample rate is an error", func(t *testing.T) {
+		second := first
+		second.SampleRate = 2 * rate
+		got, gotRate, err := Decode(encodeFLAC(t, info, []frame.Header{first, second}, [][]int32{{1}, {1}}))
+		if err == nil || !strings.Contains(err.Error(), "the sample rate changes from 8000 Hz to 16000 Hz") {
+			t.Errorf("Decode = %d samples at %d Hz, %v; want an error with both rates", len(got), gotRate, err)
+		}
+	})
+	t.Run("a frame with no rate has the rate of the stream", func(t *testing.T) {
+		second := first
+		second.SampleRate = 0
+		if got, gotRate, err := Decode(encodeFLAC(t, info, []frame.Header{first, second}, [][]int32{{1}, {1}})); err != nil || len(got) != 2*n || gotRate != rate {
+			t.Errorf("Decode = %d samples at %d Hz, %v; want %d samples at %d Hz", len(got), gotRate, err, 2*n, rate)
+		}
+	})
 }
 
 // oggCRC returns the CRC-32 of an Ogg page: polynomial 0x04c11db7, no

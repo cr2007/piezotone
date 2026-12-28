@@ -2,6 +2,7 @@ package piezotone
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -153,9 +154,10 @@ func lameTag(frame []byte) (skip, pad int, ok bool) {
 }
 
 // decodeFLAC decodes a FLAC file to mono samples in [-1, 1] and returns them
-// with the sample rate.
+// with the sample rate. Each frame has its own bits per sample. A frame with
+// another sample rate than the stream is an error.
 func decodeFLAC(b []byte) (out []float32, rate int, err error) {
-	// Step 1: Read the stream header and find the sample scale.
+	// Step 1: Read the stream header.
 	st, err := flac.New(bytes.NewReader(b))
 	if err != nil {
 		return nil, 0, fmt.Errorf("piezotone: FLAC: %w", err)
@@ -163,7 +165,6 @@ func decodeFLAC(b []byte) (out []float32, rate int, err error) {
 	if st.Info.BitsPerSample < 4 {
 		return nil, 0, fmt.Errorf("piezotone: FLAC: %d bits per sample", st.Info.BitsPerSample)
 	}
-	scale := 1 / float32(int64(1)<<(st.Info.BitsPerSample-1))
 	rate = int(st.Info.SampleRate)
 	// Step 2: Decode each frame and take the mean of its channels.
 	out = withRoomFor(int64(min(st.Info.NSamples, math.MaxInt64)), rate)
@@ -175,6 +176,10 @@ func decodeFLAC(b []byte) (out []float32, rate int, err error) {
 		if err != nil {
 			return nil, 0, fmt.Errorf("piezotone: FLAC: %w", err)
 		}
+		if f.SampleRate != 0 && int(f.SampleRate) != rate {
+			return nil, 0, fmt.Errorf("piezotone: FLAC: the sample rate changes from %d Hz to %d Hz", rate, f.SampleRate)
+		}
+		scale := 1 / float32(int64(1)<<(cmp.Or(f.BitsPerSample, st.Info.BitsPerSample)-1))
 		for i := range f.Subframes[0].Samples {
 			var sum int64
 			for _, sub := range f.Subframes {
