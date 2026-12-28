@@ -49,6 +49,9 @@ mutant oggEOFBeforeLimit DecodeOgg docs/tla/DecodeOgg.cfg \
   's|/\\ IF Len(s2) > Cap(rate) THEN Stop("tooLong")|/\\ IF err = "eof" THEN Stop("ok")|
    s|ELSE IF err = "eof" THEN Stop("ok")|ELSE IF Len(s2) > Cap(rate) THEN Stop("tooLong")|' \
   "Invariant CapHolds is violated"
+mutant oggChannelsNotCounted DecodeOgg docs/tla/DecodeOgg.cfg \
+  's|ELSE IF Len(s2) > ChCap(rate, ch) THEN|ELSE IF FALSE THEN|' \
+  "Invariant WorkBounded is violated"
 mutant mp3RateChange DecodeMP3 docs/tla/DecodeMP3.cfg \
   's|ELSE IF rate # 0 /\\ f.rate # rate THEN|ELSE IF FALSE THEN|' \
   "Invariant OneRate is violated"

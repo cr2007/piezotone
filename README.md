@@ -121,7 +121,10 @@ not write them.
 Audio can be at most 30 min long. Above 48 kHz, the limit is 30 min of 48 kHz samples (86.4
 million): 15 min at 96 kHz. The memory grows with the samples: about 40 MB for each minute at
 44.1 kHz. A compressed file can hold hours of silence in a few MB, so piezotone stops longer audio
-with an error.
+with an error. An Ogg Vorbis file with more than 8 channels has a shorter limit.
+
+Do you decode files from people you do not trust? Do it in a child process with a time limit and a
+memory limit: a crafted Ogg Vorbis file can stop the whole process (issue #28).
 
 ## Command flags
 

@@ -19,6 +19,12 @@ const maxAudioMinutes, maxRateForTheLimit = 30, 48000
 
 var errTooLong = fmt.Errorf("piezotone: the audio is longer than %d min, or %d min at %d Hz for a higher rate", maxAudioMinutes, maxAudioMinutes, maxRateForTheLimit)
 
+// fullLengthChannels is the most channels that an Ogg Vorbis file at the
+// audio limit can have: Vorbis I, section 4.3.9, gives a meaning to 1 to 8.
+const fullLengthChannels = 8
+
+var errTooManyChannels = fmt.Errorf("piezotone: Ogg Vorbis: the audio is too long for more than %d channels; give a file with 1 or 2 channels", fullLengthChannels)
+
 // tooLong reports whether samples at rate are longer than the audio limit.
 func tooLong(samples, rate int) bool { return samples > maxSamples(rate) }
 
@@ -196,7 +202,8 @@ func decodeFLAC(b []byte) (out []float32, rate int, err error) {
 }
 
 // decodeOgg decodes an Ogg Vorbis file to mono samples and returns them with
-// the sample rate.
+// the sample rate. The library works per channel, so above
+// [fullLengthChannels] the length limit goes down with the channel count.
 func decodeOgg(b []byte) (s []float32, rate int, err error) {
 	// Step 1: Read the stream header.
 	r, err := oggvorbis.NewReader(bytes.NewReader(b))
@@ -216,6 +223,8 @@ func decodeOgg(b []byte) (s []float32, rate int, err error) {
 		switch {
 		case tooLong(len(s), rate):
 			return nil, 0, errTooLong
+		case len(s) > maxSamples(rate)*fullLengthChannels/max(channels, fullLengthChannels):
+			return nil, 0, errTooManyChannels
 		case err == io.EOF:
 			return s, rate, nil
 		case err != nil:

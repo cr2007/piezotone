@@ -4,15 +4,18 @@
 (* small domain. Promises limits the values to what the library promises.  *)
 (* BufFrames stands for the 4096 frames of buf. CapPerHz stands for 30 min *)
 (* and LimitRate for 48000 Hz. The order of the checks after a read is the  *)
-(* order of the Go switch. The recover in Decode turns a library panic      *)
-(* into the end state badFile. Each read is mixed down at once: s holds     *)
-(* mono frames, got holds every value that the library returned.            *)
+(* order of the Go switch. FullCh stands for fullLengthChannels: ChCap is   *)
+(* the limit for more channels. The recover in Decode turns a library      *)
+(* panic into the end state badFile. A library call that never returns is  *)
+(* not in the model (GitHub issue 28). Each read is mixed down at once: s   *)
+(* holds mono frames, got holds every value that the library returned.     *)
 EXTENDS Integers, Sequences
 
-CONSTANTS MaxCh, BufFrames, Rates, CapPerHz, LimitRate, Promises
+CONSTANTS MaxCh, FullCh, BufFrames, Rates, CapPerHz, LimitRate, Promises
 
 Min(a, b) == IF a < b THEN a ELSE b
 Cap(r) == CapPerHz * Min(r, LimitRate)
+ChCap(r, c) == (Cap(r) * FullCh) \div (IF c > FullCh THEN c ELSE FullCh)
 Samples(id, n) == [i \in 1..n |-> id]
 MaxRate == CHOOSE r \in Rates : \A x \in Rates : x <= r
 
@@ -56,6 +59,7 @@ Body(n, err) ==
          IN /\ s' = s2
             /\ got' = got \o Samples(calls + 1, n)
             /\ IF Len(s2) > Cap(rate) THEN Stop("tooLong") /\ UNCHANGED <<panic, last>>
+               ELSE IF Len(s2) > ChCap(rate, ch) THEN Stop("tooManyChannels") /\ UNCHANGED <<panic, last>>
                ELSE IF err = "eof" THEN Stop("ok") /\ UNCHANGED <<panic, last>>
                ELSE IF err = "other" THEN Stop("libError") /\ UNCHANGED <<panic, last>>
                ELSE IF n = 0 THEN Stop("noProgress") /\ UNCHANGED <<panic, last>>
@@ -84,7 +88,9 @@ DataKept == result = "ok" => Len(s) * ch = Len(got)
 CapHolds == /\ result = "ok" => Len(s) <= Cap(rate)
             /\ result = "tooLong" => Len(s) > Cap(rate)
 
-RateKnown == result \in {"ok", "tooLong"} => rate > 0
+WorkBounded == Len(got) <= CapPerHz * LimitRate * FullCh + BufFrames * MaxCh
+
+RateKnown == result \in {"ok", "tooLong", "tooManyChannels"} => rate > 0
 
 Termination == <>(pc = "done")
 =============================================================================

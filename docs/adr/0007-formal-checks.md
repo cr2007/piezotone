@@ -54,11 +54,12 @@ The ties to the code (2026-12-26) found no difference between the models and the
 
 - The Lean vectors (1,131 for `Fit`, 494 for `Encode`, 940 for `viterbi`) give the Go output, also on 386. 380 of the `viterbi` grids have more than one best path, and the float64 Go code breaks each tie as the integer model does. The 258 grids in units of the jump cost catch a change of the tie rule in the forward pass or in the last compare, which no other test catches.
 - The CLI graph has 124 states and 53 paths. The Go test runs 46 of them. The others need one of 3 steps that the test cannot take, and the test names them: no step and no warning from `Fit` (`Fit` drops a pitched note only with a warning), an error from `midi.Write` (it fails only past 74.5 h), and a write that fails after some bytes (a full disk).
-- TLC rejects each of the 8 past bugs put back. The bug of the 30 min limit needed a new invariant, `SamplesBounded`: the old invariants compare with `Cap(rate)`, so they also hold for the old `Cap`.
-- States that TLC finds: CLI 124, DecodeFLAC 1,608, DecodeMP3 5,254, DecodeOgg 113, Stream 64,042, Workers 24,123.
+- TLC rejects each of the 9 past bugs put back. The bug of the 30 min limit needed a new invariant, `SamplesBounded`: the old invariants compare with `Cap(rate)`, so they also hold for the old `Cap`.
+- States that TLC finds: CLI 124, DecodeFLAC 1,608, DecodeMP3 5,254, DecodeOgg 98, Stream 64,042, Workers 24,123.
 
 ## Consequences
 
+- The decoder specs model a library call that returns. A call that never returns, or a fatal error in it, is not in the model: oggvorbis v1.0.6 can do both on a crafted file (issue #28). A caller that decodes untrusted files must do it in a child process with a time and memory limit.
 - The specs use small domains: they show that the loop logic is right for those sizes. The Lean model uses unbounded integers and does not model Go integer overflow. Because of this, `octavesInto` is exact for every int except the lowest 141 values in opendisplay and the lowest 72 in rtttl, where the subtraction wraps: there the pitch class is wrong but the note stays in range. FromMIDI and FromPCM give 0 to 127.
 - The vectors and `CLI.dot` are generated files. Change the model, write them again with the commands above, then review the diff. Never edit them by hand, and never edit a replay test to hide a difference.
 - A seam in `decode.go` (an interface for each decoder library, about 30 lines, plus a fake library and a replay test for each spec) would let a Go test replay the decoder graphs. It would find a difference between a spec and its loop, such as the order of the checks. It would not find a broken library promise, the cause of the past decoder bugs, because the fake keeps the promises of the spec. The DecodeMP3 graph would need a smaller config. We do not add the seam now.

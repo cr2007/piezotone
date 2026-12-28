@@ -438,6 +438,23 @@ func TestDecodeOggWith65ChannelsKeepsAllSamples(t *testing.T) {
 	}
 }
 
+func TestDecodeOggWithMoreThan8ChannelsHasAShorterLimit(t *testing.T) {
+	ogg, err := os.ReadFile("testdata/sine440-mono.ogg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const vorbisHeader, rate = 28 + 7, 100
+	for channels, want := range map[byte]error{1: nil, 8: nil, 255: errTooManyChannels} {
+		b := patchOggPage(t, ogg, false, func(p []byte) {
+			p[vorbisHeader+4] = channels
+			binary.LittleEndian.PutUint32(p[vorbisHeader+5:], rate)
+		})
+		if s, _, err := Decode(b); !errors.Is(err, want) {
+			t.Errorf("%d channels: %d samples at %d Hz, %v; want %v: each channel costs as much as a mono file", channels, len(s), rate, err, want)
+		}
+	}
+}
+
 func TestDecodeMP3WithTwoSampleRatesIsAnError(t *testing.T) {
 	a, b := encodeMP3(t, synth(refNotes(t), 44100, true), 44100, 1), encodeMP3(t, synth(refNotes(t), 48000, true), 48000, 1)
 	if s, rate, err := Decode(append(a, b...)); err == nil {
