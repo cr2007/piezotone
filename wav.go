@@ -18,14 +18,18 @@ const (
 // ReadWAV reads a RIFF WAVE file with integer PCM (8, 16, 24 or 32 bit) or
 // float samples (32 or 64 bit), in any channel count. It mixes the channels
 // down to mono and returns the samples and the sample rate. Integer PCM is in
-// [-1, 1]; float samples are as in the file. It stops with an error at the
-// first frame past the 30 min limit.
+// [-1, 1]; float samples are as in the file. A data size of 0 in a file
+// whose RIFF size ends at or before the data comes from a recorder that
+// stopped early: ReadWAV then reads to the end of r. It stops with an error
+// at the first frame past the 30 min limit.
 func ReadWAV(r io.Reader) ([]float32, int, error) {
 	// Step 1: Check the RIFF WAVE header.
 	var hdr [12]byte
 	if _, err := io.ReadFull(r, hdr[:]); err != nil || string(hdr[:4]) != "RIFF" || string(hdr[8:]) != "WAVE" {
 		return nil, 0, errors.New("piezotone: not a RIFF WAVE file")
 	}
+	const sizeFieldEnd = 8
+	pos, riffEnd := int64(len(hdr)), sizeFieldEnd+int64(binary.LittleEndian.Uint32(hdr[4:]))
 	// Step 2: Read the chunks up to the data chunk.
 	var format, channels, bits, rate int
 	for {
@@ -34,6 +38,7 @@ func ReadWAV(r io.Reader) ([]float32, int, error) {
 			return nil, 0, errors.New("piezotone: WAV file has no data chunk")
 		}
 		size := int64(binary.LittleEndian.Uint32(ch[4:]))
+		pos += int64(len(ch))
 		switch string(ch[:4]) {
 		case "fmt ":
 			// Step 2.1: Read the format, channels, rate and bits.
@@ -60,6 +65,9 @@ func ReadWAV(r io.Reader) ([]float32, int, error) {
 			if err := wavFormatError(format, bits); err != nil {
 				return nil, 0, err
 			}
+			if sizesNotWritten := size == 0 && riffEnd <= pos; sizesNotWritten {
+				size = math.MaxInt64
+			}
 			frame := int64(channels * bits / 8)
 			n := min(size, int64(maxSamples(rate)+1)*frame)
 			room := int64(0)
@@ -80,6 +88,7 @@ func ReadWAV(r io.Reader) ([]float32, int, error) {
 				return nil, 0, errors.New("piezotone: WAV file has no data chunk")
 			}
 		}
+		pos += size + size%2
 	}
 }
 

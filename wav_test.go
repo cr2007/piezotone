@@ -180,6 +180,31 @@ func (z *zeroReader) Read(p []byte) (int, error) {
 	return n, nil
 }
 
+func TestReadWAVWithDataSize0(t *testing.T) {
+	const riffSizeAt, dataSizeAt, headerLen = 4, 40, 44
+	full := riffFile("RIFF", "WAVE", wavFmt(waveFormatPCM, 1, 8000, 16), wavChunk("data", []byte{0x00, 0x40, 0x00, 0x80}))
+	stopped := func(riffSize uint32) []byte {
+		b := slices.Clone(full)
+		binary.LittleEndian.PutUint32(b[riffSizeAt:], riffSize)
+		binary.LittleEndian.PutUint32(b[dataSizeAt:], 0)
+		return b
+	}
+	emptyWithList := riffFile("RIFF", "WAVE", wavFmt(waveFormatPCM, 1, 8000, 16), slices.Concat(wavChunk("data", nil), wavChunk("LIST", make([]byte, 26))))
+	for _, c := range []struct {
+		name string
+		file []byte
+		want []float32
+	}{
+		{"a recorder that stopped before it wrote the sizes", stopped(0), []float32{0.5, -1}},
+		{"a recorder that wrote only the size of the header", stopped(headerLen - 8), []float32{0.5, -1}},
+		{"an empty data chunk before a LIST chunk", emptyWithList, []float32{}},
+	} {
+		if got, _, err := ReadWAV(bytes.NewReader(c.file)); err != nil || !slices.Equal(got, c.want) {
+			t.Errorf("%s: %v, %v; want %v", c.name, got, err, c.want)
+		}
+	}
+}
+
 func TestReadWAVStopsAtTheLengthLimit(t *testing.T) {
 	const rate, channels, bits, block = 1000, 2, 16, 32 << 10
 	frameBytes := int64(channels * bits / 8)
