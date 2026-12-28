@@ -206,6 +206,9 @@ func decodeFLAC(b []byte) (out []float32, rate int, err error) {
 // [fullLengthChannels] the length limit goes down with the channel count.
 func decodeOgg(b []byte) (s []float32, rate int, err error) {
 	// Step 1: Read the stream header.
+	if isOpus := len(b) >= 36 && string(b[28:36]) == "OpusHead"; isOpus {
+		return nil, 0, errors.New("piezotone: Ogg Opus is not supported; convert the file to Ogg Vorbis or WAV")
+	}
 	r, err := oggvorbis.NewReader(bytes.NewReader(b))
 	if err != nil {
 		return nil, 0, fmt.Errorf("piezotone: Ogg Vorbis: %w", err)

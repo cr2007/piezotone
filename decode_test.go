@@ -395,6 +395,17 @@ func TestDecodeBadOggHeaderIsAnError(t *testing.T) {
 	}
 }
 
+func TestDecodeNamesOggOpus(t *testing.T) {
+	ogg, err := os.ReadFile("testdata/sine440-mono.ogg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	opus := patchOggPage(t, ogg, false, func(p []byte) { copy(p[28:], "OpusHead") })
+	if _, _, err := Decode(opus); err == nil || !strings.Contains(err.Error(), "Ogg Opus") {
+		t.Errorf("Decode of an Ogg page with OpusHead: %v; want an error that names Ogg Opus, not a bad header", err)
+	}
+}
+
 func TestOggvorbisStillPanicsSoATestReachesTheDecodeRecover(t *testing.T) {
 	ogg, err := os.ReadFile("testdata/sine440-mono.ogg")
 	if err != nil {
