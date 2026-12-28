@@ -11,7 +11,7 @@ The OpenDisplay firmware 2.x buzzer plays indexes 117 to 234 (403 Hz to 11840 Hz
 `Fit`:
 
 1. Pitch: move the melody by the fewest whole octaves that put its duration-weighted median note in range. Then fold each note that is still out by octaves. The old rule took the shift that put the most notes in range, so one short low note could move a whole tune up two more octaves.
-2. Time: round each note boundary (not each length) to the 5 ms grid, so that the errors do not add up. Drop a note that rounds to 0 ms. Merge rests. Put a 5 ms rest between two equal notes so that both sound. Remove the rests at the start and the end.
+2. Time: round each note boundary (not each length) to the 5 ms grid, so that the errors do not add up. The part of a duration below 1 ms goes to the next note. Drop a note that rounds to 0 ms. Merge rests. Put a 5 ms rest between two equal notes so that both sound. Remove the rests at the start and the end.
 3. Split a note longer than 1275 ms. Cut the melody at `MaxNotes` steps or `MaxMS`.
 
 - `noteName` writes index 6 as C0. An index below 6 is written as a number: the go-opendisplay parser takes a raw index too. The test parser follows `payload.NoteToIndex` of go-opendisplay, so the module does not import go-opendisplay.

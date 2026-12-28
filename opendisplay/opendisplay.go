@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cr2007/piezotone"
 	"github.com/cr2007/piezotone/internal/octaverule"
@@ -92,8 +93,11 @@ func Fit(notes []piezotone.Note, o FitOptions) ([]Step, []string) {
 	}
 	// Step 2: Make the steps and fit them.
 	steps := make([]Step, len(notes))
+	var below1MS time.Duration
 	for i, n := range notes {
-		ms := int(max(n.Duration, 0).Milliseconds())
+		d := max(n.Duration, 0) + below1MS
+		below1MS = d % time.Millisecond
+		ms := int(d.Milliseconds())
 		steps[i] = Step{Rest: true, MS: ms}
 		if n.MIDI != piezotone.Rest {
 			steps[i] = Step{Index: MIDIIndex(n.MIDI), MS: ms}

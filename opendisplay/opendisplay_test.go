@@ -351,6 +351,22 @@ func TestFitDropsANoteWithANegativeDuration(t *testing.T) {
 	}
 }
 
+func TestFitKeepsTheLengthOfNotesThatAreNotWholeMilliseconds(t *testing.T) {
+	var notes []piezotone.Note
+	const triplet, count = time.Second / 6, 600
+	for i := range count {
+		notes = append(notes, piezotone.Note{MIDI: 69 + i%2, Duration: triplet})
+	}
+	steps, _ := Fit(notes, FitOptions{MaxNotes: math.MaxInt, MaxMS: math.MaxInt})
+	total := 0
+	for _, s := range steps {
+		total += s.MS
+	}
+	if want := int((count * triplet).Milliseconds()); total < want-UnitMS || total > want+UnitMS {
+		t.Errorf("%d notes of 1/6 s give %d ms; want %d ms within one step: the parts below 1 ms add up", count, total, want)
+	}
+}
+
 func TestFitCutsTheMelodyAtMaxMelody(t *testing.T) {
 	all := FitOptions{MaxNotes: math.MaxInt, MaxMS: math.MaxInt}
 	got, warns := Fit([]piezotone.Note{{MIDI: 69, Duration: piezotone.MaxMelody + time.Hour}}, all)
