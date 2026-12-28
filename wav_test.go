@@ -152,6 +152,8 @@ func TestReadWAVAcceptsOnlyValidHeaders(t *testing.T) {
 		{"extensible fmt chunk with no subformat", riffFile("RIFF", "WAVE", wavFmt(waveFormatExtensible, 1, 8000, 16, 0, 0), pcm16), nil},
 		{"extensible fmt chunk that ends after the subformat tag", riffFile("RIFF", "WAVE", wavFmt(waveFormatExtensible, 1, 8000, 16, extensibleTail(16, waveFormatPCM)[:subformatTagEnd]...), pcm16), halfAndMinusOne},
 		{"sample rate 0", riffFile("RIFF", "WAVE", wavFmt(waveFormatPCM, 1, 0, 16), pcm16), nil},
+		{"sample rate 0x80000000 is negative as a 32-bit int", riffFile("RIFF", "WAVE", wavFmt(waveFormatPCM, 1, math.MinInt32, 16), pcm16), nil},
+		{"sample rate 0xFFFFFFFF is -1 as a 32-bit int", riffFile("RIFF", "WAVE", wavFmt(waveFormatPCM, 1, -1, 16), pcm16), nil},
 		{"ADPCM", riffFile("RIFF", "WAVE", wavFmt(waveFormatADPCM, 1, 8000, 16), pcm16), nil},
 		{"12-bit PCM", riffFile("RIFF", "WAVE", wavFmt(waveFormatPCM, 1, 8000, 12), pcm16), nil},
 		{"64-bit float", riffFile("RIFF", "WAVE", wavFmt(waveFormatFloat, 1, 8000, 64), float64Data), []float32{0.25, -0.5}},

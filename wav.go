@@ -54,7 +54,7 @@ func ReadWAV(r io.Reader) ([]float32, int, error) {
 			}
 		case "data":
 			// Step 2.2: Read the data up to the length limit, then mix to mono.
-			if channels == 0 || rate == 0 {
+			if validRate := rate > 0 && rate <= math.MaxInt32; channels == 0 || !validRate {
 				return nil, 0, errors.New("piezotone: WAV data chunk before a valid fmt chunk")
 			}
 			if err := wavFormatError(format, bits); err != nil {
