@@ -291,6 +291,16 @@ func TestDecodeFLACScalesToFullScaleAndAveragesTheChannels(t *testing.T) {
 	}
 }
 
+func TestDecodeFLACNamesTheBitDepthThatItCannotRead(t *testing.T) {
+	for _, bits := range []uint8{4, 14, 32} {
+		info := meta.StreamInfo{BlockSizeMin: 16, BlockSizeMax: 16, SampleRate: 8000, NChannels: 1, BitsPerSample: bits}
+		_, _, err := Decode(encodeFLAC(t, info, nil, nil))
+		if want := fmt.Sprintf("%d bits per sample are not supported; convert the file to 16 or 24 bits", bits); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%d bits: %v; want an error that contains %q", bits, err, want)
+		}
+	}
+}
+
 func TestDecodeFLACFollowsTheHeaderOfEachFrame(t *testing.T) {
 	const rate, n = 8000, 16
 	info := meta.StreamInfo{BlockSizeMin: n, BlockSizeMax: n, SampleRate: rate, NChannels: 1, BitsPerSample: 16, NSamples: 2 * n}

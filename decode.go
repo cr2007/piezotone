@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 
 	"github.com/jfreymuth/oggvorbis"
 	"github.com/mewkiz/flac"
@@ -162,8 +163,8 @@ func decodeFLAC(b []byte) (out []float32, rate int, err error) {
 	if err != nil {
 		return nil, 0, fmt.Errorf("piezotone: FLAC: %w", err)
 	}
-	if st.Info.BitsPerSample < 4 {
-		return nil, 0, fmt.Errorf("piezotone: FLAC: %d bits per sample", st.Info.BitsPerSample)
+	if canRead := []uint8{8, 12, 16, 20, 24}; !slices.Contains(canRead, st.Info.BitsPerSample) {
+		return nil, 0, fmt.Errorf("piezotone: FLAC: %d bits per sample are not supported; convert the file to 16 or 24 bits", st.Info.BitsPerSample)
 	}
 	rate = int(st.Info.SampleRate)
 	// Step 2: Decode each frame and take the mean of its channels.
