@@ -57,9 +57,9 @@ func Decode(b []byte) (s []float32, rate int, err error) {
 		}
 	}()
 	switch {
-	case bytes.HasPrefix(b, []byte("fLaC")):
+	case bytes.HasPrefix(afterID3v2(b), []byte("fLaC")):
 		format = "FLAC"
-		return decodeFLAC(b)
+		return decodeFLAC(afterID3v2(b))
 	case bytes.HasPrefix(b, []byte("OggS")):
 		format = "Ogg Vorbis"
 		return decodeOgg(b)
@@ -68,6 +68,21 @@ func Decode(b []byte) (s []float32, rate int, err error) {
 		return decodeMP3(b)
 	}
 	return nil, 0, errors.New("piezotone: unknown file format; use MIDI, WAV, MP3, FLAC or Ogg Vorbis")
+}
+
+// afterID3v2 returns b without an ID3v2 tag at its start. The tag has a header
+// of 10 bytes, its size in 4 bytes of 7 bits, and an optional footer of 10
+// bytes (ID3v2.4.0 structure, section 3).
+func afterID3v2(b []byte) []byte {
+	const headerLen, footerFlag, footerLen = 10, 0x10, 10
+	if len(b) < headerLen || string(b[:3]) != "ID3" {
+		return b
+	}
+	size := headerLen + int(b[6]&0x7F)<<21 + int(b[7]&0x7F)<<14 + int(b[8]&0x7F)<<7 + int(b[9]&0x7F)
+	if b[5]&footerFlag != 0 {
+		size += footerLen
+	}
+	return b[min(size, len(b)):]
 }
 
 // decodeMP3 decodes an MP3 file to mono samples and returns them with the

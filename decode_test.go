@@ -291,6 +291,26 @@ func TestDecodeFLACScalesToFullScaleAndAveragesTheChannels(t *testing.T) {
 	}
 }
 
+func TestDecodeFLACAfterAnID3v2Tag(t *testing.T) {
+	info := meta.StreamInfo{BlockSizeMin: 16, BlockSizeMax: 16, SampleRate: 8000, NChannels: 1, BitsPerSample: 16, NSamples: 16}
+	h := frame.Header{HasFixedBlockSize: true, BlockSize: 16, SampleRate: 8000, Channels: frame.ChannelsMono, BitsPerSample: 16}
+	b := encodeFLAC(t, info, []frame.Header{h}, [][]int32{{1 << 14}})
+	const bodyLen, footerFlag = 300, 0x10
+	body := make([]byte, bodyLen)
+	for name, tag := range map[string][]byte{
+		"a tag of 300 bytes": append([]byte{'I', 'D', '3', 3, 0, 0, 0, 0, bodyLen >> 7, bodyLen & 0x7F}, body...),
+		"a tag with a footer": slices.Concat([]byte{'I', 'D', '3', 4, 0, footerFlag, 0, 0, bodyLen >> 7, bodyLen & 0x7F}, body,
+			[]byte{'3', 'D', 'I', 4, 0, footerFlag, 0, 0, bodyLen >> 7, bodyLen & 0x7F}),
+	} {
+		if got, rate, err := Decode(append(tag, b...)); err != nil || len(got) != 16 || rate != 8000 {
+			t.Errorf("%s: %d samples at %d Hz, %v; want the 16 samples at 8000 Hz of the FLAC file after the tag", name, len(got), rate, err)
+		}
+	}
+	if _, _, err := Decode([]byte("ID3\x03\x00\x00\x7f\x7f\x7f\x7f")); err == nil {
+		t.Error("a file with only a tag header that claims 256 MiB: no error")
+	}
+}
+
 func TestDecodeFLACNamesTheBitDepthThatItCannotRead(t *testing.T) {
 	for _, bits := range []uint8{4, 14, 32} {
 		info := meta.StreamInfo{BlockSizeMin: 16, BlockSizeMax: 16, SampleRate: 8000, NChannels: 1, BitsPerSample: bits}

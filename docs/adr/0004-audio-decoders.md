@@ -8,7 +8,7 @@ The module must stay cgo-free and read the files people have: WAV, MP3, FLAC and
 
 ## Decision
 
-- Decode finds the format from the first bytes, not from the file name.
+- Decode finds the format from the first bytes, not from the file name. Some tag programs put an ID3v2 tag in front of FLAC data, so Decode looks for `fLaC` after such a tag. Any other file that starts with an ID3v2 tag is MP3.
 - WAV (`ReadWAV`, own reader): integer PCM of 8, 16, 24 or 32 bits and float of 32 or 64 bits. For WAVE_FORMAT_EXTENSIBLE (0xFFFE), the format is the first 2 bytes of the subformat GUID. Chunks of odd size have a pad byte. A data chunk shorter than its size is read as it is: some writers leave the size wrong.
 - MP3 (github.com/tphakala/go-mp3):
   - go-mp3 v0.4.0 skips the last frame when a 128-byte ID3v1 tag (id3.org/ID3v1) follows it. Decode cuts the tag first. go-mp3 v0.5.0 keeps that frame (tphakala/go-mp3#114), and v0.6.0 gives the same samples without the cut on 3 test files, but tphakala/go-mp3#113 is still open.
