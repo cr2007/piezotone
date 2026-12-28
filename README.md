@@ -136,7 +136,7 @@ piezotone [flags] FILE
 |------|---------|-----|
 | `-format` | `opendisplay` | `opendisplay`, `rtttl` or `midi` |
 | `-o FILE` | stdout | write the output to FILE |
-| `-track N`, `-channel N` | `-1` (pick) | MIDI: the track and channel to play |
+| `-track N`, `-channel N` | `-1` (any) | MIDI: the track and channel to play. When both are -1, piezotone picks the tune. With `-track` alone, all channels of the track play, also the drums on channel 9 |
 | `-voicing V` | `3` | audio: the pitch contrast a frame needs; a lower value finds more notes |
 | `-min-note MS` | `60` | audio: the shortest note |
 | `-drums` | off | audio: strike held notes again on drum hits and tick on hits in rests; good for sparse drums, too busy for a steady hi-hat |

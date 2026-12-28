@@ -55,6 +55,8 @@ const hint = `Speech, noise and drums have no stable pitch.
 For a rough pitch, try -voicing 2.5 to 2.
 A piezo plays square-wave tones only.`
 
+const silentHint = "The audio is silent."
+
 // maxInputBytes is the largest input file that run reads: 2 GiB, or 1 byte
 // less on a 32-bit build, where a slice cannot be longer. The
 // largest common input that the 30 min audio limit allows, a stereo WAV
@@ -67,10 +69,14 @@ func main() { os.Exit(cli(os.Args[1:], os.Stdout, os.Stderr)) }
 var errFlagPrinted = errors.New("the flag package printed the error")
 
 // cli runs the command and returns its exit status: 0 for success or help,
-// 2 for an error. It prints the error to stderr, and a hint when the input
-// gives no notes.
+// 2 for an error. It prints the error to stderr with file names in quotes,
+// and a hint when the input gives no notes.
 func cli(args []string, stdout, stderr io.Writer) int {
 	err := run(args, stdout, stderr)
+	var file *os.PathError
+	if errors.As(err, &file) {
+		err = fmt.Errorf("%s %q: %w", file.Op, file.Path, file.Err)
+	}
 	switch {
 	case err == nil, errors.Is(err, flag.ErrHelp):
 		return 0
@@ -79,7 +85,11 @@ func cli(args []string, stdout, stderr io.Writer) int {
 	}
 	var nn *piezotone.NoNotesError
 	if errors.As(err, &nn) {
-		fmt.Fprintln(stderr, hint)
+		if silent := math.IsInf(nn.PeakDB, -1); silent {
+			fmt.Fprintln(stderr, silentHint)
+		} else {
+			fmt.Fprintln(stderr, hint)
+		}
 	}
 	return 2
 }
@@ -93,8 +103,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 	fs.Usage = func() { fmt.Fprint(stderr, usage); fs.PrintDefaults() }
 	format := fs.String("format", "opendisplay", "output `FORMAT`: opendisplay, rtttl or midi")
 	outFile := fs.String("o", "", "write to `FILE`, not to stdout")
-	track := fs.Int("track", -1, "MIDI: play track `N` (0 is the first); -1 picks one")
-	channel := fs.Int("channel", -1, "MIDI: play channel `N`, 0 to 15; -1 picks one")
+	track := fs.Int("track", -1, "MIDI: play track `N` (0 is the first); -1 is any. When -track and -channel are both -1, piezotone picks the tune")
+	channel := fs.Int("channel", -1, "MIDI: play channel `N`, 0 to 15 (9 is the drums); -1 is any")
 	voicing := fs.Float64("voicing", 3, "audio: a frame has a pitch when its best pitch is `V` times the mean; a lower value finds more notes")
 	minNote := fs.Int("min-note", 60, "audio: shortest note in `MS`")
 	drums := fs.Bool("drums", false, "audio: strike held notes again on drum hits and tick on hits in rests (good for sparse drums)")

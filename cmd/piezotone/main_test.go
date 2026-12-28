@@ -192,6 +192,10 @@ func TestRunNoCutByDefault(t *testing.T) {
 
 func TestCLIExitCodesAndMessages(t *testing.T) {
 	short := midiFile(t, []uint8{69}, 1)
+	silent := filepath.Join(t.TempDir(), "silent.wav")
+	if err := os.WriteFile(silent, pcm16WAV(8000, 8000), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []struct {
 		name   string
 		args   []string
@@ -201,6 +205,9 @@ func TestCLIExitCodesAndMessages(t *testing.T) {
 		{"help is not an error", []string{"-h"}, 0, "Usage:"},
 		{"a bad flag prints its error once", []string{"-nosuch", "x"}, 2, "flag provided but not defined: -nosuch\n"},
 		{"warnings print when the buzzer can play no note", []string{short}, 2, "dropped 1 note(s) shorter than 5 ms"},
+		{"a silent file gives no advice about -voicing", []string{silent}, 2, "-Inf dBFS, 0% voiced frames, best pitch contrast 0.0 (voicing 3.0)\nThe audio is silent.\n"},
+		{"a missing file is quoted", []string{"no\x1b[2Jfile"}, 2, `"no\x1b[2Jfile": `},
+		{"an output path that does not open is quoted", []string{"-o", filepath.Join("nodir", "a\x1b[2Jb"), songFile(t)}, 2, "a\\x1b[2Jb\": "},
 		{"a negative -max-notes is an error, not a cut at 104 notes", []string{"-max-notes", "-1", songFile(t)}, 2, "-max-notes -1"},
 	} {
 		var errOut bytes.Buffer
