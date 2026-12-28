@@ -261,6 +261,21 @@ func TestFromMIDIPicksTheTune(t *testing.T) {
 	}
 }
 
+func TestFromMIDIIgnoresTheTitleOfAFormat0File(t *testing.T) {
+	const endOfTrack = 1
+	chords := partTrack("Leader of the Band", 1, 60, 55, true)
+	oneTrack := append(chords[:len(chords)-endOfTrack], partTrack("", 0, 40, 72, false)...)
+	file := encodeSMF(t, 480, oneTrack)
+	if format := binary.BigEndian.Uint16(file[8:]); format != 0 {
+		t.Fatalf("the test file has format %d, want 0", format)
+	}
+	got, err := FromMIDI(bytes.NewReader(file), MIDIOptions{Track: -1, Channel: -1})
+	want, wantErr := FromMIDI(bytes.NewReader(file), MIDIOptions{Track: -1, Channel: 0})
+	if err != nil || wantErr != nil || !slices.Equal(got, want) {
+		t.Errorf("FromMIDI = %s, %v; want the tune on channel 0: the track name of a format 0 file is the title of the song, not the name of a part", short(got[:min(3, len(got))]), err)
+	}
+}
+
 func TestFromMIDIPickRulesIncludeTheirLimits(t *testing.T) {
 	// Step 1: Build a line of 18 notes, then 2 notes that sound together.
 	line := func(key uint8, togetherTicks uint32) smf.Track {

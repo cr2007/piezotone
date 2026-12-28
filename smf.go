@@ -20,6 +20,7 @@ type song struct {
 	tempos    tempos
 	tpq       uint16
 	longTrack int
+	format    uint16
 }
 
 // A tempo is one tempo event: its tick, its time in microseconds, and the
@@ -51,14 +52,15 @@ func readSMF(b []byte) (*song, error) {
 	if !hasHeaderChunk {
 		return nil, errors.New("no MThd chunk of 6 bytes")
 	}
-	if f := binary.BigEndian.Uint16(h[8:]); f > 2 {
-		return nil, fmt.Errorf("SMF format %d", f)
+	format := binary.BigEndian.Uint16(h[8:])
+	if format > 2 {
+		return nil, fmt.Errorf("SMF format %d", format)
 	}
 	division := binary.BigEndian.Uint16(h[12:])
 	if division&0x8000 != 0 {
 		return nil, errors.New("MIDI files with SMPTE time are not supported")
 	}
-	s := &song{names: map[int]string{}, tpq: cmp.Or(division, 960), longTrack: -1}
+	s := &song{names: map[int]string{}, tpq: cmp.Or(division, 960), longTrack: -1, format: format}
 	trackCount := int(binary.BigEndian.Uint16(h[10:]))
 	// Step 2: Set up the read state.
 	var (

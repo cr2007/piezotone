@@ -52,7 +52,11 @@ func FromMIDI(r io.Reader, o MIDIOptions) ([]Note, error) {
 	}
 	// Step 2: Select the notes of the track and channel.
 	if o.Track < 0 && o.Channel < 0 {
-		o.Track, o.Channel = pick(s.spans, s.names)
+		partNames := s.names
+		if nameIsTheSongTitle := s.format == 0; nameIsTheSongTitle {
+			partNames = nil
+		}
+		o.Track, o.Channel = pick(s.spans, partNames)
 	}
 	var sel []span
 	for _, sp := range s.spans {
