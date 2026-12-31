@@ -1,11 +1,14 @@
 package rtttl
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"math/rand/v2"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -15,77 +18,84 @@ import (
 	"github.com/cr2007/piezotone"
 )
 
-const specExampleJingleBell = "JingleBell:d=8,o=5,b=112:32p,a,a,4a,a,a,4a,a,c6,f.,16g,2a,a#,a#,a#.,16a#,a#,a,a.,16a,a,g,g,a,4g,4c6"
-
-// jingleNotes returns the notes of [specExampleJingleBell] at 112 BPM.
-func jingleNotes() []piezotone.Note {
-	const r = piezotone.Rest
-	steps := [][2]int{{r, 1}, {81, 4}, {81, 4}, {81, 8}, {81, 4}, {81, 4}, {81, 8}, {81, 4}, {84, 4}, {77, 6},
-		{79, 2}, {81, 16}, {82, 4}, {82, 4}, {82, 6}, {82, 2}, {82, 4}, {81, 4}, {81, 6}, {81, 2}, {81, 4},
-		{79, 4}, {79, 4}, {81, 4}, {79, 8}, {84, 8}}
-	whole := 4 * time.Minute / 112
-	var out []piezotone.Note
-	var t time.Duration
-	for _, s := range steps {
-		d := whole * time.Duration(s[1]) / 32
-		out = append(out, piezotone.Note{MIDI: s[0], Start: t, Duration: d})
-		t += d
-	}
-	return out
-}
-
 func TestEncodeSpecExample(t *testing.T) {
+	const want = "JingleBell:d=8,o=5,b=112:32p,a,a,4a,a,a,4a,a,c6,f.,16g,2a,a#,a#,a#.,16a#,a#,a,a.,16a,a,g,g,a,4g,4c6"
+	const r, whole = piezotone.Rest, 4 * time.Minute / 112
+	var notes []piezotone.Note
+	for _, keyAnd32nds := range [][2]int{{r, 1}, {81, 4}, {81, 4}, {81, 8}, {81, 4}, {81, 4}, {81, 8}, {81, 4}, {84, 4}, {77, 6},
+		{79, 2}, {81, 16}, {82, 4}, {82, 4}, {82, 6}, {82, 2}, {82, 4}, {81, 4}, {81, 6}, {81, 2}, {81, 4},
+		{79, 4}, {79, 4}, {81, 4}, {79, 8}, {84, 8}} {
+		notes = append(notes, piezotone.Note{MIDI: keyAnd32nds[0], Duration: whole * time.Duration(keyAnd32nds[1]) / 32})
+	}
 	for _, bpm := range []int{112, 0} {
-		got, warns := Encode(jingleNotes(), Options{Name: "JingleBell", BPM: bpm})
-		if got != specExampleJingleBell || len(warns) != 0 {
-			t.Errorf("BPM %d (0 must find 112): Encode =\n%q, want\n%q, warnings %q", bpm, got, specExampleJingleBell, warns)
+		if got, warns := Encode(notes, Options{Name: "JingleBell", BPM: bpm}); got != want || len(warns) != 0 {
+			t.Errorf("BPM %d (0 must find 112): Encode =\n%q, want\n%q, warnings %q", bpm, got, want, warns)
 		}
 	}
 }
 
-func TestEncodeFoldsTheLowNoteAndCutsTheName(t *testing.T) {
-	notes := []piezotone.Note{{MIDI: 36, Duration: 535 * time.Millisecond}, {MIDI: 105, Start: 535 * time.Millisecond, Duration: 4 * time.Second}}
-	got, warns := Encode(notes, Options{Name: "a:very:long name", BPM: 112})
-	if want := "averylong :d=4,o=7,b=112:c4,1a.,a."; got != want || len(warns) != 2 || !strings.HasSuffix(warns[0], "the limit is 10 bytes") {
-		t.Errorf("Encode = %q, want %q, warnings %q; the name warning must give the limit in bytes", got, want, warns)
+func TestEncode(t *testing.T) {
+	type note struct{ midi, ms int }
+	for _, c := range []struct {
+		rule  string
+		notes []note
+		o     Options
+		want  string
+		warns []string
+	}{
+		{"a low note folds up, and the name loses its colons and its end", []note{{36, 535}, {105, 4000}}, Options{Name: "a:very:long name", BPM: 112}, "averylong :d=4,o=7,b=112:c4,1a.,a.", []string{"cut the name to \"averylong \": the limit is 10 bytes", "moved 1 note(s) by octaves into octaves 4 to 7"}},
+		{"short low notes fold up and do not move a long main note", []note{{72, 4000}, {36, 100}, {38, 100}, {40, 100}}, Options{BPM: 112}, "piezotone:d=32,o=4,b=112:1c5.,4c5.,c.,d.,e.", []string{"moved 3 note(s) by octaves into octaves 4 to 7"}},
+		{"a melody mostly below the range moves as a whole", []note{{50, 1000}, {58, 1000}, {62, 1000}}, Options{BPM: 60}, "piezotone:d=4,o=4,b=60:d,a#,d5", []string{"moved the melody by +1 octave(s) into octaves 4 to 7"}},
+		{"with an even split, the lower note is the median", []note{{36, 1000}, {72, 1000}}, Options{BPM: 60}, "piezotone:d=4,o=4,b=60:c,c7", []string{"moved the melody by +2 octave(s) into octaves 4 to 7"}},
+		{"RTTTL has no tie: a long note plays again for each piece", []note{{81, 7000}}, Options{BPM: 112}, "piezotone:d=1,o=5,b=112:a.,a.,4a", nil},
+		{"of tempos that fit equally well, the slowest wins", []note{{69, 2400}}, Options{}, "piezotone:d=4,o=4,b=25:a", nil},
+		{"one token beats two tokens that fit 0.2 ms better", []note{{69, 425}}, Options{}, "piezotone:d=1,o=4,b=565:a", nil},
+		{"a dotted whole note is one token", []note{{69, 3600}}, Options{BPM: 100}, "piezotone:d=1,o=4,b=100:a.", nil},
+		{"halfway between a whole and a dotted whole note, the token has no dot", []note{{69, 3000}}, Options{BPM: 100}, "piezotone:d=1,o=4,b=100:a", nil},
+		{"a tempo far below the slowest tempo goes up to 25", []note{{69, 1000}}, Options{BPM: 1}, "piezotone:d=16,o=4,b=25:a.", []string{"set the tempo to 25 BPM: 1 is slower than the slowest tempo"}},
+		{"a tempo just below the slowest tempo goes up to 25", []note{{69, 1000}}, Options{BPM: 24}, "piezotone:d=16,o=4,b=25:a.", []string{"set the tempo to 25 BPM: 24 is slower than the slowest tempo"}},
+		{"the slowest tempo stays", []note{{69, 1000}}, Options{BPM: 25}, "piezotone:d=16,o=4,b=25:a.", nil},
+		{"a tempo above the fastest tempo goes down to 900", []note{{69, 1000}}, Options{BPM: 10000}, "piezotone:d=1,o=4,b=900:a.,a.,2a.", []string{"set the tempo to 900 BPM: 10000 is faster than the fastest tempo"}},
+		{"the fastest tempo stays", []note{{69, 1000}}, Options{BPM: 900}, "piezotone:d=1,o=4,b=900:a.,a.,2a.", nil},
+		{"the 10-byte limit cuts before the second ü, not in it", nil, Options{Name: "Ölçüğüm"}, "Ölçüğ:d=4,o=6,b=25:", []string{"cut the name to \"Ölçüğ\": the limit is 10 bytes"}},
+		{"no letter starts in the first 10 bytes of the name", nil, Options{Name: strings.Repeat("\x80", 12)}, ":d=4,o=6,b=25:", []string{"cut the name to \"\": the limit is 10 bytes"}},
+		{"a control character in a file name does not reach the terminal", nil, Options{Name: "a\x1b[8m\nb\u0085"}, "a[8mb:d=4,o=6,b=25:", nil},
+		{"a C1 control that two bytes form after a removed colon goes too", nil, Options{Name: "x\xc2:\x85y"}, "xy:d=4,o=6,b=25:", nil},
+		{"a C1 control that two bytes form after a removed C0 goes too", nil, Options{Name: "x\xc2\x01\x85y"}, "xy:d=4,o=6,b=25:", nil},
+		{"two C1 controls that form after a removal go too", nil, Options{Name: "x\xc2\xc2\x01\x85\x85y"}, "xy:d=4,o=6,b=25:", nil},
+	} {
+		var notes []piezotone.Note
+		for _, n := range c.notes {
+			notes = append(notes, piezotone.Note{MIDI: n.midi, Duration: time.Duration(n.ms) * time.Millisecond})
+		}
+		if got, warns := Encode(notes, c.o); got != c.want || !slices.Equal(warns, c.warns) {
+			t.Errorf("%s: Encode = %q, %q; want %q, %q", c.rule, got, warns, c.want, c.warns)
+		}
 	}
 }
 
-func TestEncodeShortLowNotesDoNotMoveALongMainNote(t *testing.T) {
-	ms := time.Millisecond
-	notes := []piezotone.Note{
-		{MIDI: 72, Duration: 4000 * ms},
-		{MIDI: 36, Start: 4000 * ms, Duration: 100 * ms},
-		{MIDI: 38, Start: 4100 * ms, Duration: 100 * ms},
-		{MIDI: 40, Start: 4200 * ms, Duration: 100 * ms},
-	}
-	got, warns := Encode(notes, Options{BPM: 112})
-	if strings.Contains(got, "c7") || len(warns) != 1 || !strings.HasPrefix(warns[0], "moved 3 note(s)") {
-		t.Errorf("4 s C5 then 300 ms of C2 D2 E2 = %s %q; want the C5 in octave 5 and only the 3 low notes folded up", got, warns)
-	}
-}
+// c4 and b7 are the MIDI keys of the lowest and the highest RTTTL note: the
+// octaves are 4 to 7, and the A of octave 4 is 440 Hz (MIDI 69).
+const c4, b7 = 60, 107
 
 func TestEncodeDoesNotMoveAMelodyThatIsMostlyInRange(t *testing.T) {
 	r := rand.New(rand.NewPCG(5, 6))
-	const lowestInRange, highestInRange = 12 * (MinOctave + 1), 12*(MaxOctave+2) - 1
 	for trial := range 500 {
 		var notes []piezotone.Note
-		var inRange, out, at time.Duration
+		var inRange, all time.Duration
 		for range 1 + r.IntN(12) {
 			m, d := r.IntN(128), time.Duration(5+r.IntN(400))*time.Millisecond
-			if m >= lowestInRange && m <= highestInRange {
+			notes = append(notes, piezotone.Note{MIDI: m, Duration: d})
+			all += d
+			if m >= c4 && m <= b7 {
 				inRange += d
-			} else {
-				out += d
 			}
-			notes = append(notes, piezotone.Note{MIDI: m, Start: at, Duration: d})
-			at += d
 		}
-		if inRange <= out {
+		if inRange <= all-inRange {
 			continue
 		}
-		if _, warns := Encode(notes, Options{BPM: 112}); slices.ContainsFunc(warns, func(w string) bool { return strings.HasPrefix(w, "moved the melody") }) {
-			t.Fatalf("trial %d: %v of %v is in octaves %d to %d, but Encode warns %q; only the notes out of range may move", trial, inRange, inRange+out, MinOctave, MaxOctave, warns)
+		if _, warns := Encode(notes, Options{BPM: 112}); strings.Contains(fmt.Sprint(warns), "moved the melody") {
+			t.Fatalf("trial %d: %v of %v is in octaves 4 to 7, but Encode warns %q; only the notes out of range may move", trial, inRange, all, warns)
 		}
 	}
 }
@@ -119,67 +129,6 @@ func TestEncodeMovesAHugeNoteInOneStep(t *testing.T) {
 	}
 }
 
-func TestEncodeName(t *testing.T) {
-	for _, c := range []struct{ rule, name, want string }{
-		{"the 10-byte limit cuts before the second ü, not in it", "Ölçüğüm", "Ölçüğ"},
-		{"no letter starts in the first 10 bytes", strings.Repeat("\x80", 12), ""},
-		{"a control character in a file name does not reach the terminal", "a\x1b[8m\nb\u0085", "a[8mb"},
-		{"a C1 control that two bytes form after a removed colon goes too", "x\xc2:\x85y", "xy"},
-		{"a C1 control that two bytes form after a removed C0 goes too", "x\xc2\x01\x85y", "xy"},
-		{"two C1 controls that form after a removal go too", "x\xc2\xc2\x01\x85\x85y", "xy"},
-	} {
-		tune, _ := Encode(nil, Options{Name: c.name})
-		if head, _, _ := strings.Cut(tune, ":"); head != c.want {
-			t.Errorf("%s: name %q gives %q, want %q", c.rule, c.name, head, c.want)
-		}
-	}
-}
-
-func TestEncodeOneNote(t *testing.T) {
-	ms := time.Millisecond
-	for _, c := range []struct {
-		rule string
-		midi int
-		d    time.Duration
-		bpm  int
-		want string
-	}{
-		{"RTTTL has no tie: a long note plays again for each piece", 81, 7000 * ms, 112, "piezotone:d=1,o=5,b=112:a.,a.,4a"},
-		{"of tempos that fit equally well, the slowest wins", 69, 2400 * ms, 0, "piezotone:d=4,o=4,b=25:a"},
-		{"one token beats two tokens that fit 0.2 ms better", 69, 425 * ms, 0, "piezotone:d=1,o=4,b=565:a"},
-		{"a dotted whole note is one token", 69, 3600 * ms, 100, "piezotone:d=1,o=4,b=100:a."},
-		{"halfway between a whole and a dotted whole note, the token has no dot", 69, 3000 * ms, 100, "piezotone:d=1,o=4,b=100:a"},
-	} {
-		got, warns := Encode([]piezotone.Note{{MIDI: c.midi, Duration: c.d}}, Options{BPM: c.bpm})
-		if got != c.want || len(warns) != 0 {
-			t.Errorf("%s: MIDI %d for %v at BPM %d gives %q, %q; want %q and no warning", c.rule, c.midi, c.d, c.bpm, got, warns, c.want)
-		}
-	}
-}
-
-func TestEncodeMovesTheMelodyByItsMedian(t *testing.T) {
-	notes := func(midi ...int) []piezotone.Note {
-		var out []piezotone.Note
-		for i, m := range midi {
-			out = append(out, piezotone.Note{MIDI: m, Start: time.Duration(i) * time.Second, Duration: time.Second})
-		}
-		return out
-	}
-	for _, c := range []struct {
-		name  string
-		notes []piezotone.Note
-		want  string
-		warns []string
-	}{
-		{"a melody mostly below the range moves as a whole", notes(50, 58, 62), "piezotone:d=4,o=4,b=60:d,a#,d5", []string{"moved the melody by +1 octave(s) into octaves 4 to 7"}},
-		{"with an even split, the lower note is the median", notes(36, 72), "piezotone:d=4,o=4,b=60:c,c7", []string{"moved the melody by +2 octave(s) into octaves 4 to 7"}},
-	} {
-		if got, warns := Encode(c.notes, Options{BPM: 60}); got != c.want || !slices.Equal(warns, c.warns) {
-			t.Errorf("%s: Encode = %q, %q; want %q, %q", c.name, got, warns, c.want, c.warns)
-		}
-	}
-}
-
 // oldMostCommonLengthAndOctave is the mostCommonLengthAndOctave that counts
 // in maps, the reference for [mostCommonLengthAndOctave].
 func oldMostCommonLengthAndOctave(toks []token) (dur, oct int) {
@@ -197,11 +146,9 @@ func oldMostCommonLengthAndOctave(toks []token) (dur, oct int) {
 // [mostCommon].
 func oldMostCommon(count map[int]int, def int) int {
 	best, n := def, 0
-	for k, c := range count {
-		moreCommon := c > n
-		tieWithSmaller := c == n && k < best
-		if moreCommon || tieWithSmaller {
-			best, n = k, c
+	for _, k := range slices.Sorted(maps.Keys(count)) {
+		if count[k] > n {
+			best, n = k, count[k]
 		}
 	}
 	return best
@@ -228,7 +175,7 @@ func TestMostCommonLengthAndOctaveMatchesTheOldCode(t *testing.T) {
 
 func TestMoveIntoRangeMatchesTheOldCode(t *testing.T) {
 	r := rand.New(rand.NewPCG(9, 10))
-	for trial := range 20000 {
+	for range 20000 {
 		var notes []piezotone.Note
 		for range r.IntN(10) {
 			n := piezotone.Note{MIDI: r.IntN(200) - 40, Duration: time.Duration(r.IntN(3000)) * time.Millisecond}
@@ -242,36 +189,26 @@ func TestMoveIntoRangeMatchesTheOldCode(t *testing.T) {
 			}
 			notes = append(notes, n)
 		}
-		checkMoveIntoRangeMatchesTheOldCode(t, trial, notes)
+		checkMoveIntoRangeMatchesTheOldCode(t, notes)
 	}
 }
 
 // checkMoveIntoRangeMatchesTheOldCode fails t when [moveIntoRange] and
 // [oldMoveIntoRange] give different notes or warnings for notes.
-func checkMoveIntoRangeMatchesTheOldCode(t *testing.T, trial int, notes []piezotone.Note) {
+func checkMoveIntoRangeMatchesTheOldCode(t *testing.T, notes []piezotone.Note) {
 	t.Helper()
 	got, gotWarns := moveIntoRange(notes)
 	want, wantWarns := oldMoveIntoRange(notes)
 	if !slices.Equal(got, want) || !slices.Equal(gotWarns, wantWarns) {
-		t.Fatalf("trial %d: moveIntoRange(%v) = %v %q; the old code gives %v %q", trial, notes, got, gotWarns, want, wantWarns)
+		t.Fatalf("moveIntoRange(%v) = %v %q; the old code gives %v %q", notes, got, gotWarns, want, wantWarns)
 	}
 }
 
 // oldMoveIntoRange is the octave part of Encode before the octave rule moved
 // to internal/octaverule. It returns the MIDI note of each note and the warnings.
 func oldMoveIntoRange(notes []piezotone.Note) ([]int, []string) {
-	// Step 1: Move the melody by the octaves of its median.
-	var warns []string
-	shift := 0
-	if med, ok := oldWeightedMedianMIDI(notes); ok {
-		shift = oldOctavesIntoRange(med)
-	}
-	if shift != 0 {
-		warns = append(warns, fmt.Sprintf("moved the melody by %+d octave(s) into octaves %d to %d", shift, MinOctave, MaxOctave))
-	}
-	// Step 2: Fold each note that is still out of range.
+	shift, folded := oldOctavesIntoRange(oldWeightedMedianMIDI(notes)), 0
 	var out []int
-	folded := 0
 	for _, n := range notes {
 		m := n.MIDI
 		if m != piezotone.Rest {
@@ -283,42 +220,48 @@ func oldMoveIntoRange(notes []piezotone.Note) ([]int, []string) {
 		}
 		out = append(out, m)
 	}
-	if folded > 0 {
-		warns = append(warns, fmt.Sprintf("moved %d note(s) by octaves into octaves %d to %d", folded, MinOctave, MaxOctave))
+	return out, octaveWarnings(shift, folded)
+}
+
+// octaveWarnings returns the warnings for a melody that moved by shift
+// octaves and for the folded notes that then moved on their own.
+func octaveWarnings(shift, folded int) []string {
+	var warns []string
+	if shift != 0 {
+		warns = append(warns, fmt.Sprintf("moved the melody by %+d octave(s) into octaves 4 to 7", shift))
 	}
-	return out, warns
+	if folded > 0 {
+		warns = append(warns, fmt.Sprintf("moved %d note(s) by octaves into octaves 4 to 7", folded))
+	}
+	return warns
 }
 
 // oldOctavesIntoRange is the old octavesIntoRange of rtttl.
 func oldOctavesIntoRange(m int) int {
-	const lowestInRange, highestInRange = 12 * (MinOctave + 1), 12*(MaxOctave+2) - 1
 	switch {
-	case m < lowestInRange:
-		return (lowestInRange - m + 11) / 12
-	case m > highestInRange:
-		return -((m - highestInRange + 11) / 12)
+	case m < c4:
+		return (c4 - m + 11) / 12
+	case m > b7:
+		return -((m - b7 + 11) / 12)
 	}
 	return 0
 }
 
-// oldWeightedMedianMIDI is the old weightedMedianMIDI of rtttl.
-func oldWeightedMedianMIDI(notes []piezotone.Note) (int, bool) {
-	var pitched []piezotone.Note
-	var total time.Duration
-	for _, n := range notes {
-		if n.MIDI != piezotone.Rest {
-			pitched = append(pitched, n)
-			total += n.Duration
-		}
-	}
+// oldWeightedMedianMIDI is the old weightedMedianMIDI of rtttl. Without a
+// pitched note it returns c4, which is in range, so that nothing moves.
+func oldWeightedMedianMIDI(notes []piezotone.Note) int {
+	pitched := slices.DeleteFunc(slices.Clone(notes), func(n piezotone.Note) bool { return n.MIDI == piezotone.Rest })
 	slices.SortStableFunc(pitched, func(a, b piezotone.Note) int { return a.MIDI - b.MIDI })
-	var acc time.Duration
+	var total, acc time.Duration
+	for _, n := range pitched {
+		total += n.Duration
+	}
 	for _, n := range pitched {
 		if acc += n.Duration; 2*acc >= total {
-			return n.MIDI, true
+			return n.MIDI
 		}
 	}
-	return 0, false
+	return c4
 }
 
 func TestEncodeCutsTheMelodyAtMaxMelody(t *testing.T) {
@@ -331,112 +274,72 @@ func TestEncodeCutsTheMelodyAtMaxMelody(t *testing.T) {
 	}
 }
 
-func TestEncodeRaisesABPMBelowTheSlowestTempo(t *testing.T) {
-	for _, bpm := range []int{1, 24} {
-		got, warns := Encode([]piezotone.Note{{MIDI: 69, Duration: time.Second}}, Options{BPM: bpm})
-		if !strings.Contains(got, ",b=25:") || len(warns) != 1 {
-			t.Errorf("BPM %d gave %q and warnings %q; want b=25 and one warning", bpm, got, warns)
-		}
-	}
-	got, warns := Encode([]piezotone.Note{{MIDI: 69, Duration: time.Second}}, Options{BPM: 25})
-	if !strings.Contains(got, ",b=25:") || len(warns) != 0 {
-		t.Errorf("BPM 25 gave %q and warnings %q; want b=25 and no warning: 25 is the slowest tempo", got, warns)
-	}
-}
+// rtttlToken is one note of the RTTTL specification: the length, a rest or a
+// key with its octave, and a dot.
+var rtttlToken = regexp.MustCompile(`^(?:1|2|4|8|16|32)?(?:p|([acdfg]#|[a-g])([4-7]?))\.?$`)
 
-func TestEncodeSlowsABPMAboveTheFastestTempo(t *testing.T) {
-	got, warns := Encode([]piezotone.Note{{MIDI: 69, Duration: time.Second}}, Options{BPM: 10000})
-	if !strings.Contains(got, ",b=900:") || len(warns) != 1 {
-		t.Errorf("BPM 10000 gave %q and warnings %q; want b=900 and one warning", got, warns)
-	}
-	got, warns = Encode([]piezotone.Note{{MIDI: 69, Duration: time.Second}}, Options{BPM: 900})
-	if !strings.Contains(got, ",b=900:") || len(warns) != 0 {
-		t.Errorf("BPM 900 gave %q and warnings %q; want b=900 and no warning: 900 is the fastest tempo", got, warns)
-	}
-}
-
-// leanEncodeVector is one line of testdata/lean-encode.jsonl, which
-// `lean --run docs/lean/Piezotone.lean` writes from the Lean model of the
-// octave rule of Encode.
-type leanEncodeVector struct {
-	MIDI, MS      []int
-	Shift, Folded int
-	Key           []int
-}
-
-// readLeanEncodeVectors returns the vectors in testdata/lean-encode.jsonl.
-func readLeanEncodeVectors(t *testing.T) []leanEncodeVector {
+// rtttlKeys returns the MIDI key of each note of tune, or [piezotone.Rest]
+// for a rest. It fails t when tune is not valid RTTTL.
+func rtttlKeys(t *testing.T, tune string) []int {
 	t.Helper()
-	b, err := os.ReadFile("testdata/lean-encode.jsonl")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var vs []leanEncodeVector
-	for line := range strings.Lines(string(b)) {
-		var v leanEncodeVector
-		if err := json.Unmarshal([]byte(line), &v); err != nil {
-			t.Fatalf("%q: %v", line, err)
-		}
-		vs = append(vs, v)
-	}
-	return vs
-}
-
-// rtttlKeys returns the MIDI key of each note of the RTTTL text s, or an
-// error for a rest or a token that it cannot read.
-func rtttlKeys(s string) ([]int, error) {
-	parts := strings.Split(s, ":")
+	// Step 1: Read the header.
+	parts := strings.Split(tune, ":")
 	if len(parts) != 3 {
-		return nil, fmt.Errorf("%q has %d sections, want 3", s, len(parts))
+		t.Fatalf("%q has %d sections, want 3", tune, len(parts))
 	}
 	var dur, defaultOctave, bpm int
 	if _, err := fmt.Sscanf(parts[1], "d=%d,o=%d,b=%d", &dur, &defaultOctave, &bpm); err != nil {
-		return nil, fmt.Errorf("header %q: %w", parts[1], err)
+		t.Fatalf("header of %q: %v", tune, err)
 	}
+	if parts[2] == "" {
+		return nil
+	}
+	// Step 2: Read the notes.
 	pitchClasses := []string{"c", "c#", "d", "d#", "e", "f", "f#", "g", "g#", "a", "a#", "b"}
 	var keys []int
-	for _, tok := range strings.Split(parts[2], ",") {
-		note := strings.TrimRight(strings.TrimLeft(tok, "0123456789"), ".")
-		name := strings.TrimRight(note, "0123456789")
-		octave := defaultOctave
-		if digits := note[len(name):]; digits != "" {
-			if _, err := fmt.Sscanf(digits, "%d", &octave); err != nil {
-				return nil, fmt.Errorf("token %q: %w", tok, err)
-			}
+	for tok := range strings.SplitSeq(parts[2], ",") {
+		m := rtttlToken.FindStringSubmatch(tok)
+		if m == nil {
+			t.Fatalf("token %q in %q is not an RTTTL note", tok, tune)
 		}
-		pc := slices.Index(pitchClasses, name)
-		if pc < 0 {
-			return nil, fmt.Errorf("token %q is not a note", tok)
+		key, octave := piezotone.Rest, defaultOctave
+		if m[2] != "" {
+			octave = int(m[2][0] - '0')
 		}
-		keys = append(keys, 12*(octave+1)+pc)
+		if m[1] != "" {
+			key = 12*(octave+1) + slices.Index(pitchClasses, m[1])
+		}
+		keys = append(keys, key)
 	}
-	return keys, nil
+	return keys
 }
 
-// TestEncodeMatchesTheLeanModel replays the vectors of the Lean model of the
+// TestEncodeMatchesTheLeanModel replays testdata/lean-encode.jsonl, which
+// `lean --run docs/lean/Piezotone.lean` writes from the Lean model of the
 // octave rule of Encode (docs/adr/0007): the shift, the fold count and the
 // key of each note. Each note is one token at 125 BPM.
 func TestEncodeMatchesTheLeanModel(t *testing.T) {
-	vs := readLeanEncodeVectors(t)
-	if len(vs) < 494 {
-		t.Fatalf("%d vectors, want the full grid: run lean --run docs/lean/Piezotone.lean", len(vs))
+	vectors, err := os.ReadFile("testdata/lean-encode.jsonl")
+	if n := bytes.Count(vectors, []byte("\n")); err != nil || n < 494 {
+		t.Fatalf("%d vectors, %v; want the full grid: run lean --run docs/lean/Piezotone.lean", n, err)
 	}
-	for _, v := range vs {
+	for line := range bytes.Lines(vectors) {
+		var v struct {
+			MIDI, MS      []int
+			Shift, Folded int
+			Key           []int
+		}
+		if err := json.Unmarshal(line, &v); err != nil {
+			t.Fatalf("%q: %v", line, err)
+		}
 		notes := make([]piezotone.Note, len(v.MIDI))
 		for i, m := range v.MIDI {
 			notes[i] = piezotone.Note{MIDI: m, Duration: time.Duration(v.MS[i]) * time.Millisecond}
 		}
-		var wantWarns []string
-		if v.Shift != 0 {
-			wantWarns = append(wantWarns, fmt.Sprintf("moved the melody by %+d octave(s) into octaves 4 to 7", v.Shift))
-		}
-		if v.Folded > 0 {
-			wantWarns = append(wantWarns, fmt.Sprintf("moved %d note(s) by octaves into octaves 4 to 7", v.Folded))
-		}
 		got, warns := Encode(notes, Options{Name: "lean", BPM: 125})
-		keys, err := rtttlKeys(got)
-		if err != nil || !slices.Equal(keys, v.Key) || !slices.Equal(warns, wantWarns) {
-			t.Errorf("vector %+v: Encode gave %q (keys %v, %v) and %q; the Lean model gives keys %v and %q", v, got, keys, err, warns, v.Key, wantWarns)
+		wantWarns := octaveWarnings(v.Shift, v.Folded)
+		if keys := rtttlKeys(t, got); !slices.Equal(keys, v.Key) || !slices.Equal(warns, wantWarns) {
+			t.Errorf("vector %+v: Encode gave %q (keys %v) and %q; the Lean model gives keys %v and %q", v, got, keys, warns, v.Key, wantWarns)
 		}
 	}
 }
