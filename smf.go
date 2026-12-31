@@ -162,7 +162,6 @@ func readSMF(b []byte) (*song, error) {
 				if !trackEnded {
 					trackEnded = true
 					trackTick += int64(delta)
-					s.checkLength(track, trackTick)
 				}
 				tempoTick = 0
 				continue
@@ -176,7 +175,6 @@ func readSMF(b []byte) (*song, error) {
 				continue
 			}
 			trackTick += int64(delta)
-			s.checkLength(track, trackTick)
 			// Step 3.7: Keep track names, note starts and note ends.
 			ch, key := channelStatus&0x0F, d1&0x7F
 			switch {
@@ -195,28 +193,18 @@ func readSMF(b []byte) (*song, error) {
 				}
 			}
 		}
-		s.endTrack(firstNote, trackTick)
+		// Step 3.8: End the held notes; keep the first track that is too long.
+		for i := firstNote; i < len(s.spans); i++ {
+			if s.spans[i].offTick < 0 {
+				s.spans[i].offTick = trackTick
+			}
+		}
+		if trackTick > math.MaxUint32 && s.longTrack < 0 {
+			s.longTrack = track
+		}
 	}
 	s.timeTempos()
 	return s, nil
-}
-
-// checkLength sets s.longTrack to track when ticks reaches 2^32 and no
-// track did before.
-func (s *song) checkLength(track int, ticks int64) {
-	if ticks > math.MaxUint32 && s.longTrack < 0 {
-		s.longTrack = track
-	}
-}
-
-// endTrack ends at ticks each note from index first on that has no note
-// off.
-func (s *song) endTrack(first int, ticks int64) {
-	for i := first; i < len(s.spans); i++ {
-		if s.spans[i].offTick < 0 {
-			s.spans[i].offTick = ticks
-		}
-	}
 }
 
 // timeTempos sorts the tempo events by tick and gives each its time in
