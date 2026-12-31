@@ -14,12 +14,13 @@ import (
 )
 
 // A song is what [readSMF] reads from a file: the notes, the track names
-// by track, the tempo map and the ticks per quarter note. longTrack is the
-// first track that reaches 2^32 ticks, or -1.
+// by track, the tempo map and the ticks per quarter note. The tempo map is
+// sorted by tick and starts with 120 BPM at tick 0. longTrack is the first
+// track that reaches 2^32 ticks, or -1.
 type song struct {
 	spans     []span
 	names     map[int]string
-	tempos    tempos
+	tempos    []tempo
 	tpq       uint16
 	longTrack int
 	format    uint16
@@ -30,15 +31,6 @@ type song struct {
 type tempo struct {
 	tick, us int64
 	bpm      float64
-}
-
-// tempos is the tempo map of a song, sorted by tick.
-type tempos []tempo
-
-// at returns the index of the last tempo event at or before tick, or -1
-// when there is none.
-func (t tempos) at(tick int64) int {
-	return sort.Search(len(t), func(i int) bool { return t[i].tick > tick }) - 1
 }
 
 var errEndsInTrack = errors.New("the file ends inside a track chunk")
@@ -62,7 +54,7 @@ func readSMF(b []byte) (*song, error) {
 	if division&0x8000 != 0 {
 		return nil, errors.New("MIDI files with SMPTE time are not supported")
 	}
-	s := &song{names: map[int]string{}, tpq: cmp.Or(division, 960), longTrack: -1, format: format}
+	s := &song{names: map[int]string{}, tempos: []tempo{{bpm: 120}}, tpq: cmp.Or(division, 960), longTrack: -1, format: format}
 	trackCount := int(binary.BigEndian.Uint16(h[10:]))
 	// Step 2: Set up the read state.
 	var (
@@ -252,30 +244,17 @@ func (s *song) endTrack(first int, ticks int64) {
 // microseconds. At equal ticks, the later event in the file wins.
 func (s *song) timeTempos() {
 	slices.SortStableFunc(s.tempos, func(a, b tempo) int { return cmp.Compare(a.tick, b.tick) })
-	var lastTick, lastUS int64
 	for i := range s.tempos {
-		t := &s.tempos[i]
-		if t.tick == lastTick {
-			t.us = lastUS
-			continue
-		}
-		us, bpm := int64(0), 120.0
-		if p := s.tempos.at(t.tick - 1); p >= 0 {
-			us, bpm = s.tempos[p].us, s.tempos[p].bpm
-		}
-		t.us = us + s.ticksUS(bpm, t.tick-lastTick)
-		lastTick, lastUS = t.tick, t.us
+		s.tempos[i].us = s.timeAt(s.tempos[i].tick)
 	}
 }
 
-// timeAt returns the time of tick in microseconds by the tempo map. The
-// tempo is 120 BPM before the first tempo event.
+// timeAt returns the time of tick in microseconds by the last tempo before
+// it. The tempo is 120 BPM before the first tempo event.
 func (s *song) timeAt(tick int64) int64 {
-	p := s.tempos.at(tick - 1)
-	if p < 0 {
-		return s.ticksUS(120, tick)
-	}
-	return s.tempos[p].us + s.ticksUS(s.tempos[p].bpm, tick-s.tempos[p].tick)
+	next := sort.Search(len(s.tempos), func(i int) bool { return s.tempos[i].tick >= tick })
+	last := s.tempos[max(0, next-1)]
+	return last.us + s.ticksUS(last.bpm, tick-last.tick)
 }
 
 // ticksUS returns the length of ticks at bpm in microseconds. It wraps
