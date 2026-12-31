@@ -147,7 +147,7 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 	minF := max(1, o.MinNoteMS/hopMS)
 	steps := segment(median(midiPerFrame), minF)
 	starts.Wait()
-	steps = joinVibrato(steps, onsets)
+	steps = holdNotes(joinABA(steps, onsets), onsets)
 	steps = splitRepeats(steps, L, rate, minF)
 	steps = absorbScoops(steps)
 	steps = snapStarts(steps, onsets, attacks, minF)

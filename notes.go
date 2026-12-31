@@ -361,33 +361,26 @@ func medianOf(v []float64) float64 {
 	return (v[(len(v)-1)/2] + v[len(v)/2]) / 2
 }
 
-// joinVibrato joins vibrato at a semitone border into the note around it
-// and returns the new steps. A step that starts within 2 frames of an
-// onset stays a note.
-func joinVibrato(steps []step, onsets []bool) []step {
-	return holdNotes(joinABA(steps, onsets), onsets)
-}
-
 // joinABA joins a pitched step B of vibratoMS or less, 1 semitone from
-// equal pitched steps A on both sides, into one note of pitch A.
+// equal pitched steps A on both sides, into one note of pitch A. B stays a
+// note when it starts or ends within 2 frames of an onset. In steps, no two
+// steps in a row have the same pitch.
 func joinABA(steps []step, onsets []bool) []step {
 	var out []step
 	f := 0
-	for k := 0; k < len(steps); k++ {
-		s := steps[k]
-		if len(out) > 0 && k+1 < len(steps) {
-			a, c := out[len(out)-1], steps[k+1]
-			isABA := a.midi == c.midi && near(s, a, 1) && s.ms <= vibratoMS
-			noAttack := !onsetNear(onsets, f) && !onsetNear(onsets, f+s.ms/hopMS)
-			if isABA && noAttack {
-				out[len(out)-1].ms += s.ms + c.ms
-				f += (s.ms + c.ms) / hopMS
-				k++
+	for k, s := range steps {
+		start := f
+		f += s.ms / hopMS
+		if k > 0 {
+			a := &out[len(out)-1]
+			isB := k+1 < len(steps) && a.midi == steps[k+1].midi && near(s, *a, 1) && s.ms <= vibratoMS
+			isAAfterB := s.midi == a.midi
+			if isAAfterB || isB && !onsetNear(onsets, start) && !onsetNear(onsets, f) {
+				a.ms += s.ms
 				continue
 			}
 		}
 		out = append(out, s)
-		f += s.ms / hopMS
 	}
 	return out
 }
@@ -395,34 +388,36 @@ func joinABA(steps []step, onsets []bool) []step {
 // holdNotes joins a pitched step shorter than vibratoMS, 1 semitone or
 // less from the pitched note before it, into that note. The note takes
 // the median pitch of its frames. This is the hysteresis of SiPTH
-// (Molina et al., IEEE/ACM TASLP 2015). Pitches are MIDI numbers 0 to
-// 127.
+// (Molina et al., IEEE/ACM TASLP 2015). A step that starts within 2 frames
+// of an onset stays a note. Pitches are MIDI numbers 0 to 127.
 func holdNotes(steps []step, onsets []bool) []step {
 	var out []step
-	var frames [128]int
-	lo, hi := 0, -1
-	f := 0
-	for _, s := range steps {
+	var msOf [128]int
+	f, lo := 0, 0
+	for k, s := range steps {
 		start := f
 		f += s.ms / hopMS
 		// Step 1: Join a short departure with no onset into the note.
-		if len(out) > 0 {
+		if k > 0 {
 			cur := &out[len(out)-1]
 			isDeparture := near(s, *cur, 1) && s.ms < vibratoMS
 			if isDeparture && !onsetNear(onsets, start) {
-				frames[s.midi] += s.ms
-				lo, hi = min(lo, s.midi), max(hi, s.midi)
+				msOf[s.midi] += s.ms
 				cur.ms += s.ms
-				cur.midi = lo + weightedMedian(frames[lo:hi+1])
+				// Step 1.1: Find the pitch at half of the length.
+				lo = min(lo, s.midi)
+				cur.midi = lo
+				for below := msOf[lo]; 2*below < cur.ms; below += msOf[cur.midi] {
+					cur.midi++
+				}
 				continue
 			}
 		}
-		// Step 2: Start a new note and count its frames.
+		// Step 2: Start a new note and count its length.
 		out = append(out, s)
-		clear(frames[lo : hi+1])
-		lo, hi = 0, -1
+		msOf = [128]int{}
 		if s.midi != Rest {
-			frames[s.midi], lo, hi = s.ms, s.midi, s.midi
+			msOf[s.midi], lo = s.ms, s.midi
 		}
 	}
 	return out
@@ -430,19 +425,3 @@ func holdNotes(steps []step, onsets []bool) []step {
 
 // onsetNear reports whether an onset lies within 2 frames of frame i.
 func onsetNear(onsets []bool, i int) bool { return slices.Contains(around(onsets, i, 2), true) }
-
-// weightedMedian returns the index of w at half of the summed weights.
-func weightedMedian(w []int) int {
-	total := 0
-	for _, v := range w {
-		total += v
-	}
-	acc := 0
-	for k, v := range w {
-		acc += v
-		if 2*acc >= total {
-			return k
-		}
-	}
-	return len(w) - 1
-}

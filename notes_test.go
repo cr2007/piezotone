@@ -295,8 +295,8 @@ func TestJoinVibratoJoinsShortSemitoneStepsWithoutAnAttack(t *testing.T) {
 		{"a step two semitones away stays", []step{{60, 300}, {62, 90}, {64, 300}}, trueOnlyAt(100), []step{{60, 300}, {62, 90}, {64, 300}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := joinVibrato(slices.Clone(c.steps), c.onsets); !slices.Equal(got, c.want) {
-				t.Errorf("joinVibrato(%v) = %v, want %v", c.steps, got, c.want)
+			if got := holdNotes(joinABA(slices.Clone(c.steps), c.onsets), c.onsets); !slices.Equal(got, c.want) {
+				t.Errorf("holdNotes(joinABA(%v)) = %v, want %v", c.steps, got, c.want)
 			}
 		})
 	}
@@ -416,29 +416,13 @@ func TestHoldNotes(t *testing.T) {
 		{"the onset check counts the frames of the steps before", []step{{62, 200}, {60, 200}, {61, 50}}, []step{{62, 200}, {60, 200}, {61, 50}}},
 		{"the note takes the pitch that holds most of its time", []step{{60, 100}, {61, 90}, {61, 90}}, []step{{61, 280}}},
 		{"a new note does not count the time of the note before", []step{{60, 100}, {61, 90}, {Rest, 50}, {62, 100}, {61, 60}}, []step{{60, 190}, {Rest, 50}, {62, 160}}},
+		{"a note with half of its time at each pitch takes the lower one", []step{{61, 90}, {60, 90}}, []step{{60, 180}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := holdNotes(slices.Clone(c.steps), onsets); !slices.Equal(got, c.want) {
 				t.Errorf("holdNotes(%v) = %v, want %v", c.steps, got, c.want)
 			}
 		})
-	}
-}
-
-func TestWeightedMedianTakesTheLowerKeyAtAnEvenSplit(t *testing.T) {
-	for _, c := range []struct {
-		w    []int
-		want int
-	}{
-		{[]int{1, 1, 1}, 1},
-		{[]int{1, 1}, 0},
-		{[]int{100, 180}, 1},
-		{[]int{1, 0, 1}, 0},
-		{[]int{0, 0}, 0},
-	} {
-		if got := weightedMedian(c.w); got != c.want {
-			t.Errorf("weightedMedian(%v) = %d, want %d", c.w, got, c.want)
-		}
 	}
 }
 
