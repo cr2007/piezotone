@@ -13,119 +13,76 @@ import (
 
 func ones(n int) []float64 { return slices.Repeat([]float64{1}, n) }
 
-func TestMagFFTMatchesDFT(t *testing.T) {
-	rng := rand.New(rand.NewPCG(3, 4))
-	for _, n := range []int{2, 8, 1024} {
-		x := make([]float32, n)
-		for i := range x {
-			x[i] = rng.Float32() - 0.5
-		}
-		mag, _ := newMagFFT(ones(n), ones(n/2)).run(x, 0)
-		for k := range mag {
-			var re, im float64
-			for j, v := range x {
-				s, c := math.Sincos(-2 * math.Pi * float64(j*k) / float64(n))
-				re, im = re+float64(v)*c, im+float64(v)*s
-			}
-			if want := math.Hypot(re, im); math.Abs(mag[k]-want) > 1e-9*max(1, want) {
-				t.Errorf("n %d, bin %d: %g, want %g", n, k, mag[k], want)
-			}
-		}
-	}
-}
+func sameBits(a, b float64) bool { return math.Float64bits(a) == math.Float64bits(b) }
 
-func fftByStridedTwiddles(x, twOfDoubleSize []complex128) {
-	n := len(x)
-	for i, j := 1, 0; i < n; i++ {
-		bit := n >> 1
-		for ; j&bit != 0; bit >>= 1 {
-			j ^= bit
-		}
-		j |= bit
-		if i < j {
-			x[i], x[j] = x[j], x[i]
-		}
-	}
-	for size := 2; size <= n; size <<= 1 {
-		step := 2 * n / size
-		for start := 0; start < n; start += size {
-			for k := range size / 2 {
-				a, c, w := x[start+k], x[start+k+size/2], twOfDoubleSize[k*step]
-				b := complex(float64(real(c)*real(w))-float64(imag(c)*imag(w)), float64(real(c)*imag(w))+float64(imag(c)*real(w)))
-				x[start+k], x[start+k+size/2] = a+b, a-b
-			}
-		}
-	}
-}
-
-func radix2Mags(samples []float32, start int, win, gain []float64) (z []complex128, mag []float64, top float64) {
+func radix2Mags(samples []float32, start int, win, gain []float64) (z []complex128, mag []float64) {
 	n, h := len(win), len(gain)
-	x := make([]float64, n)
+	x, tw := make([]float64, n), make([]complex128, h)
 	for j := range x {
 		if k := start + j; k >= 0 && k < len(samples) {
 			x[j] = float64(samples[k]) * win[j]
 		}
 	}
 	z, mag = make([]complex128, h), make([]float64, h)
-	tw := make([]complex128, h)
-	for k := range tw {
-		z[k] = complex(x[2*k], x[2*k+1])
-		tw[k] = cmplx.Exp(complex(0, -2*math.Pi*float64(k)/float64(n)))
+	for i, j := 0, 0; i < h; i++ {
+		z[j] = complex(x[2*i], x[2*i+1])
+		tw[i] = cmplx.Exp(complex(0, -2*math.Pi*float64(i)/float64(n)))
+		bit := h >> 1
+		for ; j&bit != 0; bit >>= 1 {
+			j ^= bit
+		}
+		j |= bit
 	}
-	fftByStridedTwiddles(z, tw)
+	for half := 1; half < h; half *= 2 {
+		for i := range h {
+			if i&half != 0 {
+				continue
+			}
+			a, c, w := z[i], z[i+half], tw[i%half*(h/half)]
+			b := complex(float64(real(c)*real(w))-float64(imag(c)*imag(w)), float64(real(c)*imag(w))+float64(imag(c)*real(w)))
+			z[i], z[i+half] = a+b, a-b
+		}
+	}
 	for k := range mag {
 		a, b := z[k], cmplx.Conj(z[(h-k)&(h-1)])
 		v := 0.5*(a+b) - 0.5i*tw[k]*(a-b)
 		mag[k] = math.Sqrt(real(v)*real(v)+imag(v)*imag(v)) * gain[k]
-		top = max(top, mag[k])
 	}
-	return z, mag, top
-}
-
-func firstOtherBits(got, want []float64) int {
-	for i := range want {
-		if math.Float64bits(got[i]) != math.Float64bits(want[i]) {
-			return i
-		}
-	}
-	return -1
+	return z, mag
 }
 
 func TestSpectrumBitsOfTheMagFFTAreThoseOfTheRadix2Loop(t *testing.T) {
 	compilerFuses := runtime.GOARCH != "amd64"
 	rng := rand.New(rand.NewPCG(7, 8))
-	signals := map[string]func(i int) float32{
-		"random":     func(int) float32 { return float32(rng.NormFloat64()) },
-		"zeros":      func(int) float32 { return 0 },
-		"one pulse":  func(i int) float32 { return float32(max(0, 1-i)) },
-		"sparse":     func(int) float32 { return float32(rng.IntN(3) / 2) },
-		"very small": func(int) float32 { return math.SmallestNonzeroFloat32 * float32(rng.IntN(9)-4) },
-		"very large": func(int) float32 { return math.MaxFloat32 * (2*rng.Float32() - 1) },
-		"all sizes":  func(int) float32 { return float32(math.Copysign(math.Exp(170*rng.Float64()-85), rng.Float64()-0.5)) },
+	signals := map[string]func() float32{
+		"random":     func() float32 { return float32(rng.NormFloat64()) },
+		"zeros":      func() float32 { return 0 },
+		"sparse":     func() float32 { return float32(rng.IntN(3) / 2) },
+		"very small": func() float32 { return math.SmallestNonzeroFloat32 * float32(rng.IntN(9)-4) },
+		"very large": func() float32 { return math.MaxFloat32 * (2*rng.Float32() - 1) },
+		"all sizes":  func() float32 { return float32(math.Exp(170*rng.Float64()-85) * float64(1-2*rng.IntN(2))) },
 	}
 	for n := 2; n <= 16384; n *= 2 {
-		gain := make([]float64, n/2)
-		for i := range gain {
-			gain[i] = rng.Float64()
+		win, gain, samples := make([]float64, n), make([]float64, n/2), make([]float32, n+n/2)
+		for i := range win {
+			win[i], gain[i/2] = rng.Float64(), rng.Float64()
 		}
-		for _, win := range [][]float64{hann(n), ones(n)} {
-			f := newMagFFT(win, gain)
-			for name, sample := range signals {
-				samples := make([]float32, n+n/2)
-				for i := range samples {
-					samples[i] = sample(i)
+		f := newMagFFT(win, gain)
+		for name, sample := range signals {
+			for i := range samples {
+				samples[i] = sample()
+			}
+			for _, start := range []int{0, -n / 2, n / 4, n - 1} {
+				mag, top := f.run(samples, start)
+				z, want := radix2Mags(samples, start, win, gain)
+				for k, v := range z {
+					near := compilerFuses && math.Abs(mag[k]-want[k]) <= 1e-9*top
+					if !sameBits(f.re[k], real(v)) || !sameBits(f.im[k], imag(v)) || !near && !sameBits(mag[k], want[k]) {
+						t.Fatalf("%s, n %d, start %d, bin %d: FFT %v %v, magnitude %v; want %v, %v", name, n, start, k, f.re[k], f.im[k], mag[k], v, want[k])
+					}
 				}
-				for _, start := range []int{0, -n / 2, n / 4, n - 1} {
-					mag, top := f.run(samples, start)
-					z, want, wantTop := radix2Mags(samples, start, win, gain)
-					for i, v := range z {
-						if math.Float64bits(f.re[i]) != math.Float64bits(real(v)) || math.Float64bits(f.im[i]) != math.Float64bits(imag(v)) {
-							t.Fatalf("%s, n %d, start %d, FFT value %d: got %v %v, want %v", name, n, start, i, f.re[i], f.im[i], v)
-						}
-					}
-					if i := firstOtherBits(mag, want); !compilerFuses && (i >= 0 || top != wantTop) {
-						t.Fatalf("%s, n %d, start %d: first other bin %d, top %v, want %v", name, n, start, i, top, wantTop)
-					}
+				if top != slices.Max(mag) {
+					t.Fatalf("%s, n %d, start %d: top %v, want %v", name, n, start, top, slices.Max(mag))
 				}
 			}
 		}

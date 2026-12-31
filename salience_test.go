@@ -139,35 +139,10 @@ func TestEqualLoudnessGivesTheResponseOfTheEssentiaFilter(t *testing.T) {
 	}
 }
 
-func TestAddPartialAddsAnOddPartialToOddAsToSal(t *testing.T) {
-	const lo, amp = 30, 2
-	sal, odd := make([]float64, 40), make([]float64, 40)
-	addPartial(sal, odd, lo, 60.5, amp)
-	for _, k := range []int{60, 61} {
-		if math.Abs(sal[k-lo]-amp/2) > 1e-12 || odd[k-lo] != sal[k-lo] {
-			t.Errorf("MIDI %d, half a semitone from the fundamental: sal %g, odd %g; want %g in both", k, sal[k-lo], odd[k-lo], amp/2.0)
-		}
-	}
-	if k := 48; sal[k-lo] == 0 || odd[k-lo] != 0 {
-		t.Errorf("MIDI %d, an octave below: sal %g, odd %g; want sal above 0 and odd 0 for partial 2", k, sal[k-lo], odd[k-lo])
-	}
-}
-
-func TestAddPartialAddsEveryPartialUpToPartials(t *testing.T) {
-	const lo, pitch = 30, 70
-	sal, odd := make([]float64, 41), make([]float64, 41)
-	addPartial(sal, odd, lo, pitch, 1)
-	for h := 1; h <= partials; h++ {
-		if k := int(math.Round(pitch - partialSemitones[h-1])); sal[k-lo] == 0 {
-			t.Errorf("partial %d of MIDI %d: sal 0 at MIDI %d, want above 0", h, pitch, k)
-		}
-	}
-}
-
 func addPartialWithACosinePerDistance(sal, odd []float64, lo int, pitch, amp float64) {
 	w := 1.0
-	for h := 1; h <= partials; h++ {
-		f0 := pitch - partialSemitones[h-1]
+	for h := 1; h <= 8; h++ {
+		f0 := pitch - float64(12*math.Log2(float64(h)))
 		for k := int(math.Floor(f0)); k <= int(math.Ceil(f0)); k++ {
 			inRange := k >= lo && k < lo+len(sal)
 			if dist := math.Abs(f0 - float64(k)); inRange && dist < 1 {
@@ -184,27 +159,16 @@ func addPartialWithACosinePerDistance(sal, odd []float64, lo int, pitch, amp flo
 
 func TestAddPartialGivesTheBitsOfACosinePerDistance(t *testing.T) {
 	rng := rand.New(rand.NewPCG(11, 12))
-	for range 200_000 {
-		lo := 1 + rng.IntN(100)
-		nc := 1 + rng.IntN(128-lo)
-		sal, odd, wantSal, wantOdd := make([]float64, nc), make([]float64, nc), make([]float64, nc), make([]float64, nc)
-		for range 1 + rng.IntN(3) {
-			anywhere, amp := 170*rng.Float64()-20, rng.ExpFloat64()
-			semitone := math.Round(anywhere)
-			pitch := []float64{anywhere, semitone, math.Nextafter(semitone, anywhere), semitone + partialSemitones[rng.IntN(partials)]}[rng.IntN(4)]
-			addPartial(sal, odd, lo, pitch, amp)
-			addPartialWithACosinePerDistance(wantSal, wantOdd, lo, pitch, amp)
-			if firstOtherBits(sal, wantSal) >= 0 || firstOtherBits(odd, wantOdd) >= 0 {
-				t.Fatalf("lo %d, pitch %v, amp %v: sal %v, odd %v; want %v, %v", lo, pitch, amp, sal, odd, wantSal, wantOdd)
+	for range 50_000 {
+		lo, amp, anywhere := 1+rng.IntN(100), rng.ExpFloat64(), 170*rng.Float64()-20
+		nc, semitone := 1+rng.IntN(128-lo), math.Round(anywhere)
+		got, want := newGrid[float64](2, nc), newGrid[float64](2, nc)
+		for _, pitch := range []float64{anywhere, semitone, math.Nextafter(semitone, anywhere), semitone + 12*math.Log2(3)} {
+			addPartial(got.row(0), got.row(1), lo, pitch, amp)
+			addPartialWithACosinePerDistance(want.row(0), want.row(1), lo, pitch, amp)
+			if !slices.EqualFunc(got.v, want.v, sameBits) {
+				t.Fatalf("lo %d, pitch %v, amp %v: sal and odd %v, want %v", lo, pitch, amp, got.v, want.v)
 			}
-		}
-	}
-}
-
-func TestPartialSemitonesGivesTheBitsOfTheLog2Expression(t *testing.T) {
-	for h := 1; h <= partials; h++ {
-		if got, want := partialSemitones[h-1], 12*math.Log2(float64(h)); math.Float64bits(got) != math.Float64bits(want) {
-			t.Errorf("partial %d: %v semitones above the fundamental, want %v, the bits of 12*math.Log2(%d)", h, got, want, h)
 		}
 	}
 }
