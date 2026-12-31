@@ -59,22 +59,21 @@ func Encode(notes []piezotone.Note, o Options) (string, []string) {
 	if cut {
 		warns = append(warns, fmt.Sprintf("cut the melody at %v h", piezotone.MaxMelody.Hours()))
 	}
-	bpm := o.BPM
-	if slowest := Tempos[0]; 0 < bpm && bpm < slowest {
-		warns = append(warns, fmt.Sprintf("set the tempo to %d BPM: %d is slower than the slowest tempo", slowest, bpm))
-		bpm = slowest
-	}
-	if fastest := Tempos[len(Tempos)-1]; bpm > fastest {
-		warns = append(warns, fmt.Sprintf("set the tempo to %d BPM: %d is faster than the fastest tempo", fastest, bpm))
-		bpm = fastest
-	}
-	if bpm <= 0 {
+	bpm, slowest, fastest := o.BPM, Tempos[0], Tempos[len(Tempos)-1]
+	switch {
+	case bpm <= 0:
 		best := math.Inf(1)
 		for _, b := range Tempos {
 			if e := tempoError(notes, b); e < best {
 				bpm, best = b, e
 			}
 		}
+	case bpm < slowest:
+		warns = append(warns, fmt.Sprintf("set the tempo to %d BPM: %d is slower than the slowest tempo", slowest, bpm))
+		bpm = slowest
+	case bpm > fastest:
+		warns = append(warns, fmt.Sprintf("set the tempo to %d BPM: %d is faster than the fastest tempo", fastest, bpm))
+		bpm = fastest
 	}
 	// Step 2: Move the notes into range and split them into tokens.
 	midi, moveWarns := moveIntoRange(notes)
