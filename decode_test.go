@@ -41,6 +41,34 @@ func encodeMP3(t *testing.T, s []float32, rate, channels int) []byte {
 	return out
 }
 
+// readFile returns the bytes of the file name.
+func readFile(t *testing.T, name string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// ffmpeg runs ffmpeg with args and returns the file with the extension ext
+// that it writes. It skips t when ffmpeg or the encoder is not installed.
+func ffmpeg(t *testing.T, ext string, args ...string) []byte {
+	t.Helper()
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg is not installed")
+	}
+	out := filepath.Join(t.TempDir(), "out."+ext)
+	args = slices.Concat([]string{"-v", "error"}, args, []string{"-strict", "-2", out})
+	if b, err := exec.Command("ffmpeg", args...).CombinedOutput(); err != nil {
+		if strings.Contains(string(b), "Unknown encoder") {
+			t.Skipf("ffmpeg: %s", b)
+		}
+		t.Fatalf("ffmpeg: %v: %s", err, b)
+	}
+	return readFile(t, out)
+}
+
 func TestDecodeMP3KeepsTheRateAndTheNotes(t *testing.T) {
 	ref := refNotes(t)
 	for _, rate := range []int{44100, 48000} {
@@ -53,12 +81,8 @@ func TestDecodeMP3KeepsTheRateAndTheNotes(t *testing.T) {
 }
 
 func TestDecodeFFmpeg(t *testing.T) {
-	if _, err := exec.LookPath("ffmpeg"); err != nil {
-		t.Skip("ffmpeg is not installed")
-	}
 	ref := refNotes(t)
-	dir := t.TempDir()
-	wav := filepath.Join(dir, "in.wav")
+	wav := filepath.Join(t.TempDir(), "in.wav")
 	s := synth(ref, 44100, false)
 	stereoForFLACDecorrelation := make([]float32, 0, 2*len(s))
 	for _, v := range s {
@@ -75,19 +99,7 @@ func TestDecodeFFmpeg(t *testing.T) {
 		{"mp3 with an ID3v1 tag after the last frame", "mp3", "libmp3lame", []string{"-write_id3v1", "1", "-metadata", "title=x"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			out := filepath.Join(dir, "out."+c.ext)
-			args := append([]string{"-v", "error", "-y", "-i", wav, "-c:a", c.codec, "-strict", "-2"}, c.extra...)
-			if b, err := exec.Command("ffmpeg", append(args, out)...).CombinedOutput(); err != nil {
-				if strings.Contains(string(b), "Unknown encoder") {
-					t.Skipf("ffmpeg: %s", b)
-				}
-				t.Fatalf("ffmpeg: %v: %s", err, b)
-			}
-			b, err := os.ReadFile(out)
-			if err != nil {
-				t.Fatal(err)
-			}
-			samples, rate, err := Decode(b)
+			samples, rate, err := Decode(ffmpeg(t, c.ext, append([]string{"-i", wav, "-c:a", c.codec}, c.extra...)...))
 			if err != nil || rate != 44100 {
 				t.Fatalf("Decode: %d Hz, %v", rate, err)
 			}
@@ -146,28 +158,12 @@ func FuzzDecode(f *testing.F) {
 }
 
 func TestDecodeStopsAfter30Min(t *testing.T) {
-	if _, err := exec.LookPath("ffmpeg"); err != nil {
-		t.Skip("ffmpeg is not installed")
-	}
-	dir := t.TempDir()
 	for _, c := range []struct{ ext, codec, layout, rate string }{
 		{"flac", "flac", "mono", "1000"}, {"ogg", "vorbis", "stereo", "1000"}, {"mp3", "libmp3lame", "mono", "8000"},
 	} {
 		t.Run(c.ext, func(t *testing.T) {
-			out := filepath.Join(dir, "silence."+c.ext)
-			silence := "anullsrc=r=" + c.rate + ":cl=" + c.layout
-			cmd := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", silence, "-t", "1801", "-c:a", c.codec, "-strict", "-2", out)
-			if b, err := cmd.CombinedOutput(); err != nil {
-				if strings.Contains(string(b), "Unknown encoder") {
-					t.Skipf("ffmpeg: %s", b)
-				}
-				t.Fatalf("ffmpeg: %v: %s", err, b)
-			}
-			b, err := os.ReadFile(out)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, _, err := Decode(b); !errors.Is(err, errTooLong) {
+			silence := ffmpeg(t, c.ext, "-f", "lavfi", "-i", "anullsrc=r="+c.rate+":cl="+c.layout, "-t", "1801", "-c:a", c.codec)
+			if _, _, err := Decode(silence); !errors.Is(err, errTooLong) {
 				t.Errorf("Decode of 30 min 1 s of silence: %v, want errTooLong", err)
 			}
 		})
@@ -385,10 +381,7 @@ func patchOggPage(t *testing.T, b []byte, last bool, patch func(page []byte)) []
 }
 
 func TestDecodeBadOggHeaderIsAnError(t *testing.T) {
-	ogg, err := os.ReadFile("testdata/sine440-mono.ogg")
-	if err != nil {
-		t.Fatal(err)
-	}
+	ogg := readFile(t, "testdata/sine440-mono.ogg")
 	if _, _, err := Decode(patchOggPage(t, ogg, false, func([]byte) {})); err != nil {
 		t.Fatalf("the page patch breaks a good file: %v", err)
 	}
@@ -416,10 +409,7 @@ func TestDecodeBadOggHeaderIsAnError(t *testing.T) {
 }
 
 func TestDecodeNamesOggOpus(t *testing.T) {
-	ogg, err := os.ReadFile("testdata/sine440-mono.ogg")
-	if err != nil {
-		t.Fatal(err)
-	}
+	ogg := readFile(t, "testdata/sine440-mono.ogg")
 	opus := patchOggPage(t, ogg, false, func(p []byte) { copy(p[28:], "OpusHead") })
 	if _, _, err := Decode(opus); err == nil || !strings.Contains(err.Error(), "Ogg Opus") {
 		t.Errorf("Decode of an Ogg page with OpusHead: %v; want an error that names Ogg Opus, not a bad header", err)
@@ -427,10 +417,7 @@ func TestDecodeNamesOggOpus(t *testing.T) {
 }
 
 func TestOggvorbisStillPanicsSoATestReachesTheDecodeRecover(t *testing.T) {
-	ogg, err := os.ReadFile("testdata/sine440-mono.ogg")
-	if err != nil {
-		t.Fatal(err)
-	}
+	ogg := readFile(t, "testdata/sine440-mono.ogg")
 	const vorbisHeader = 28 + 7
 	for name, b := range map[string][]byte{
 		"0 channels":                          patchOggPage(t, ogg, false, func(p []byte) { p[vorbisHeader+4] = 0 }),
@@ -454,10 +441,7 @@ func TestOggvorbisStillPanicsSoATestReachesTheDecodeRecover(t *testing.T) {
 }
 
 func TestDecodeOggWith65ChannelsKeepsAllSamples(t *testing.T) {
-	ogg, err := os.ReadFile("testdata/sine440-mono.ogg")
-	if err != nil {
-		t.Fatal(err)
-	}
+	ogg := readFile(t, "testdata/sine440-mono.ogg")
 	mono, _, err := Decode(ogg)
 	if err != nil {
 		t.Fatal(err)
@@ -470,10 +454,7 @@ func TestDecodeOggWith65ChannelsKeepsAllSamples(t *testing.T) {
 }
 
 func TestDecodeOggWithMoreThan8ChannelsHasAShorterLimit(t *testing.T) {
-	ogg, err := os.ReadFile("testdata/sine440-mono.ogg")
-	if err != nil {
-		t.Fatal(err)
-	}
+	ogg := readFile(t, "testdata/sine440-mono.ogg")
 	const vorbisHeader, rate = 28 + 7, 100
 	for channels, want := range map[byte]error{1: nil, 8: nil, 255: errTooManyChannels} {
 		b := patchOggPage(t, ogg, false, func(p []byte) {
