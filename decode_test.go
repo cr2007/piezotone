@@ -198,11 +198,9 @@ func TestDecodeMP3TagsDoNotChangeTheSamples(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id3v1 := append([]byte("TAG"), make([]byte, 125)...)
-	id3v2 := append([]byte("ID3\x04\x00\x00\x00\x00\x00\x0a"), make([]byte, 10)...)
 	for name, b := range map[string][]byte{
-		"ID3v1 tag at the end":   append(slices.Clone(file), id3v1...),
-		"ID3v2 tag at the start": append(slices.Clone(id3v2), file...),
+		"ID3v1 tag at the end":   slices.Concat(file, zeroPadded("TAG", 128)),
+		"ID3v2 tag at the start": slices.Concat(zeroPadded("ID3\x04\x00\x00\x00\x00\x00\x0a", 20), file),
 	} {
 		got, _, err := Decode(b)
 		if err != nil || !slices.Equal(got, want) {
@@ -211,25 +209,22 @@ func TestDecodeMP3TagsDoNotChangeTheSamples(t *testing.T) {
 	}
 }
 
-// xingFrame returns an MPEG-1 Layer III frame header with a Xing or Info
-// tag id, its flags, a zero field for each flag that is set, and tail.
-func xingFrame(id string, flags uint32, tail []byte) []byte {
-	const mpeg1Layer3At44100, stereoSideInfo = "\xff\xfb\x90\x64", 32
-	f := append([]byte(mpeg1Layer3At44100), make([]byte, stereoSideInfo)...)
-	f = binary.BigEndian.AppendUint32(append(f, id...), flags)
-	for bit, size := range []int{4, 4, 100, 4} {
-		if flags&(1<<bit) != 0 {
-			f = append(f, make([]byte, size)...)
-		}
-	}
-	return append(f, tail...)
+// zeroPadded returns start and then zeros up to size bytes.
+func zeroPadded(start string, size int) []byte {
+	return append([]byte(start), make([]byte, size-len(start))...)
+}
+
+// xingFrame returns an MPEG-1 Layer III stereo frame header with a Xing or
+// Info tag id that has no optional fields, then tail.
+func xingFrame(id string, tail []byte) []byte {
+	const headerAndSideInfo, noFields = 4 + 32, "\x00\x00\x00\x00"
+	return slices.Concat(zeroPadded("\xff\xfb\x90\x64", headerAndSideInfo), []byte(id+noFields), tail)
 }
 
 // lameExtension returns a LAME tag of encoder with the encoder delay and
 // padding in samples, 12 bits each.
 func lameExtension(encoder string, delay, padding int) []byte {
-	b := append([]byte(encoder), make([]byte, 17)...)
-	return append(b, byte(delay>>4), byte(delay<<4|padding>>8), byte(padding))
+	return append(zeroPadded(encoder, 21), byte(delay>>4), byte(delay<<4|padding>>8), byte(padding))
 }
 
 func TestLameTagReadsTheDelayAndPadding(t *testing.T) {
@@ -241,13 +236,13 @@ func TestLameTagReadsTheDelayAndPadding(t *testing.T) {
 		skip, pad int
 		ok        bool
 	}{
-		{"audio frame with no Xing or Info tag", append([]byte("\xff\xfb\x90\x64"), make([]byte, 413)...), 0, 0, false},
-		{"Xing ID cut inside the flags", xingFrame("Xing", 0, nil)[:42], 0, 0, false},
-		{"Xing ID and flags with no fields is a tag frame", xingFrame("Xing", 0, nil), 0, 0, true},
-		{"LAME tag right after the flags", xingFrame("Xing", 0, lame), delay + decoderDelay, padding - decoderDelay, true},
-		{"Lavf tag", xingFrame("Info", 0, lameExtension("Lavf", delay, padding)), delay + decoderDelay, padding - decoderDelay, true},
-		{"unknown encoder gives no delay", xingFrame("Xing", 0, lameExtension("GOGO", delay, padding)), 0, 0, true},
-		{"LAME tag cut before the delay field", xingFrame("Xing", 0, lame[:10]), 0, 0, true},
+		{"audio frame with no Xing or Info tag", zeroPadded("\xff\xfb\x90\x64", 417), 0, 0, false},
+		{"Xing ID cut inside the flags", xingFrame("Xing", nil)[:42], 0, 0, false},
+		{"Xing ID and flags with no fields is a tag frame", xingFrame("Xing", nil), 0, 0, true},
+		{"LAME tag right after the flags", xingFrame("Xing", lame), delay + decoderDelay, padding - decoderDelay, true},
+		{"Lavf tag", xingFrame("Info", lameExtension("Lavf", delay, padding)), delay + decoderDelay, padding - decoderDelay, true},
+		{"unknown encoder gives no delay", xingFrame("Xing", lameExtension("GOGO", delay, padding)), 0, 0, true},
+		{"LAME tag cut before the delay field", xingFrame("Xing", lame[:10]), 0, 0, true},
 	} {
 		if skip, pad, ok := lameTag(c.frame); skip != c.skip || pad != c.pad || ok != c.ok {
 			t.Errorf("%s: lameTag = %d, %d, %v; want %d, %d, %v", c.name, skip, pad, ok, c.skip, c.pad, c.ok)
@@ -256,10 +251,8 @@ func TestLameTagReadsTheDelayAndPadding(t *testing.T) {
 }
 
 func FuzzLameTag(f *testing.F) {
-	const monoMPEG1TagOffset = 21
-	tag := append(make([]byte, monoMPEG1TagOffset), "Info\x00\x00\x00\x0f"...)
-	tag = append(append(tag, make([]byte, 112)...), "Lavc63.24\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x24\x04\xa4"...)
-	f.Add(tag)
+	const monoMPEG1TagOffset, allFields = 21, 4 + 4 + 100 + 4
+	f.Add(slices.Concat(make([]byte, monoMPEG1TagOffset), zeroPadded("Info\x00\x00\x00\x0f", 8+allFields), lameExtension("Lavc63.24", 576, 1188)))
 	f.Fuzz(func(t *testing.T, frame []byte) {
 		if skip, pad, _ := lameTag(frame); skip < 0 || pad < 0 || skip > 4095+529 || pad > 4095 {
 			t.Fatalf("skip %d, pad %d", skip, pad)
@@ -500,9 +493,8 @@ func TestDecodeMP3WithTwoSampleRatesIsAnError(t *testing.T) {
 // mono frames with a mixed short block. In go-mp3 v0.4.0, l3Reorder indexed
 // past its slice on them (tphakala/go-mp3#121, fixed in v0.5.0).
 func TestDecodeMP3MixedBlockAt8kHzDecodes(t *testing.T) {
-	frame := make([]byte, 576)
-	copy(frame, []byte{0xFF, 0xE3, 0x88, 0xC0, 0x00, 0x00, 0x00, 0x03, 0x48, 0x01, 0xA0, 0x00, 0x00})
 	const frames, samplesPerMPEG2Frame = 4, 576
+	frame := zeroPadded("\xFF\xE3\x88\xC0\x00\x00\x00\x03\x48\x01\xA0", 576)
 	s, rate, err := Decode(bytes.Repeat(frame, frames))
 	if err != nil || rate != 8000 || len(s) != frames*samplesPerMPEG2Frame {
 		t.Fatalf("%d samples at %d Hz, %v; want %d samples at 8000 Hz: go-mp3 before v0.5.0 panics on this frame", len(s), rate, err, frames*samplesPerMPEG2Frame)
@@ -539,7 +531,8 @@ func decodeOn(cpus int, b []byte) string {
 // bytes at the last frame but one before the block, 99 at the last, then 110.
 func smallMP3(begin int) (b []byte) {
 	for i := range 200 {
-		f := append([]byte{0xFF, 0xF3, 0x14, 0xC0, byte(min(11*i, begin))}, make([]byte, 19)...)
+		f := zeroPadded("\xFF\xF3\x14\xC0", 24)
+		f[4] = byte(min(11*i, begin))
 		if reservoirIsFull := i > 20; reservoirIsFull {
 			copy(f[5:], "\x02\xC0\x53\x20\x00\x08\x42\xFC\x5A\x33\x99\x0F\x71\xE4\x2B\xD8\x66\x17")
 			f[23] = byte(37 * i)
@@ -560,7 +553,7 @@ func TestDecodeMP3InBlocksGivesTheSamplesOfOneDecoder(t *testing.T) {
 		return b
 	}
 	quiet := func(header string, size, frames int) []byte {
-		return bytes.Repeat(append([]byte(header), make([]byte, size-len(header))...), frames)
+		return bytes.Repeat(zeroPadded(header, size), frames)
 	}
 	for _, c := range []struct {
 		name     string
@@ -569,7 +562,7 @@ func TestDecodeMP3InBlocksGivesTheSamplesOfOneDecoder(t *testing.T) {
 	}{
 		{"stereo", stereo, true},
 		{"mono", mono, true},
-		{"junk after the frames", append(slices.Clone(stereo), make([]byte, 999)...), true},
+		{"junk after the frames", slices.Concat(stereo, make([]byte, 999)), true},
 		{"CRC that looks like private bits", quiet("\xFF\xFA\x90\x00\x70\x70", 417, 130), true},
 		{"main data in the warm-up", smallMP3(88), true},
 		{"1 good frame before a block", smallMP3(99), false},
