@@ -6,7 +6,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
-	"math/bits"
 	"math/rand/v2"
 	"runtime"
 	"slices"
@@ -248,59 +247,70 @@ func TestFromMIDIPicksTheTune(t *testing.T) {
 	}
 }
 
-// skylineByScan is the reference for skyline: at each tick, it scans all
-// notes for the highest one that sounds.
-func skylineByScan(sel []span, times []int64, ms []int) []step {
-	var notes []step
-	last := -1
-	for i, t := range times[:len(times)-1] {
-		// Step 1: Scan all notes for the highest one that sounds.
-		top := -1
-		for j, sp := range sel {
-			sounds := sp.onTick <= t && t < sp.offTick
-			above := top < 0 || sp.key > sel[top].key || sp.key == sel[top].key && sp.onTick > sel[top].onTick
-			if sounds && above {
-				top = j
-			}
+// topByScan is the reference for the top of [heldKeys]: it returns the
+// index of the highest note of sel that sounds at tick t, or -1. At equal
+// keys, the last start wins; at equal starts, the note that is first in sel.
+func topByScan(sel []span, t int64) int {
+	top := -1
+	for j, sp := range sel {
+		sounds := sp.onTick <= t && t < sp.offTick
+		above := top < 0 || sp.key > sel[top].key || sp.key == sel[top].key && sp.onTick > sel[top].onTick
+		if sounds && above {
+			top = j
 		}
-		// Step 2: Extend the last step, or add a note or a rest.
-		d := ms[i+1] - ms[i]
-		if d == 0 {
-			continue
-		}
-		if len(notes) > 0 && top == last {
-			notes[len(notes)-1].ms += d
-			continue
-		}
-		if top < 0 {
-			notes = append(notes, step{Rest, d})
-		} else {
-			notes = append(notes, step{sel[top].key, d})
-		}
-		last = top
 	}
-	return notes
+	return top
+}
+
+// ticksOf returns the start and end ticks of sel in order, each one once.
+func ticksOf(sel []span) []int64 {
+	var ticks []int64
+	for _, sp := range sel {
+		ticks = append(ticks, sp.onTick, sp.offTick)
+	}
+	slices.Sort(ticks)
+	return slices.Compact(ticks)
+}
+
+// randomSpans returns 1 to 60 notes on keys keys from C4 up. Each starts at
+// one of starts multiples of unit and is 1 to 8 units long.
+func randomSpans(rng *rand.Rand, keys int, starts, unit int64) []span {
+	sel := make([]span, 1+rng.IntN(60))
+	for i := range sel {
+		on := unit * rng.Int64N(starts)
+		sel[i] = span{key: 60 + rng.IntN(keys), onTick: on, offTick: on + unit*(1+rng.Int64N(8))}
+	}
+	return sel
 }
 
 func TestSkylineMatchesScan(t *testing.T) {
 	rng := rand.New(rand.NewPCG(3, 4))
 	for trial := range 2000 {
-		sel := make([]span, 1+rng.IntN(60))
-		for i := range sel {
-			on := 10 * rng.Int64N(50)
-			sel[i] = span{key: 60 + rng.IntN(5), onTick: on, offTick: on + 10*(1+rng.Int64N(8))}
-		}
-		var times []int64
-		for _, sp := range sel {
-			times = append(times, sp.onTick, sp.offTick)
-		}
-		slices.Sort(times)
-		times = slices.Compact(times)
+		// Step 1: Build notes and give 30 ticks 1 ms.
+		sel := randomSpans(rng, 5, 50, 10)
+		times := ticksOf(sel)
 		ms := make([]int, len(times))
 		for i, tick := range times {
 			ms[i] = int(tick / 30)
 		}
-		want := skylineByScan(sel, times, ms)
+		// Step 2: Extend the last step, or add one when the top changes.
+		var want []step
+		last := -1
+		for i, tick := range times[:len(times)-1] {
+			top, d := topByScan(sel, tick), ms[i+1]-ms[i]
+			if d == 0 {
+				continue
+			}
+			if len(want) == 0 || top != last {
+				key := Rest
+				if top >= 0 {
+					key = sel[top].key
+				}
+				want, last = append(want, step{midi: key}), top
+			}
+			want[len(want)-1].ms += d
+		}
+		// Step 3: Compare the steps of skyline.
 		if got := skyline(slices.Clone(sel), times, ms); !slices.Equal(got, want) {
 			t.Fatalf("trial %d: spans %v\ngot  %v\nwant %v", trial, sel, got, want)
 		}
@@ -339,93 +349,33 @@ func TestFromMIDIManyHeldNotesAreFast(t *testing.T) {
 	}
 }
 
-// heldKeysByDelete is the reference for [heldKeys]: its top deletes the
-// ended notes of the top key at each tick and scans back over the notes
-// with the last start. It needs sel sorted by start tick with a stable sort.
-type heldKeysByDelete struct {
-	any   [2]uint64
-	byKey [128][]int32
-}
-
-// add holds note j at key.
-func (h *heldKeysByDelete) add(key int, j int32) {
-	h.byKey[key] = append(h.byKey[key], j)
-	h.any[key>>6] |= 1 << (key & 63)
-}
-
-// top returns the index in sel of the highest note that sounds at tick
-// t, or -1 when no note sounds. At equal keys, the note that started
-// last wins; at equal starts, the note that is first in sel.
-func (h *heldKeysByDelete) top(sel []span, t int64) int {
-	for w := len(h.any) - 1; w >= 0; w-- {
-		for h.any[w] != 0 {
-			key := w<<6 + bits.Len64(h.any[w]) - 1
-			held := slices.DeleteFunc(h.byKey[key], func(j int32) bool { return sel[j].offTick <= t })
-			h.byKey[key] = held
-			if len(held) == 0 {
-				h.any[w] &^= 1 << (key & 63)
-				continue
-			}
-			lastStart := sel[held[len(held)-1]].onTick
-			i := len(held) - 1
-			for i > 0 && sel[held[i-1]].onTick == lastStart {
-				i--
-			}
-			return int(held[i])
-		}
-	}
-	return -1
-}
-
-// checkTopMatchesDelete checks at each start and end tick of sel that
-// [heldKeys.top] gives the same note as [heldKeysByDelete.top]. Each one
-// gets sel in the order that it needs.
-func checkTopMatchesDelete(t testing.TB, sel []span) {
+// checkHeldKeys checks at each start and end tick of sel that [heldKeys]
+// gives the same top note as [topByScan].
+func checkHeldKeys(t testing.TB, sel []span) {
 	t.Helper()
-	// Step 1: Tag each note with its index and sort two copies.
-	old := slices.Clone(sel)
-	for i := range old {
-		old[i].track = i
+	// Step 1: Sort by start tick, at equal starts from last to first.
+	order := make([]int, len(sel))
+	for j := range sel {
+		order[j] = j
 	}
-	cur := slices.Clone(old)
-	slices.SortStableFunc(old, func(a, b span) int { return cmp.Compare(a.onTick, b.onTick) })
-	slices.SortFunc(cur, func(a, b span) int { return cmp.Or(cmp.Compare(a.onTick, b.onTick), cmp.Compare(b.track, a.track)) })
-	var ticks []int64
-	for _, sp := range sel {
-		ticks = append(ticks, sp.onTick, sp.offTick)
-	}
-	slices.Sort(ticks)
+	slices.SortFunc(order, func(a, b int) int { return cmp.Or(cmp.Compare(sel[a].onTick, sel[b].onTick), b-a) })
 	// Step 2: At each tick, hold the notes that start and compare tops.
-	tag := func(s []span, j int) int {
-		if j < 0 {
-			return -1
-		}
-		return s[j].track
-	}
-	var oldHeld heldKeysByDelete
 	var held heldKeys
-	next := 0
-	for _, tick := range slices.Compact(ticks) {
-		for ; next < len(old) && old[next].onTick <= tick; next++ {
-			oldHeld.add(old[next].key, int32(next))
-			held.add(cur[next].key, int32(next))
+	for _, tick := range ticksOf(sel) {
+		for len(order) > 0 && sel[order[0]].onTick <= tick {
+			held.add(sel[order[0]].key, int32(order[0]))
+			order = order[1:]
 		}
-		got, want := tag(cur, held.top(cur, tick)), tag(old, oldHeld.top(old, tick))
-		if got != want {
+		if got, want := held.top(sel, tick), topByScan(sel, tick); got != want {
 			t.Fatalf("%d notes, tick %d: top is note %d, want note %d", len(sel), tick, got, want)
 		}
 	}
 }
 
-func TestHeldKeysTopMatchesDelete(t *testing.T) {
+func TestHeldKeysTopMatchesScan(t *testing.T) {
 	rng := rand.New(rand.NewPCG(5, 6))
 	for range 3000 {
-		sel := make([]span, 1+rng.IntN(60))
-		for i := range sel {
-			on := rng.Int64N(8)
-			sel[i] = span{key: 60 + rng.IntN(3), onTick: on, offTick: on + 1 + rng.Int64N(8)}
-		}
-		checkTopMatchesDelete(t, sel)
+		checkHeldKeys(t, randomSpans(rng, 3, 8, 1))
 	}
 }
 
@@ -454,7 +404,7 @@ func FuzzFromMIDI(f *testing.F) {
 		for _, o := range opts {
 			fromMIDI(t, b, o)
 			if err == nil {
-				checkTopMatchesDelete(t, slices.DeleteFunc(slices.Clone(s.spans), func(sp span) bool {
+				checkHeldKeys(t, slices.DeleteFunc(slices.Clone(s.spans), func(sp span) bool {
 					return o.Track >= 0 && sp.track != o.Track || o.Channel >= 0 && sp.ch != o.Channel || sp.offTick <= sp.onTick
 				}))
 			}
