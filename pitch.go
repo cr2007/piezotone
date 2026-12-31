@@ -145,7 +145,7 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 	}
 	// Step 8: Cut the frame pitches into notes and fix their starts.
 	minF := max(1, o.MinNoteMS/hopMS)
-	steps := segment(median(midiPerFrame, 5), minF)
+	steps := segment(median(midiPerFrame), minF)
 	starts.Wait()
 	steps = joinVibrato(steps, onsets)
 	steps = splitRepeats(steps, L, rate, minF)

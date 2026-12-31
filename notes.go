@@ -17,15 +17,19 @@ const (
 	vibratoMS    = 100  // a vibrato step is this long or shorter
 )
 
-// median returns, for each label, the median of the win labels around it.
+// around returns the values of v from index i-n to index i+n. It is
+// shorter at the ends of v.
+func around[T any](v []T, i, n int) []T { return v[max(0, i-n):min(len(v), i+n+1)] }
+
+// median returns, for each label, the median of the 5 labels around it.
 // The window is shorter at the ends.
-func median(labels []int, win int) []int {
+func median(labels []int) []int {
 	out := make([]int, len(labels))
-	buf := make([]int, 0, win)
+	var window []int
 	for i := range labels {
-		buf = append(buf[:0], labels[max(0, i-win/2):min(len(labels), i+win/2+1)]...)
-		slices.Sort(buf)
-		out[i] = buf[len(buf)/2]
+		window = append(window[:0], around(labels, i, 2)...)
+		slices.Sort(window)
+		out[i] = window[len(window)/2]
 	}
 	return out
 }
@@ -79,17 +83,10 @@ func onsetPeaks(L grid[float32]) (onsets, attacks []bool) {
 	// Step 2: Mark each flux top that is above the mean around it.
 	const maxFrames, meanFrames = 3, 10
 	for i := range f {
-		m, c, isLocalMax := 0.0, 0, true
-		for j := max(0, i-meanFrames); j <= min(n-1, i+meanFrames); j++ {
-			m += f[j]
-			c++
-			if j >= i-maxFrames && j <= i+maxFrames && f[j] > f[i] {
-				isLocalMax = false
-			}
-		}
-		mean := m / float64(c) / top
-		onsets[i] = isLocalMax && f[i]/top > mean+onsetRise
-		attacks[i] = isLocalMax && f[i]/top > mean+attackRise
+		isLocalMax := f[i] == slices.Max(around(f, i, maxFrames))
+		meanAround := mean(around(f, i, meanFrames)) / top
+		onsets[i] = isLocalMax && f[i]/top > meanAround+onsetRise
+		attacks[i] = isLocalMax && f[i]/top > meanAround+attackRise
 	}
 	return onsets, attacks
 }
@@ -294,7 +291,7 @@ func dropNoiseNotes(steps []step, rms []float64, L grid[float32]) []step {
 	// Step 2: Find the far notes that are quiet, or that can be noise.
 	const toFind = 1
 	flat := make([]float64, L.rows)
-	near := func(k int) []int { return pitched[max(0, k-2):min(len(pitched), k+3)] }
+	near := func(k int) []int { return around(pitched, k, 2) }
 	var drop, noisy []int
 	for k, i := range pitched {
 		var levels [4]float64
@@ -455,9 +452,7 @@ func holdNotes(steps []step, onsets []bool) []step {
 }
 
 // onsetNear reports whether an onset lies within 2 frames of frame i.
-func onsetNear(onsets []bool, i int) bool {
-	return slices.Contains(onsets[max(0, min(len(onsets), i-2)):max(0, min(len(onsets), i+3))], true)
-}
+func onsetNear(onsets []bool, i int) bool { return slices.Contains(around(onsets, i, 2), true) }
 
 // weightedMedian returns the index of w at half of the summed weights.
 func weightedMedian(w []int) int {
