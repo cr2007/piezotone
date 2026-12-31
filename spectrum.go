@@ -114,13 +114,13 @@ func shortLogSpec(samples []float32, n, rate int) grid[float32] {
 }
 
 // grid is a matrix of rows by cols values, stored row after row.
-type grid[T float32 | float64] struct {
+type grid[T uint8 | float32 | float64] struct {
 	v          []T
 	rows, cols int
 }
 
 // newGrid returns a grid of rows by cols zeros.
-func newGrid[T float32 | float64](rows, cols int) grid[T] {
+func newGrid[T uint8 | float32 | float64](rows, cols int) grid[T] {
 	return grid[T]{make([]T, rows*cols), rows, cols}
 }
 

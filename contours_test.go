@@ -61,13 +61,30 @@ func TestMaskSubharmonicsMasksOnlyContoursWithLittleOddSalience(t *testing.T) {
 				sal.row(i)[l.col], odd.row(i)[l.col] = l.sal, l.odd
 			}
 		}
-		mask := maskSubharmonics(sal, odd)
+		maskSubharmonics(sal, odd)
 		for i := range c.frames {
 			for _, l := range c.lines {
-				if isMasked(mask, i*c.nc+l.col) != l.masked {
+				if isMasked := sal.row(i)[l.col] == 0; isMasked != l.masked {
 					t.Fatalf("%s: frame %d, column %d masked: %t, want %t", c.name, i, l.col, !l.masked, l.masked)
 				}
 			}
+		}
+	}
+}
+
+func TestMaskSubharmonicsFindsEachOddShareBeforeItClearsACell(t *testing.T) {
+	sal, odd := newGrid[float64](30, 8), newGrid[float64](30, 8)
+	for i := range sal.rows {
+		copy(sal.row(i), []float64{0, 0, 0, 1, 1})
+		odd.row(i)[4] = 0.25
+		if higherSubharmonicSharesColumn4 := i < minContourFrames; higherSubharmonicSharesColumn4 {
+			sal.row(i)[5] = 1.2
+		}
+	}
+	maskSubharmonics(sal, odd)
+	for i, v := range sal.v {
+		if v != 0 {
+			t.Fatalf("frame %d, column %d: salience %g, want 0: the odd share of each contour is 0.25 or less", i/sal.cols, i%sal.cols, v)
 		}
 	}
 }
@@ -117,11 +134,11 @@ func TestTrackContours(t *testing.T) {
 	}
 }
 
-// maskSubharmonicsGrid is maskSubharmonics before the mask bitset: it
-// sets the cells of logSal to the floor. It is the reference.
-func maskSubharmonicsGrid(logSal, sal, odd grid[float64]) {
+// maskLogSalience is maskSubharmonics as it was on the grid of the log
+// salience, which it sets to the floor. It is the reference.
+func maskLogSalience(logSal, sal, odd grid[float64]) (masked int) {
 	floor := math.Log(1e-6)
-	for _, c := range trackContours(sal) {
+	for _, c := range trackContoursAoS(sal) {
 		if oddShare(sal, odd, c) >= maxSubOddShare {
 			continue
 		}
@@ -129,45 +146,46 @@ func maskSubharmonicsGrid(logSal, sal, odd grid[float64]) {
 			row := logSal.row(c.start + k)
 			for col := max(0, int(math.Floor(p))); col <= min(len(row)-1, int(math.Ceil(p))); col++ {
 				row[col] = floor
+				masked++
 			}
 		}
 	}
+	return masked
 }
 
-func TestLogSalienceRowGivesTheBitsOfTheMaskedLogSalienceGrid(t *testing.T) {
+func TestLogSalienceGivesTheBitsOfTheMaskedLogSalienceGrid(t *testing.T) {
 	t.Parallel()
 	r := rand.New(rand.NewPCG(3, 4))
-	floored := 0
-	for trial := range 300 {
+	masked := 0
+	for trial := range 600 {
 		frames, nc := 20+r.IntN(60), 1+r.IntN(72)
-		sal, odd, logSal := newGrid[float64](frames, nc), newGrid[float64](frames, nc), newGrid[float64](frames, nc)
+		sal, odd, want := newGrid[float64](frames, nc), newGrid[float64](frames, nc), newGrid[float64](frames, nc)
 		best := make([]float64, frames)
 		for i := range frames {
 			for c := range nc {
-				s := (math.Floor(r.Float64()*4) + r.Float64()) / 4
+				s := math.Floor(r.Float64()*4) / 4
+				if noPlateaus := trial%2 == 0; noPlateaus {
+					s += r.Float64() / 4
+				}
 				sal.row(i)[c], odd.row(i)[c] = s, s*r.Float64()*0.7
 				best[i] = max(best[i], s)
 			}
 			for c, s := range sal.row(i) {
-				logSal.row(i)[c] = math.Log(s/best[i] + 1e-6)
+				want.row(i)[c] = math.Log(s/best[i] + 1e-6)
 			}
 		}
-		maskSubharmonicsGrid(logSal, sal, odd)
-		mask := maskSubharmonics(sal, odd)
-		row := make([]float64, nc)
+		masked += maskLogSalience(want, sal, odd)
+		maskSubharmonics(sal, odd)
 		for i := range frames {
-			logSalienceRow(row, sal.row(i), best[i], mask, i*nc)
-			for c, want := range logSal.row(i) {
-				if math.Float64bits(row[c]) != math.Float64bits(want) {
-					t.Fatalf("trial %d, frame %d, column %d: log salience %v, want %v from the masked grid", trial, i, c, row[c], want)
-				}
-				if isMasked(mask, i*nc+c) {
-					floored++
+			logSalience(sal.row(i), best[i])
+			for c, w := range want.row(i) {
+				if got := sal.row(i)[c]; best[i] > 0 && math.Float64bits(got) != math.Float64bits(w) {
+					t.Fatalf("trial %d, frame %d, column %d: log salience %v, want %v from the masked grid", trial, i, c, got, w)
 				}
 			}
 		}
 	}
-	if floored == 0 {
+	if masked == 0 {
 		t.Fatal("no cell is masked: the test checks only the log")
 	}
 }
@@ -195,15 +213,12 @@ func TestTrackContoursGivesTheContoursOfTheArrayOfPeaks(t *testing.T) {
 }
 
 func TestExtendContourGivesBackTheWeakPeaksAtItsEnd(t *testing.T) {
-	f := framePeaks{
-		pitch: []float64{5, 5, 5, 5},
-		flags: []uint8{peakStrong | peakUsed, 0, peakStrong, 0},
-		first: []int{0, 1, 2, 3, 4},
-	}
-	got := extendContour(f, 0, 5, 1, nil)
-	want := []uint8{peakStrong | peakUsed, peakUsed, peakStrong | peakUsed, 0}
-	if len(got) != 2 || !slices.Equal(f.flags, want) {
-		t.Errorf("the contour got %d peaks and the flags are %v, want 2 and %v: another contour can need the last weak peak", len(got), f.flags, want)
+	sal := grid[float64]{[]float64{1, 1, 1, 1}, 4, 1}
+	flags := grid[uint8]{[]uint8{strongPeak | usedPeak, weakPeak, strongPeak, weakPeak}, 4, 1}
+	got := extendContour(sal, flags, 0, 0, 1, nil)
+	want := []uint8{strongPeak | usedPeak, weakPeak | usedPeak, strongPeak | usedPeak, weakPeak}
+	if len(got) != 2 || !slices.Equal(flags.v, want) {
+		t.Errorf("the contour got %d peaks and the flags are %v, want 2 and %v: another contour can need the last weak peak", len(got), flags.v, want)
 	}
 }
 

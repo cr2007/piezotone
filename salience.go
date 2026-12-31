@@ -97,6 +97,14 @@ func voicedRuns(voiced []bool) [][2]int {
 	return runs
 }
 
+// logSalience replaces each value s of the salience row with the log
+// salience log(s/best + 1e-6).
+func logSalience(row []float64, best float64) {
+	for c, s := range row {
+		row[c] = math.Log(s/best + 1e-6)
+	}
+}
+
 // viterbi returns the column of each of rows rows of nc values on the
 // path with the largest sum of values, less jumpCostPerSemitone per
 // column of change. values puts the values of row t into its row. It
