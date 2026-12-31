@@ -69,7 +69,8 @@ func segment(labels []int, minFrames int) []step {
 // onsetRise of the top flux. An attack is more than that mean by
 // attackRise. Each bin rises from the largest of the 3 bins around it in
 // the frame before, so a partial that moves by one bin is no onset
-// (SuperFlux, Bock and Widmer, DAFx 2013).
+// (SuperFlux, Bock and Widmer, DAFx 2013). With no flux in any frame, each
+// part of the top is 0/0, so no frame is an onset.
 func onsetPeaks(L grid[float32]) (onsets, attacks []bool) {
 	// Step 1: Sum the rise of each bin over 3 bins before.
 	n := L.rows
@@ -77,9 +78,6 @@ func onsetPeaks(L grid[float32]) (onsets, attacks []bool) {
 	eachFrame(n, func(i int) { f[i] = flux(L.row(i), L.row(max(0, i-1))) })
 	top := slices.Max(f)
 	onsets, attacks = make([]bool, n), make([]bool, n)
-	if top == 0 {
-		return onsets, attacks
-	}
 	// Step 2: Mark each flux top that is above the mean around it.
 	const maxFrames, meanFrames = 3, 10
 	for i := range f {
