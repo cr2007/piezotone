@@ -98,30 +98,30 @@ func trackContours(sal grid[float64]) []pitchContour {
 		sq += (sal.v[i] - mean) * (sal.v[i] - mean)
 	}
 	std := math.Sqrt(sq / float64(len(strong)))
-	strong = slices.DeleteFunc(strong, func(i int) bool {
-		isWeak := sal.v[i] < mean-peakSpread*std
-		if isWeak {
+	for _, i := range strong {
+		if sal.v[i] < mean-peakSpread*std {
 			flags.v[i] = weakPeak
 		}
-		return isWeak
-	})
+	}
 	slices.SortFunc(strong, func(a, b int) int {
 		return cmp.Or(cmp.Compare(sal.v[b], sal.v[a]), cmp.Compare(a, b))
 	})
 	// Step 3: Grow a contour from each unused strong peak, highest first.
 	var contours []pitchContour
-	var fwd, bwd []float64
+	var line []float64
 	for _, i := range strong {
-		if flags.v[i]&usedPeak != 0 {
+		if flags.v[i] != strongPeak {
 			continue
 		}
 		flags.v[i] |= usedPeak
 		t := i / sal.cols
 		pitch := peakPitch(sal.row(t), i%sal.cols)
-		fwd, bwd = extendContour(sal, flags, t, pitch, 1, fwd[:0]), extendContour(sal, flags, t, pitch, -1, bwd[:0])
-		if 1+len(fwd)+len(bwd) >= minContourFrames {
-			slices.Reverse(bwd)
-			contours = append(contours, pitchContour{t - len(bwd), slices.Concat(bwd, []float64{pitch}, fwd)})
+		line = extendContour(sal, flags, t, pitch, -1, line[:0])
+		start := t - len(line)
+		slices.Reverse(line)
+		line = extendContour(sal, flags, t, pitch, 1, append(line, pitch))
+		if len(line) >= minContourFrames {
+			contours = append(contours, pitchContour{start, slices.Clone(line)})
 		}
 	}
 	return contours
@@ -141,10 +141,8 @@ func extendContour(sal grid[float64], flags grid[uint8], i int, pitch float64, d
 		if p != nil {
 			gap = 0
 		} else {
-			if gap == contourGapFrames {
-				break
-			}
-			if p, at = nearestPeak(sal.row(t), flags.row(t), pitch, weakPeak); p == nil {
+			p, at = nearestPeak(sal.row(t), flags.row(t), pitch, weakPeak)
+			if p == nil || gap == contourGapFrames {
 				break
 			}
 			weak[gap] = p
