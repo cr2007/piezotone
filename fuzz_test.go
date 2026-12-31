@@ -12,43 +12,28 @@ import (
 
 // sampleBytes returns s as little-endian float32 bytes.
 func sampleBytes(s []float32) []byte {
-	b := make([]byte, 0, 4*len(s))
-	for _, v := range s {
-		b = binary.LittleEndian.AppendUint32(b, math.Float32bits(v))
-	}
+	b, _ := binary.Append(nil, binary.LittleEndian, s)
 	return b
 }
 
-// withSample sets s[i] to v and returns s.
-func withSample(s []float32, i int, v float64) []float32 {
-	s[i] = float32(v)
-	return s
-}
-
 func FuzzFromPCM(f *testing.F) {
-	type opts struct {
-		minHz, maxHz, voicing, silenceDB float64
-		minNoteMS                        int
-		drums                            bool
-	}
-	add := func(s []float32, rate int, o opts) {
-		f.Add(sampleBytes(s), rate, o.minHz, o.maxHz, o.voicing, o.silenceDB, o.minNoteMS, o.drums)
+	add := func(s []float32, rate int, o PCMOptions) {
+		f.Add(sampleBytes(s), rate, o.MinHz, o.MaxHz, o.Voicing, o.SilenceDB, o.MinNoteMS, o.Drums)
 	}
 	a4 := synth([]tone{{69, 300}}, 44100, false)
-	add(a4, 44100, opts{})
-	add(nil, 44100, opts{})
-	add(make([]float32, 100), math.MaxInt32, opts{})
-	add(make([]float32, 100), 50, opts{minHz: 5, maxHz: 20})
-	add(synth([]tone{{69 + 12*math.Log2(15000.0/440), 300}}, 44100, false), 44100, opts{maxHz: 20000})
-	add(synth([]tone{{Rest, 4}, {69, 300}}, 44100, true), 44100, opts{minNoteMS: 10, drums: true})
-	add(withSample(synth([]tone{{69, 300}}, 44100, false), 100, math.NaN()), 44100, opts{})
-	add(synth([]tone{{69 + 12*math.Log2(4000.0/440), 300}}, 44100, false), 44100, opts{maxHz: 200})
-	add(synth([]tone{{Rest, 200}, {69, 20}, {Rest, 200}}, 44100, false), 44100, opts{})
+	a4WithNaN := slices.Clone(a4)
+	a4WithNaN[100] = float32(math.NaN())
+	add(a4, 44100, PCMOptions{})
+	add(nil, 44100, PCMOptions{})
+	add(make([]float32, 100), math.MaxInt32, PCMOptions{})
+	add(make([]float32, 100), 50, PCMOptions{MinHz: 5, MaxHz: 20})
+	add(synth([]tone{{69 + 12*math.Log2(15000.0/440), 300}}, 44100, false), 44100, PCMOptions{MaxHz: 20000})
+	add(synth([]tone{{Rest, 4}, {69, 300}}, 44100, true), 44100, PCMOptions{MinNoteMS: 10, Drums: true})
+	add(a4WithNaN, 44100, PCMOptions{})
+	add(synth([]tone{{69 + 12*math.Log2(4000.0/440), 300}}, 44100, false), 44100, PCMOptions{MaxHz: 200})
+	add(synth([]tone{{Rest, 200}, {69, 20}, {Rest, 200}}, 44100, false), 44100, PCMOptions{})
 	f.Fuzz(func(t *testing.T, b []byte, rate int, minHz, maxHz, voicing, silenceDB float64, minNoteMS int, drums bool) {
-		s := make([]float32, len(b)/4)
-		for i := range s {
-			s[i] = math.Float32frombits(binary.LittleEndian.Uint32(b[4*i:]))
-		}
+		s := oldPCMSamples(b, waveFormatFloat, 4)
 		const maxFramesForAFastRun = 2000
 		if rate >= 100 && len(s)/(rate/100) > maxFramesForAFastRun {
 			return
