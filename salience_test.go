@@ -1,35 +1,28 @@
 package piezotone
 
 import (
+	"bytes"
 	"encoding/json"
 	"math"
 	"math/rand/v2"
 	"os"
 	"slices"
-	"strings"
 	"testing"
 )
 
 func TestHarmonicSalienceGivesNoNaNOnSpecialSpectra(t *testing.T) {
 	const n, rate, lo = 16, 16000, 40
-	pulses := func(at map[int]float32) []float32 {
-		x := make([]float32, n)
-		for i, v := range at {
-			x[i] = v
-		}
-		return x
-	}
 	for _, c := range []struct {
 		name      string
-		frame     []float32
+		frame     [n]float32
 		wantPitch bool
 	}{
-		{"impulse: a flat spectrum has no peak", pulses(map[int]float32{0: 1}), false},
-		{"a flat top of 3 bins is a peak", pulses(map[int]float32{0: 2, 4: 2, 6: 1}), true},
-		{"pulse train: a bin of 0 next to each peak", pulses(map[int]float32{0: 1, n / 2: 1}), true},
-		{"pulse train with peaks below the 1e-12 log floor", pulses(map[int]float32{0: 1e-13, n / 2: 1e-13}), true},
+		{"impulse: a flat spectrum has no peak", [n]float32{0: 1}, false},
+		{"a flat top of 3 bins is a peak", [n]float32{0: 2, 4: 2, 6: 1}, true},
+		{"pulse train: a bin of 0 next to each peak", [n]float32{0: 1, n / 2: 1}, true},
+		{"pulse train with peaks below the 1e-12 log floor", [n]float32{0: 1e-13, n / 2: 1e-13}, true},
 	} {
-		mag, top := newMagFFT(ones(n), ones(n/2)).run(c.frame, 0)
+		mag, top := newMagFFT(ones(n), ones(n/2)).run(c.frame[:], 0)
 		sal, odd := make([]float64, 128-lo), make([]float64, 128-lo)
 		best, contrast := harmonicSalience(mag, top, sal, odd, lo, rate)
 		if math.IsNaN(best) || math.IsNaN(contrast) || (best > 0) != c.wantPitch {
@@ -185,40 +178,24 @@ type leanViterbiVector struct {
 	Score, Optimal int
 }
 
-// readLeanViterbiVectors returns the vectors in testdata/lean-viterbi.jsonl.
-func readLeanViterbiVectors(t *testing.T) []leanViterbiVector {
-	t.Helper()
-	b, err := os.ReadFile("testdata/lean-viterbi.jsonl")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var vs []leanViterbiVector
-	for line := range strings.Lines(string(b)) {
-		var v leanViterbiVector
-		if err := json.Unmarshal([]byte(line), &v); err != nil {
-			t.Fatalf("%q: %v", line, err)
-		}
-		vs = append(vs, v)
-	}
-	return vs
-}
-
 // TestViterbiMatchesTheLeanModel replays the vectors of the Lean model of
 // viterbi (docs/adr/0007) on small grids. It checks the path and its exact
 // score in model units. On a grid with more than one best path, the path
 // checks the tie rule of the model.
 func TestViterbiMatchesTheLeanModel(t *testing.T) {
-	vs := readLeanViterbiVectors(t)
-	ties := 0
-	for _, v := range vs {
+	b, err := os.ReadFile("testdata/lean-viterbi.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	vectors, ties := 0, 0
+	for lines := json.NewDecoder(bytes.NewReader(b)); lines.More(); vectors++ {
+		var v leanViterbiVector
+		if err := lines.Decode(&v); err != nil {
+			t.Fatalf("vector %d: %v", vectors, err)
+		}
 		if v.Optimal > 1 {
 			ties++
 		}
-	}
-	if len(vs) < 940 || ties == 0 {
-		t.Fatalf("%d vectors, %d with a tie; want the full grid: run lean --run docs/lean/Piezotone.lean", len(vs), ties)
-	}
-	for _, v := range vs {
 		if math.Abs(v.Scale*float64(v.K)-jumpCostPerSemitone*float64(v.Unit)) > 1e-12 {
 			t.Fatalf("vector %+v: its units do not fit the jump cost %g of the code", v, jumpCostPerSemitone)
 		}
@@ -236,5 +213,8 @@ func TestViterbiMatchesTheLeanModel(t *testing.T) {
 		if !slices.Equal(got, v.Path) || score != v.Score {
 			t.Errorf("vector %+v: path %v with score %d; the Lean model gives %v with score %d", v, got, score, v.Path, v.Score)
 		}
+	}
+	if vectors < 940 || ties == 0 {
+		t.Fatalf("%d vectors, %d with a tie; want the full grid: run lean --run docs/lean/Piezotone.lean", vectors, ties)
 	}
 }
