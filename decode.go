@@ -285,8 +285,6 @@ func decodeOgg(b []byte) (s []float32, rate int, err error) {
 			return s, rate, nil
 		case err != nil:
 			return nil, 0, fmt.Errorf("piezotone: Ogg Vorbis: %w", err)
-		case n == 0:
-			return nil, 0, fmt.Errorf("piezotone: Ogg Vorbis: %w", io.ErrNoProgress)
 		}
 	}
 }

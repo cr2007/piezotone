@@ -62,7 +62,6 @@ Body(n, err) ==
                ELSE IF Len(s2) > ChCap(rate, ch) THEN Stop("tooManyChannels") /\ UNCHANGED <<panic, last>>
                ELSE IF err = "eof" THEN Stop("ok") /\ UNCHANGED <<panic, last>>
                ELSE IF err = "other" THEN Stop("libError") /\ UNCHANGED <<panic, last>>
-               ELSE IF n = 0 THEN Stop("noProgress") /\ UNCHANGED <<panic, last>>
                ELSE UNCHANGED <<pc, result, panic, last>>
 
 Read ==
