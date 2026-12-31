@@ -10,28 +10,18 @@ import (
 	"testing"
 )
 
-func slideMedianByInsertDelete(dst, src []float64, stride, count, half int) {
-	win := make([]float64, 0, 2*half+1)
-	insert := func(v float64) {
-		k, _ := slices.BinarySearch(win, v)
-		win = slices.Insert(win, k, v)
-	}
-	for j := range min(half, count) {
-		insert(src[j*stride])
-	}
+func slideMedianBySort(dst, src []float64, stride, count, half int) {
 	for i := range count {
-		if j := i + half; j < count {
-			insert(src[j*stride])
+		var win []float64
+		for j := max(0, i-half); j < min(count, i+half+1); j++ {
+			win = append(win, src[j*stride])
 		}
-		if j := i - half - 1; j >= 0 {
-			k, _ := slices.BinarySearch(win, src[j*stride])
-			win = slices.Delete(win, k, k+1)
-		}
+		slices.Sort(win)
 		dst[i*stride] = win[len(win)/2]
 	}
 }
 
-func TestSlideMedianMatchesInsertDelete(t *testing.T) {
+func TestSlideMedianMatchesASortPerWindow(t *testing.T) {
 	rng := rand.New(rand.NewPCG(5, 6))
 	for _, count := range []int{0, 1, 2, 7, 8, 9, 16, 17, 18, 300} {
 		for _, cols := range []int{1, 3} {
@@ -43,7 +33,7 @@ func TestSlideMedianMatchesInsertDelete(t *testing.T) {
 				got, want := make([]float64, len(src)), make([]float64, len(src))
 				slideMedian(src, cols, count, 8, func(i int, row []float64) { copy(got[i*cols:], row) })
 				for c := range min(cols, len(src)) {
-					slideMedianByInsertDelete(want[c:], src[c:], cols, count, 8)
+					slideMedianBySort(want[c:], src[c:], cols, count, 8)
 				}
 				if !slices.Equal(got, want) {
 					t.Fatalf("count %d, cols %d, levels %d: got %v, want %v", count, cols, levels, got, want)
@@ -59,38 +49,30 @@ type drumBlip struct {
 }
 
 func TestDrumOnsetsPicksPeaksAsLibrosa(t *testing.T) {
-	silent := func(int) float32 { return 0 }
-	flat := func(int) float32 { return 1 }
-	quietLowLoudHigh := func(bin int) float32 { return []float32{0.1, 2}[bin/40] }
+	flat := func(_, _ int) float32 { return 1 }
+	quietLowLoudHigh := func(_, bin int) float32 { return []float32{0.1, 2}[bin/40] }
+	clickThenLouderClick := func(frame, _ int) float32 { return map[int]float32{20: 0.1, 30: 1}[frame] }
 	for _, c := range []struct {
-		name   string
-		base   func(bin int) float32
-		blips  []drumBlip
-		clicks map[int]float32
-		want   []int
+		name  string
+		base  func(frame, bin int) float32
+		blips []drumBlip
+		want  []int
 	}{
-		{"a steady sound has no hit", flat, nil, nil, nil},
-		{"the mask is soft: a blip that both medians explain equally is a hit", flat, []drumBlip{{20, 40, 3}}, nil, []int{20}},
-		{"a hit in the first frames counts", flat, []drumBlip{{2, 40, 3}}, nil, []int{2}},
-		{"a frame below a bigger frame of the 30 ms before it is no hit (pre_max)", flat, []drumBlip{{20, 30, 6}, {22, 40, 5}, {25, 50, 4}}, nil, []int{20}},
-		{"the mean runs 100 ms after the frame (post_avg): a click 100 ms before a click 10 times as loud is no hit", silent, nil, map[int]float32{20: 0.1, 30: 1}, []int{30}},
-		{"a bigger hit 30 ms after a hit is no hit: librosa waits until n - previous_n > wait", flat, []drumBlip{{20, 40, 3}, {23, 60, 6}}, nil, []int{20}},
-		{"a bigger hit 40 ms after a hit counts", flat, []drumBlip{{20, 40, 3}, {24, 60, 6}}, nil, []int{20, 24}},
-		{"the mask uses the ratio of the two parts, not the level of the band", quietLowLoudHigh, []drumBlip{{20, 10, 6}, {25, 60, 2.6}}, nil, []int{20}},
+		{"a steady sound has no hit", flat, nil, nil},
+		{"the mask is soft: a blip that both medians explain equally is a hit", flat, []drumBlip{{20, 40, 3}}, []int{20}},
+		{"a hit in the first frames counts", flat, []drumBlip{{2, 40, 3}}, []int{2}},
+		{"a frame below a bigger frame of the 30 ms before it is no hit (pre_max)", flat, []drumBlip{{20, 30, 6}, {22, 40, 5}, {25, 50, 4}}, []int{20}},
+		{"the mean runs 100 ms after the frame (post_avg): a click 100 ms before a click 10 times as loud is no hit", clickThenLouderClick, nil, []int{30}},
+		{"a bigger hit 30 ms after a hit is no hit: librosa waits until n - previous_n > wait", flat, []drumBlip{{20, 40, 3}, {23, 60, 6}}, []int{20}},
+		{"a bigger hit 40 ms after a hit counts", flat, []drumBlip{{20, 40, 3}, {24, 60, 6}}, []int{20, 24}},
+		{"the mask uses the ratio of the two parts, not the level of the band", quietLowLoudHigh, []drumBlip{{20, 10, 6}, {25, 60, 2.6}}, []int{20}},
 	} {
 		L := newGrid[float32](60, 80)
-		for f := range L.rows {
-			for k := range L.cols {
-				L.row(f)[k] = c.base(k)
-			}
+		for i := range L.v {
+			L.v[i] = c.base(i/L.cols, i%L.cols)
 		}
 		for _, b := range c.blips {
 			L.row(b.frame)[b.bin] = b.level
-		}
-		for f, level := range c.clicks {
-			for k := range L.cols {
-				L.row(f)[k] = level
-			}
 		}
 		if got := trueAt(drumOnsets(L)); !slices.Equal(got, c.want) {
 			t.Errorf("%s: hits at frames %v, want %v", c.name, got, c.want)
@@ -99,21 +81,12 @@ func TestDrumOnsetsPicksPeaksAsLibrosa(t *testing.T) {
 }
 
 func TestAddDrumsTicksInRestsAndStrikesHeldNotes(t *testing.T) {
-	for _, c := range []struct {
-		name string
-		in   []step
-		pk   []bool
-		out  []step
-	}{
+	checkSteps(t, addDrums, []stepCase{
 		{"a hit on the first frame of a rest is a tick at its start", []step{{69, 100}, {Rest, 200}}, trueOnlyAt(30, 10), []step{{69, 100}, {TickMIDI, drumTickMS}, {Rest, 185}}},
-		{"a hit less than a tick before the end of a rest is no tick", []step{{Rest, 100}}, trueOnlyAt(10, 9), []step{{Rest, 100}}},
+		{"a hit less than a tick before the end of a rest is no tick", []step{{Rest, 100}}, trueOnlyAt(10, 9), unchanged},
 		{"the rest goes on after a tick", []step{{Rest, 200}}, trueOnlyAt(20, 5), []step{{Rest, 50}, {TickMIDI, drumTickMS}, {Rest, 135}}},
 		{"a hit within 25 ms of a strike does not strike again", []step{{69, 400}}, trueOnlyAt(40, 20, 21), []step{{69, 175}, {Rest, drumStrikeGapMS}, {69, 200}}},
-	} {
-		if got := addDrums(c.in, c.pk); !slices.Equal(got, c.out) {
-			t.Errorf("%s: got %v, want %v", c.name, got, c.out)
-		}
-	}
+	})
 }
 
 func TestExpm1IsMonotoneOnEveryShortLogValue(t *testing.T) {
@@ -143,31 +116,27 @@ func TestExpm1IsMonotoneOnEveryShortLogValue(t *testing.T) {
 
 func percussiveFluxByThreeExpm1(L grid[float32]) []float64 {
 	n, nb := L.rows, L.cols
-	src := make([]float64, n*nb)
+	src, harmonic, percussive := make([]float64, n*nb), make([]float64, n*nb), make([]float64, n*nb)
 	for i, v := range L.v {
 		src[i] = float64(v)
 	}
-	harmonic, percussive := make([]float64, n*nb), make([]float64, n*nb)
 	for k := range nb {
-		slideMedianByInsertDelete(harmonic[k:], src[k:], nb, n, 8)
+		slideMedianBySort(harmonic[k:], src[k:], nb, n, 8)
 	}
 	for f := range n {
-		slideMedianByInsertDelete(percussive[f*nb:], src[f*nb:], 1, nb, 8)
+		slideMedianBySort(percussive[f*nb:], src[f*nb:], 1, nb, 8)
 	}
-	env, cur, prev := make([]float64, n), make([]float64, nb), make([]float64, nb)
-	for f := range n {
-		for k := range nb {
-			h, p := math.Expm1(harmonic[f*nb+k]), math.Expm1(percussive[f*nb+k])
-			m := 0.0
-			if p+h > 0 {
-				m = p * p / (p*p + 9*h*h)
-			}
-			cur[k] = math.Log1p(math.Expm1(src[f*nb+k]) * m)
-			if f > 0 {
-				env[f] += math.Max(0, cur[k]-prev[k])
-			}
+	env, masked := make([]float64, n), make([]float64, n*nb)
+	for i, v := range src {
+		h, p := math.Expm1(harmonic[i]), math.Expm1(percussive[i])
+		m := 0.0
+		if p+h > 0 {
+			m = p * p / (p*p + 9*h*h)
 		}
-		cur, prev = prev, cur
+		masked[i] = math.Log1p(math.Expm1(v) * m)
+		if i >= nb {
+			env[i/nb] += math.Max(0, masked[i]-masked[i-nb])
+		}
 	}
 	return env
 }
@@ -185,11 +154,8 @@ func TestPercussiveFluxMatchesThreeExpm1PerCell(t *testing.T) {
 				want := percussiveFluxByThreeExpm1(L)
 				for _, procs := range []int{1, 3, 8} {
 					runtime.GOMAXPROCS(procs)
-					got := percussiveFlux(L)
-					for f := range want {
-						if math.Float64bits(got[f]) != math.Float64bits(want[f]) {
-							t.Fatalf("n %d, bins %d, levels %d, GOMAXPROCS %d, frame %d: flux %v, want %v", n, nb, levels, procs, f, got[f], want[f])
-						}
+					if got := percussiveFlux(L); !slices.EqualFunc(got, want, sameBits) {
+						t.Fatalf("n %d, bins %d, levels %d, GOMAXPROCS %d: flux %v, want %v", n, nb, levels, procs, got, want)
 					}
 				}
 			}
