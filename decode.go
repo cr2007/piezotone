@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"runtime"
 	"slices"
 	"sync/atomic"
@@ -228,7 +227,7 @@ func decodeFLAC(b []byte) (out []float32, rate int, err error) {
 	}
 	rate = int(st.Info.SampleRate)
 	// Step 2: Decode each frame and take the mean of its channels.
-	out = withRoomFor(int64(min(st.Info.NSamples, math.MaxInt64)), rate)
+	out = withRoomFor(int64(st.Info.NSamples), rate)
 	for {
 		f, err := st.ParseNext()
 		if err == io.EOF {
