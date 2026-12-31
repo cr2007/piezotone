@@ -79,15 +79,8 @@ func onsetPeaks(L grid[float32]) (onsets, attacks []bool) {
 	// Step 1: Sum the rise of each bin over 3 bins before.
 	n := L.rows
 	f := make([]float64, n)
-	top := 0.0
-	for i := 1; i < n; i++ {
-		cur, prev := L.row(i), L.row(i-1)
-		for j := range cur {
-			ref := max(prev[max(0, j-1)], prev[j], prev[min(len(prev)-1, j+1)])
-			f[i] += math.Max(0, float64(cur[j])-float64(ref))
-		}
-		top = math.Max(top, f[i])
-	}
+	eachFrame(n, func(i int) { f[i] = flux(L.row(i), L.row(max(0, i-1))) })
+	top := slices.Max(f)
 	onsets, attacks = make([]bool, n), make([]bool, n)
 	if top == 0 {
 		return onsets, attacks
@@ -108,6 +101,18 @@ func onsetPeaks(L grid[float32]) (onsets, attacks []bool) {
 		attacks[i] = isLocalMax && f[i]/top > mean+attackRise
 	}
 	return onsets, attacks
+}
+
+// flux returns the summed rise of each bin of the row cur over the largest
+// of the 3 bins around it in the row prev.
+func flux(cur, prev []float32) float64 {
+	sum, left, mid := 0.0, prev[0], prev[0]
+	for j, v := range cur {
+		right := prev[min(len(prev)-1, j+1)]
+		sum += max(0, float64(v)-float64(max(left, mid, right)))
+		left, mid = mid, right
+	}
+	return sum
 }
 
 // snapStarts moves the start of each pitched note back to the nearest
@@ -165,9 +170,9 @@ func splitRepeats(steps []step, L grid[float32], rate, minF int) []step {
 	rise := func(b [2]int, i int) float64 {
 		x, y := 0.0, 0.0
 		for j := b[0]; j <= b[1]; j++ {
-			x, y = math.Max(x, float64(L.v[i*L.cols+j])), math.Max(y, float64(L.v[(i-2)*L.cols+j]))
+			x, y = max(x, float64(L.v[i*L.cols+j])), max(y, float64(L.v[(i-2)*L.cols+j]))
 		}
-		return math.Max(0, x-y)
+		return max(0, x-y)
 	}
 	var out []step
 	f := 0
@@ -195,7 +200,7 @@ func splitRepeats(steps []step, L grid[float32], rate, minF int) []step {
 		pf := func(i int) float64 {
 			v := 0.0
 			for h := range n {
-				v += math.Max(0, rise(parts[h], i)-rise(mids[h], i))
+				v += max(0, rise(parts[h], i)-rise(mids[h], i))
 			}
 			return v
 		}
@@ -281,27 +286,29 @@ func iabs(x int) int { return max(x, -x) }
 func dropNoiseNotes(steps []step, rms []float64, L grid[float32]) []step {
 	// Step 1: Find the first frame and the level of each step.
 	first, level := make([]int, len(steps)), make([]float64, len(steps))
-	flatness := func(i int) float64 {
-		return flatnessDB(L, first[i], min(first[i]+steps[i].ms/hopMS, L.rows))
+	ofStep := func(i int, perFrame []float64) []float64 {
+		end := min(first[i]+steps[i].ms/hopMS, len(perFrame))
+		return perFrame[min(first[i], end):end]
 	}
 	var pitched []int
 	f := 0
 	for i, s := range steps {
-		end := min(f+s.ms/hopMS, len(rms))
-		first[i], level[i] = f, 20*math.Log10(mean(rms[min(f, end):end]))
+		first[i] = f
+		level[i] = 20 * math.Log10(mean(ofStep(i, rms)))
 		if s.midi != Rest {
 			pitched = append(pitched, i)
 		}
 		f += s.ms / hopMS
 	}
-	// Step 2: Find the far notes that are noise or quiet.
-	var drop []int
-	flat := make([]float64, len(pitched))
-	done := 0
+	// Step 2: Find the far notes that are quiet, or that can be noise.
+	const toFind = 1
+	flat := make([]float64, L.rows)
+	near := func(k int) []int { return pitched[max(0, k-2):min(len(pitched), k+3)] }
+	var drop, noisy []int
 	for k, i := range pitched {
-		var levels, around [4]float64
+		var levels [4]float64
 		n, far := 0, 0
-		for _, j := range pitched[max(0, k-2):min(len(pitched), k+3)] {
+		for _, j := range near(k) {
 			if j != i {
 				levels[n] = level[j]
 				n++
@@ -317,49 +324,54 @@ func dropNoiseNotes(steps []step, rms []float64, L grid[float32]) []step {
 			drop = append(drop, i)
 			continue
 		}
-		// Step 2.1: Find the flatness of each note near it once.
-		for p := max(done, k-2); p < min(len(pitched), k+3); p++ {
-			flat[p] = flatness(pitched[p])
+		noisy = append(noisy, k)
+		for _, j := range near(k) {
+			frames := ofStep(j, flat)
+			for t := range frames {
+				frames[t] = toFind
+			}
 		}
-		done = min(len(pitched), k+3)
-		n = 0
-		for p := max(0, k-2); p < done; p++ {
-			if p != k {
-				around[n] = flat[p]
+	}
+	// Step 3: Find the flatness of each frame of these notes once.
+	eachFrame(L.rows, func(t int) {
+		if flat[t] == toFind {
+			flat[t] = flatnessDB(L.row(t))
+		}
+	})
+	for _, k := range noisy {
+		var around [4]float64
+		n := 0
+		for _, j := range near(k) {
+			if j != pitched[k] {
+				around[n] = medianOf(ofStep(j, flat))
 				n++
 			}
 		}
-		if flat[k]-medianOf(around[:n]) >= noisierDB {
-			drop = append(drop, i)
+		if medianOf(ofStep(pitched[k], flat))-medianOf(around[:n]) >= noisierDB {
+			drop = append(drop, pitched[k])
 		}
 	}
-	// Step 3: Turn them into rests after the search.
+	// Step 4: Turn them into rests after the search.
 	for _, i := range drop {
 		steps[i].midi = Rest
 	}
 	return steps
 }
 
-// flatnessDB returns the median spectral flatness in dB of frames from to
-// end of the short log spectrum L: the geometric mean of the power over
-// its arithmetic mean, without the DC bin, and at least -60 dB, the value
-// of a pure tone (Johnston, IEEE JSAC 6(2), 1988). It is 0 dB for white
-// noise.
-func flatnessDB(L grid[float32], from, end int) float64 {
-	var db []float64
-	for i := from; i < end; i++ {
-		row := L.row(i)[1:]
-		var logSum, sum float64
-		for _, v := range row {
-			m := math.Expm1(float64(v))
-			p := m*m + 1e-12
-			logSum += math.Log(p)
-			sum += p
-		}
-		n := float64(len(row))
-		db = append(db, max(-60, 10*(logSum/n-math.Log(sum/n))/math.Ln10))
+// flatnessDB returns the spectral flatness in dB of a row of the short log
+// spectrum: the geometric mean of the power over its arithmetic mean,
+// without the DC bin, and at least -60 dB, the value of a pure tone
+// (Johnston, IEEE JSAC 6(2), 1988). It is 0 dB for white noise.
+func flatnessDB(row []float32) float64 {
+	var logSum, sum float64
+	for _, v := range row[1:] {
+		m := math.Expm1(float64(v))
+		p := m*m + 1e-12
+		logSum += math.Log(p)
+		sum += p
 	}
-	return medianOf(db)
+	n := float64(len(row) - 1)
+	return max(-60, 10*(logSum/n-math.Log(sum/n))/math.Ln10)
 }
 
 // mean returns the mean of v, or 0 for no values.

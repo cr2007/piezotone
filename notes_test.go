@@ -104,6 +104,25 @@ func TestOnsetPeaksAreFluxTopsAboveTheMean(t *testing.T) {
 	}
 }
 
+func TestFluxGivesTheBitsOfTheLoopWithAnIndexPerNeighbor(t *testing.T) {
+	rng := rand.New(rand.NewPCG(7, 8))
+	for trial := range 2000 {
+		cur, prev := make([]float32, 1+rng.IntN(40)), make([]float32, 40)
+		prev = prev[:len(cur)]
+		for j := range cur {
+			cur[j], prev[j] = 4*rng.Float32()*rng.Float32(), 4*rng.Float32()*rng.Float32()
+		}
+		want := 0.0
+		for j := range cur {
+			ref := max(prev[max(0, j-1)], prev[j], prev[min(len(prev)-1, j+1)])
+			want += math.Max(0, float64(cur[j])-float64(ref))
+		}
+		if got := flux(cur, prev); math.Float64bits(got) != math.Float64bits(want) {
+			t.Fatalf("trial %d: flux(%v, %v) = %v, want %v", trial, cur, prev, got, want)
+		}
+	}
+}
+
 func TestSnapStartsMovesAStartBackToAnAttack(t *testing.T) {
 	for _, c := range []struct {
 		name            string
@@ -298,28 +317,17 @@ func TestMedianOfTakesTheMeanOfTheMiddleTwo(t *testing.T) {
 }
 
 func TestFlatnessDB(t *testing.T) {
-	rows := [][]float32{
-		{0, 5, 0, 0},
-		{9, 1, 1, 1},
-		{0, float32(math.Log1p(1)), float32(math.Log1p(2)), float32(math.Log1p(2))},
-	}
-	L := newGrid[float32](len(rows), 4)
-	for i, r := range rows {
-		copy(L.row(i), r)
-	}
-	geoOverArith := 10 * math.Log10(math.Cbrt(1*4*4)/((1+4+4)/3.0))
 	for _, c := range []struct {
-		name      string
-		from, end int
-		want      float64
+		name string
+		row  []float32
+		want float64
 	}{
-		{"a pure tone is the floor of -60 dB", 0, 1, -60},
-		{"white noise is 0 dB, also with a loud DC bin", 1, 2, 0},
-		{"partials of power 1, 4 and 4 give 10 log10 of the geometric over the arithmetic mean", 2, 3, geoOverArith},
-		{"the median of 3 frames is the middle frame", 0, 3, geoOverArith},
+		{"a pure tone is the floor of -60 dB", []float32{0, 5, 0, 0}, -60},
+		{"white noise is 0 dB, also with a loud DC bin", []float32{9, 1, 1, 1}, 0},
+		{"partials of power 1, 4 and 4 give 10 log10 of the geometric over the arithmetic mean", []float32{0, float32(math.Log1p(1)), float32(math.Log1p(2)), float32(math.Log1p(2))}, 10 * math.Log10(math.Cbrt(1*4*4)/((1+4+4)/3.0))},
 	} {
-		if got := flatnessDB(L, c.from, c.end); math.Abs(got-c.want) > 1e-4 {
-			t.Errorf("%s: flatnessDB(frames %d to %d) = %g, want %g", c.name, c.from, c.end, got, c.want)
+		if got := flatnessDB(c.row); math.Abs(got-c.want) > 1e-4 {
+			t.Errorf("%s: flatnessDB(%v) = %g, want %g", c.name, c.row, got, c.want)
 		}
 	}
 }
@@ -514,13 +522,36 @@ func TestHoldNotesAllocatesOnlyTheOutput(t *testing.T) {
 	}
 }
 
+// oldFlatnessDB is the flatness of a note as dropNoiseNotes found it before
+// flatnessDB took one frame. It is the reference. It returns the median spectral flatness in dB of frames from to
+// end of the short log spectrum L: the geometric mean of the power over
+// its arithmetic mean, without the DC bin, and at least -60 dB, the value
+// of a pure tone (Johnston, IEEE JSAC 6(2), 1988). It is 0 dB for white
+// noise.
+func oldFlatnessDB(L grid[float32], from, end int) float64 {
+	var db []float64
+	for i := from; i < end; i++ {
+		row := L.row(i)[1:]
+		var logSum, sum float64
+		for _, v := range row {
+			m := math.Expm1(float64(v))
+			p := m*m + 1e-12
+			logSum += math.Log(p)
+			sum += p
+		}
+		n := float64(len(row))
+		db = append(db, max(-60, 10*(logSum/n-math.Log(sum/n))/math.Ln10))
+	}
+	return medianOf(db)
+}
+
 // oldDropNoiseNotes is dropNoiseNotes as it was before the per-note lists
 // moved to fixed arrays and before each flatness was computed once. It is
 // the reference for TestDropNoiseNotesMatchesTheOldCode.
 func oldDropNoiseNotes(steps []step, rms []float64, L grid[float32]) []step {
 	first, level := make([]int, len(steps)), make([]float64, len(steps))
 	flatness := func(i int) float64 {
-		return flatnessDB(L, first[i], min(first[i]+steps[i].ms/hopMS, L.rows))
+		return oldFlatnessDB(L, first[i], min(first[i]+steps[i].ms/hopMS, L.rows))
 	}
 	var pitched []int
 	f := 0
@@ -710,9 +741,9 @@ func TestSplitRepeatsAllocatesNoListPerNote(t *testing.T) {
 	}
 }
 
-func TestDropNoiseNotesFindsEachFlatnessOnce(t *testing.T) {
+func TestDropNoiseNotesAllocatesNoListPerNote(t *testing.T) {
 	const frames = 100
-	steps := make([]step, 64)
+	steps := make([]step, 256)
 	for k := range steps {
 		steps[k] = step{40 + 40*(k%2), frames * hopMS}
 	}
@@ -721,9 +752,8 @@ func TestDropNoiseNotesFindsEachFlatnessOnce(t *testing.T) {
 	for i := range rms {
 		rms[i], L.row(i)[1] = 1, 5
 	}
-	perFlatness := testing.AllocsPerRun(10, func() { flatnessDB(L, 0, frames) })
 	allocs := testing.AllocsPerRun(10, func() { dropNoiseNotes(slices.Clone(steps), rms, L) })
-	if want := perFlatness*64 + 16; perFlatness == 0 || allocs > want {
-		t.Errorf("dropNoiseNotes of 64 far notes made %v allocations, want at most %v: one flatness of %v allocations per note", allocs, want, perFlatness)
+	if allocs > 128 {
+		t.Errorf("dropNoiseNotes of %d far notes made %v allocations, want at most 128: half of one per note", len(steps), allocs)
 	}
 }
