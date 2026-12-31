@@ -288,3 +288,19 @@ func TestViterbiMatchesTheLeanModel(t *testing.T) {
 		}
 	}
 }
+
+func TestVoicedRunsAreTheFramesWithTheContrastOfVoicing(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		contrast []float64
+		want     [][2]int
+	}{
+		{"no frame has the contrast", []float64{0, 2.9}, nil},
+		{"a contrast of exactly voicing is voiced", []float64{0, 3, 0}, [][2]int{{1, 2}}},
+		{"runs at both ends", []float64{4, 5, 0, 2, 9}, [][2]int{{0, 2}, {4, 5}}},
+	} {
+		if got := voicedRuns(c.contrast, 3); !slices.Equal(got, c.want) {
+			t.Errorf("%s: runs %v, want %v", c.name, got, c.want)
+		}
+	}
+}

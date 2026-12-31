@@ -80,19 +80,19 @@ func harmonicSalience(spec magFFT, gain, frame, mag, sal, odd []float64, lo, rat
 }
 
 // voicedRuns returns the start and the end (exclusive) of each run of
-// true values in voiced.
-func voicedRuns(voiced []bool) [][2]int {
+// frames with a contrast of voicing or more.
+func voicedRuns(contrast []float64, voicing float64) [][2]int {
 	var runs [][2]int
-	for i := 0; i < len(voiced); i++ {
-		if !voiced[i] {
+	start := 0
+	for i, c := range contrast {
+		if c < voicing {
+			start = i + 1
 			continue
 		}
-		j := i
-		for j < len(voiced) && voiced[j] {
-			j++
+		if start == i {
+			runs = append(runs, [2]int{i, i})
 		}
-		runs = append(runs, [2]int{i, j})
-		i = j
+		runs[len(runs)-1][1] = i + 1
 	}
 	return runs
 }

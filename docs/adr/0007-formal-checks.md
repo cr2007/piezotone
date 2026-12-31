@@ -48,14 +48,14 @@ TLA+ found, by removing one library promise at a time and by reading the library
 
 Lean proves 75 theorems with no `sorry` (62 in the first model; 13 more for the linear-time Viterbi pass): the weighted median is in any interval that holds more than half of the time (so a few short notes cannot move a melody, issue #3); the octave fold ends in range for every integer when the range is 24 indexes wide or more; the 5 ms grid never drifts more than 2 ms from the true time; a long note splits into pieces of 1 to 1275 ms that add up; the Viterbi search finds the best path. The proof that the octave loops end also showed how long they run: one step per octave, so MIDI 2^38 took about 90 s in `Encode` (now one division, `octavesInto`; Lean proves that it gives the result of the loop for every integer).
 
-Two more specs check the speed and memory work. `Workers` models `inBlocks`: each frame is processed exactly once, every run ends, no two workers share a buffer, and the voiced count and the best contrast do not depend on the order of the workers (with the mutex removed, TLC finds a lost update). `Stream` models the FromPCM stages over a stream of frames: the spectra can stream, but the silence floor, the onset peaks and the drum peaks use the largest value of the whole input, and the Viterbi search, the repeat split and fixSpikes need a whole voiced run, note or rest. So FromPCM keeps its frame grids; see ADR 0003.
+Two more specs check the speed and memory work. `Workers` models `inBlocks`: each frame is processed exactly once, every run ends, and no two workers share a buffer. Each worker writes only the results of its own frames, so they do not depend on the order of the workers. `Stream` models the FromPCM stages over a stream of frames: the spectra can stream, but the silence floor, the onset peaks and the drum peaks use the largest value of the whole input, and the Viterbi search, the repeat split and fixSpikes need a whole voiced run, note or rest. So FromPCM keeps its frame grids; see ADR 0003.
 
 The ties to the code (2026-12-26) found no difference between the models and the Go code:
 
 - The Lean vectors (1,131 for `Fit`, 494 for `Encode`, 940 for `viterbi`) give the Go output, also on 386. 380 of the `viterbi` grids have more than one best path, and the float64 Go code breaks each tie as the integer model does. The 258 grids in units of the jump cost catch a change of the tie rule in the forward pass or in the last compare, which no other test catches.
 - The CLI graph has 124 states and 53 paths. The Go test runs 46 of them. The others need one of 3 steps that the test cannot take, and the test names them: no step and no warning from `Fit` (`Fit` drops a pitched note only with a warning), an error from `midi.Write` (it fails only past 74.5 h), and a write that fails after some bytes (a full disk).
 - TLC rejects each of the 9 past bugs put back. The bug of the 30 min limit needed a new invariant, `SamplesBounded`: the old invariants compare with `Cap(rate)`, so they also hold for the old `Cap`.
-- States that TLC finds: CLI 124, DecodeFLAC 1,608, DecodeMP3 5,254, DecodeOgg 98, Stream 64,042, Workers 24,123.
+- States that TLC finds: CLI 124, DecodeFLAC 1,608, DecodeMP3 5,254, DecodeOgg 98, Stream 64,042, Workers 4,908 (2026-12-31, without the shared counts).
 
 ## Consequences
 

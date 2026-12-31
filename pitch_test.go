@@ -362,11 +362,13 @@ func TestFromPCMFindsARingtoneOverAChord(t *testing.T) {
 
 func TestFromPCMTakesANonFiniteSampleAsZero(t *testing.T) {
 	for _, bad := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
-		s := synth([]tone{{69, 1000}}, 44100, false)
-		s[100] = float32(bad)
-		notes, err := FromPCM(s, 44100, PCMOptions{})
-		if err != nil || pitched(notes) != 1 || notes[0].MIDI != 69 {
-			t.Errorf("sample %v: %s, %v", bad, short(notes), err)
+		for _, at := range []int{0, 100, 44099} {
+			s := synth([]tone{{69, 1000}}, 44100, false)
+			s[at] = float32(bad)
+			notes, err := FromPCM(s, 44100, PCMOptions{})
+			if err != nil || pitched(notes) != 1 || notes[0].MIDI != 69 {
+				t.Errorf("sample %d is %v: %s, %v", at, bad, short(notes), err)
+			}
 		}
 	}
 }

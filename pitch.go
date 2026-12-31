@@ -81,8 +81,14 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 	n := int((int64(len(samples))*1000 + int64(rate)*hopMS - 1) / (int64(rate) * hopMS))
 
 	// Step 3: Set each sample that is NaN or infinite to 0.
-	notFinite := func(v float32) bool { return math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) }
-	if slices.ContainsFunc(samples, notFinite) {
+	notFinite := func(v float32) bool { return v-v != 0 }
+	var foundBad atomic.Bool
+	eachFrame(n, func(i int) {
+		if slices.ContainsFunc(samples[frameSample(i, rate):min(len(samples), frameSample(i+1, rate))], notFinite) {
+			foundBad.Store(true)
+		}
+	})
+	if foundBad.Load() {
 		samples = slices.Clone(samples)
 		for i, v := range samples {
 			if notFinite(v) {
@@ -96,74 +102,68 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 	peak := slices.Max(rms)
 	floor := peak * math.Pow(10, o.SilenceDB/20)
 
-	// Step 5: Find the salience of each frame in parallel blocks.
+	// Step 5: Find the salience of each loud frame in parallel blocks.
 	nc := hi - lo + 1
 	win := hann(size)
-	noNotes := &NoNotesError{Seconds: float64(len(samples)) / float64(rate), Frames: n, Voicing: o.Voicing}
-	sal, odd, frameBest := newGrid[float64](n, nc), newGrid[float64](n, nc), make([]float64, n)
-	voiced := make([]bool, n)
-	var mu sync.Mutex
+	sal, odd := newGrid[float64](n, nc), newGrid[float64](n, nc)
+	best, contrast := make([]float64, n), make([]float64, n)
 	plan, gain := newMagFFT(size), equalLoudness(size, rate)
 	inBlocks(n, func() func(from, to int) {
 		spec := plan.withBuffer()
 		frame := make([]float64, size)
 		mag := make([]float64, size/2)
 		return func(from, to int) {
-			framesVoiced, bestContrast := 0, 0.0
 			for i := from; i < to; i++ {
-				// Step 5.1: Find the salience of each semitone in a loud frame.
 				silent := rms[i] <= floor || peak == 0
 				if silent {
 					continue
 				}
 				windowed(frame, samples, frameSample(i, rate)-size/2, win)
-				best, contrast := harmonicSalience(spec, gain, frame, mag, sal.row(i), odd.row(i), lo, rate)
-				noPartialInRange := best == 0
-				if noPartialInRange {
-					continue
-				}
-				// Step 5.2: Keep the best salience of a voiced frame.
-				bestContrast = max(bestContrast, contrast)
-				if contrast < o.Voicing {
-					continue
-				}
-				framesVoiced++
-				voiced[i], frameBest[i] = true, best
+				best[i], contrast[i] = harmonicSalience(spec, gain, frame, mag, sal.row(i), odd.row(i), lo, rate)
 			}
-			// Step 5.3: Add the counts of the block to the error.
-			mu.Lock()
-			noNotes.Voiced += framesVoiced
-			noNotes.BestContrast = max(noNotes.BestContrast, bestContrast)
-			mu.Unlock()
 		}
 	})
 
-	// Step 6: Mask subharmonics, then find the best path per voiced run.
+	// Step 6: Find the note starts while the path search runs.
+	var L grid[float32]
+	var onsets, attacks []bool
+	var starts sync.WaitGroup
+	starts.Go(func() {
+		L = shortLogSpec(samples, n, rate)
+		onsets, attacks = onsetPeaks(L)
+	})
+
+	// Step 7: Mask subharmonics, then find the best path per voiced run.
 	maskSubharmonics(sal, odd)
 	eachFrame(n, func(i int) {
-		if voiced[i] {
-			logSalience(sal.row(i), frameBest[i])
+		if contrast[i] >= o.Voicing {
+			logSalience(sal.row(i), best[i])
 		}
 	})
 	midiPerFrame := slices.Repeat([]int{Rest}, n)
-	for _, run := range voicedRuns(voiced) {
+	for _, run := range voicedRuns(contrast, o.Voicing) {
 		for k, c := range viterbi(grid[float64]{sal.v[run[0]*nc : run[1]*nc], run[1] - run[0], nc}) {
 			midiPerFrame[run[0]+k] = lo + c
 		}
 	}
-	// Step 7: Cut the frame pitches into notes and fix their starts.
+	// Step 8: Cut the frame pitches into notes and fix their starts.
 	minF := max(1, o.MinNoteMS/hopMS)
 	steps := segment(median(midiPerFrame, 5), minF)
-	L := shortLogSpec(samples, n, rate)
-	onsets, attacks := onsetPeaks(L)
+	starts.Wait()
 	steps = joinVibrato(steps, onsets)
 	steps = splitRepeats(steps, L, rate, minF)
 	steps = absorbScoops(steps)
 	steps = snapStarts(steps, onsets, attacks, minF)
 	steps = fixSpikes(steps)
 	steps = dropNoiseNotes(steps, rms, L)
-	// Step 8: With no pitched note, give the loudness in the error.
+	// Step 9: With no pitched note, give the loudness in the error.
 	if !slices.ContainsFunc(steps, func(s step) bool { return s.midi != Rest }) {
+		noNotes := &NoNotesError{Seconds: float64(len(samples)) / float64(rate), Frames: n, Voicing: o.Voicing, BestContrast: slices.Max(contrast)}
+		for _, c := range contrast {
+			if c >= o.Voicing {
+				noNotes.Voiced++
+			}
+		}
 		var energy, peakSample float64
 		for _, v := range samples {
 			energy += float64(v) * float64(v)
@@ -173,7 +173,7 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 		noNotes.PeakDB = 20 * math.Log10(peakSample)
 		return nil, noNotes
 	}
-	// Step 9: Strike notes again and add ticks on drum hits.
+	// Step 10: Strike notes again and add ticks on drum hits.
 	if o.Drums {
 		steps = addDrums(steps, drumOnsets(L))
 	}
@@ -240,13 +240,13 @@ func eachFrame(n int, f func(i int)) {
 // centered on the frame start. A sample outside the audio counts as 0.
 func frameRMS(samples []float32, n, rate, width int) []float64 {
 	rms := make([]float64, n)
-	for i := range rms {
+	eachFrame(n, func(i int) {
 		c := frameSample(i, rate)
 		e := 0.0
 		for _, v := range samples[max(0, c-width/2):min(len(samples), c+width/2)] {
 			e += float64(v) * float64(v)
 		}
 		rms[i] = math.Sqrt(e / float64(width))
-	}
+	})
 	return rms
 }
