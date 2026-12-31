@@ -132,16 +132,12 @@ func (l length) ns(whole float64) float64 {
 // "piezotone". A name past [maxNameBytes] loses the letter that does not fit.
 func headerName(s string) (string, []string) {
 	// Step 1: Drop colons and control characters.
-	out := make([]byte, 0, len(s))
-	for len(s) > 0 {
-		r, n := utf8.DecodeRuneInString(s)
-		if r != ':' && !unicode.IsControl(r) {
-			out = append(out, s[:n]...)
-			if last, m := utf8.DecodeLastRune(out); unicode.IsControl(last) {
-				out = out[:len(out)-m]
-			}
+	var out []byte
+	for i := range len(s) {
+		out = append(out, s[i])
+		if last, n := utf8.DecodeLastRune(out); last == ':' || unicode.IsControl(last) {
+			out = out[:len(out)-n]
 		}
-		s = s[n:]
 	}
 	// Step 2: Use the default name, or cut before a split letter.
 	name := string(out)
