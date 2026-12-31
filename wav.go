@@ -28,8 +28,7 @@ func ReadWAV(r io.Reader) ([]float32, int, error) {
 	if _, err := io.ReadFull(r, hdr[:]); err != nil || string(hdr[:4]) != "RIFF" || string(hdr[8:]) != "WAVE" {
 		return nil, 0, errors.New("piezotone: not a RIFF WAVE file")
 	}
-	const sizeFieldEnd = 8
-	pos, riffEnd := int64(len(hdr)), sizeFieldEnd+int64(binary.LittleEndian.Uint32(hdr[4:]))
+	riffLeft := int64(binary.LittleEndian.Uint32(hdr[4:])) - int64(len("WAVE"))
 	// Step 2: Read the chunks up to the data chunk.
 	var format, channels, bits, rate int
 	for {
@@ -38,14 +37,15 @@ func ReadWAV(r io.Reader) ([]float32, int, error) {
 			return nil, 0, errors.New("piezotone: WAV file has no data chunk")
 		}
 		size := int64(binary.LittleEndian.Uint32(ch[4:]))
-		pos += int64(len(ch))
+		padded := size + size%2
+		riffLeft -= int64(len(ch)) + padded
 		switch string(ch[:4]) {
 		case "fmt ":
 			// Step 2.1: Read the format, channels, rate and bits.
 			if size < 16 || size > 1024 {
 				return nil, 0, fmt.Errorf("piezotone: WAV fmt chunk has a bad size %d", size)
 			}
-			b := make([]byte, size+size%2)
+			b := make([]byte, padded)
 			if _, err := io.ReadFull(r, b); err != nil {
 				return nil, 0, fmt.Errorf("piezotone: WAV fmt chunk: %w", err)
 			}
@@ -64,7 +64,7 @@ func ReadWAV(r io.Reader) ([]float32, int, error) {
 			if err := wavFormatError(format, bits); err != nil {
 				return nil, 0, err
 			}
-			if sizesNotWritten := size == 0 && riffEnd <= pos; sizesNotWritten {
+			if sizesNotWritten := size == 0 && riffLeft <= 0; sizesNotWritten {
 				size = math.MaxInt64
 			}
 			frame := int64(channels * bits / 8)
@@ -83,11 +83,10 @@ func ReadWAV(r io.Reader) ([]float32, int, error) {
 			return s, rate, nil
 		default:
 			// Step 2.3: Skip the chunk and its pad byte.
-			if _, err := io.CopyN(io.Discard, r, size+size%2); err != nil {
+			if _, err := io.CopyN(io.Discard, r, padded); err != nil {
 				return nil, 0, errors.New("piezotone: WAV file has no data chunk")
 			}
 		}
-		pos += size + size%2
 	}
 }
 
