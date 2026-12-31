@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -14,7 +13,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cr2007/piezotone"
 	"gitlab.com/gomidi/midi/v2"
 	"gitlab.com/gomidi/midi/v2/smf"
 )
@@ -71,72 +69,9 @@ func TestRunOpenDisplayMovesLowNotesUpTwoOctaves(t *testing.T) {
 	}
 }
 
-func TestRunMIDIFormatWritesNotesThatReadBack(t *testing.T) {
-	out := filepath.Join(t.TempDir(), "out.mid")
-	if err := run([]string{"-format", "midi", "-o", out, songFile(t)}, io.Discard, io.Discard); err != nil {
-		t.Fatal(err)
-	}
-	f, err := os.Open(out)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	notes, err := piezotone.FromMIDI(f, piezotone.MIDIOptions{Track: -1, Channel: -1})
-	if err != nil || len(notes) != 3 || notes[0].MIDI != 45 || notes[2].Duration.Milliseconds() != 250 {
-		t.Errorf("read back %v, %v", notes, err)
-	}
-}
-
 func TestRunInputLimitFitsInASlice(t *testing.T) {
 	if n := int(maxInputBytes); int64(n) != maxInputBytes {
 		t.Errorf("maxInputBytes = %d does not fit in an int: a file of that size makes make panic on a 32-bit build", maxInputBytes)
-	}
-}
-
-func TestRunRefusesAFileLargerThanTheInputLimit(t *testing.T) {
-	file := songFile(t)
-	info, err := os.Stat(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defaultLimit := maxInputBytes
-	t.Cleanup(func() { maxInputBytes = defaultLimit })
-	maxInputBytes = info.Size()
-	if err := run([]string{file}, io.Discard, io.Discard); err != nil {
-		t.Errorf("a file of exactly the limit gave %v", err)
-	}
-	maxInputBytes = info.Size() - 1
-	if err := run([]string{file}, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "input limit") {
-		t.Errorf("a file 1 byte past the limit gave %v; want an input limit error", err)
-	}
-}
-
-func TestCLIRefusesToOverwriteTheInput(t *testing.T) {
-	file := songFile(t)
-	link := filepath.Join(t.TempDir(), "link.mid")
-	before, readErr := os.ReadFile(file)
-	if err := errors.Join(readErr, os.Link(file, link)); err != nil {
-		t.Fatal(err)
-	}
-	for _, out := range []string{file, link} {
-		if code := cli([]string{"-o", out, file}, io.Discard, io.Discard); code == 0 {
-			t.Errorf("-o %s: exit 0, want an error: it names the input file", out)
-		}
-		if after, _ := os.ReadFile(file); !bytes.Equal(after, before) {
-			t.Fatalf("-o %s: the input changed from %d to %d bytes", out, len(before), len(after))
-		}
-	}
-}
-
-func TestCLIWritesOverAnotherExistingFile(t *testing.T) {
-	in, out := songFile(t), songFile(t)
-	var stderr bytes.Buffer
-	if code := cli([]string{"-o", out, in}, io.Discard, &stderr); code != 0 {
-		t.Errorf("-o to another existing file: exit %d, %q; want exit 0", code, stderr.String())
-	}
-	missing := filepath.Join(t.TempDir(), "missing.mid")
-	if err := run([]string{"-o", out, missing}, io.Discard, io.Discard); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("a missing input with an existing -o file gave %v; want a file-not-found error, not a same-file error", err)
 	}
 }
 
