@@ -83,16 +83,15 @@ func harmonicSalience(spec magFFT, gain, frame, mag, sal, odd []float64, lo, rat
 // frames with a contrast of voicing or more.
 func voicedRuns(contrast []float64, voicing float64) [][2]int {
 	var runs [][2]int
-	start := 0
-	for i, c := range contrast {
-		if c < voicing {
-			start = i + 1
-			continue
+	for i := 0; i < len(contrast); i++ {
+		j := i
+		for j < len(contrast) && contrast[j] >= voicing {
+			j++
 		}
-		if start == i {
-			runs = append(runs, [2]int{i, i})
+		if j > i {
+			runs = append(runs, [2]int{i, j})
+			i = j
 		}
-		runs[len(runs)-1][1] = i + 1
 	}
 	return runs
 }
