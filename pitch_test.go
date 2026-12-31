@@ -29,10 +29,11 @@ func synth(tones []tone, rate int, square bool) []float32 {
 	var out []float32
 	phase := 0.0
 	for _, n := range tones {
+		phaseStep := 2 * math.Pi * 440 * math.Pow(2, (n.midi-69)/12) / float64(rate)
 		for range int(int64(n.ms) * int64(rate) / 1000) {
 			v := 0.0
 			if n.midi != Rest {
-				phase += 2 * math.Pi * 440 * math.Pow(2, (n.midi-69)/12) / float64(rate)
+				phase += phaseStep
 				v = 0.5 * math.Sin(phase)
 				if square {
 					v = 0.5 * math.Copysign(1, v)
