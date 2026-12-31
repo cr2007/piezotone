@@ -26,11 +26,7 @@ func TestOddShareMarksTheOctaveBelowATone(t *testing.T) {
 		harmonicSalience(mag, top, sal.row(i), odd.row(i), lo, rate)
 	}
 	line := func(midi int) pitchContour {
-		c := pitchContour{pitch: make([]float64, frames)}
-		for i := range c.pitch {
-			c.pitch[i] = float64(midi - lo)
-		}
-		return c
+		return pitchContour{pitch: slices.Repeat([]float64{float64(midi - lo)}, frames)}
 	}
 	if s := oddShare(sal, odd, line(tone)); s < 0.5 {
 		t.Errorf("the tone itself: odd share %.2f, want 0.5 or more", s)
@@ -119,30 +115,12 @@ func TestTrackContours(t *testing.T) {
 	}
 }
 
-// maskLogSalience is maskSubharmonics as it was on the grid of the log
-// salience, which it sets to the floor. It is the reference.
-func maskLogSalience(logSal, sal, odd grid[float64]) (masked int) {
-	floor := math.Log(1e-6)
-	for _, c := range trackContoursAoS(sal) {
-		if oddShare(sal, odd, c) >= maxSubOddShare {
-			continue
-		}
-		for k, p := range c.pitch {
-			row := logSal.row(c.start + k)
-			for col := max(0, int(math.Floor(p))); col <= min(len(row)-1, int(math.Ceil(p))); col++ {
-				row[col] = floor
-				masked++
-			}
-		}
-	}
-	return masked
-}
-
 func TestLogSalienceGivesTheBitsOfTheMaskedLogSalienceGrid(t *testing.T) {
 	t.Parallel()
 	r := rand.New(rand.NewPCG(3, 4))
 	masked := 0
 	for trial := range 600 {
+		// Step 1: Make the salience and its log.
 		frames, nc := 20+r.IntN(60), 1+r.IntN(72)
 		sal, odd, want := newGrid[float64](frames, nc), newGrid[float64](frames, nc), newGrid[float64](frames, nc)
 		best := make([]float64, frames)
@@ -153,20 +131,29 @@ func TestLogSalienceGivesTheBitsOfTheMaskedLogSalienceGrid(t *testing.T) {
 					s += r.Float64() / 4
 				}
 				sal.row(i)[c], odd.row(i)[c] = s, s*r.Float64()*0.7
-				best[i] = max(best[i], s)
 			}
+			best[i] = slices.Max(sal.row(i))
 			for c, s := range sal.row(i) {
 				want.row(i)[c] = math.Log(s/best[i] + 1e-6)
 			}
 		}
-		masked += maskLogSalience(want, sal, odd)
+		// Step 2: Set the log to its floor on each subharmonic.
+		for _, c := range trackContoursAoS(sal) {
+			if oddShare(sal, odd, c) >= maxSubOddShare {
+				continue
+			}
+			for k, p := range c.pitch {
+				row := want.row(c.start + k)
+				row[int(math.Floor(p))], row[int(math.Ceil(p))] = math.Log(1e-6), math.Log(1e-6)
+				masked++
+			}
+		}
+		// Step 3: Compare the log of the masked salience.
 		maskSubharmonics(sal, odd)
 		for i := range frames {
 			logSalience(sal.row(i), best[i])
-			for c, w := range want.row(i) {
-				if got := sal.row(i)[c]; best[i] > 0 && math.Float64bits(got) != math.Float64bits(w) {
-					t.Fatalf("trial %d, frame %d, column %d: log salience %v, want %v from the masked grid", trial, i, c, got, w)
-				}
+			if best[i] > 0 && !slices.EqualFunc(sal.row(i), want.row(i), sameBits) {
+				t.Fatalf("trial %d, frame %d: log salience %v, want %v from the masked grid", trial, i, sal.row(i), want.row(i))
 			}
 		}
 	}
@@ -208,145 +195,95 @@ func TestExtendContourGivesBackTheWeakPeaksAtItsEnd(t *testing.T) {
 }
 
 // salPeakAoS is a local maximum of the salience of one frame, in
-// trackContoursAoS: trackContours before the structure of arrays, kept
-// as the reference.
+// trackContoursAoS.
 type salPeakAoS struct {
+	frame        int
 	pitch        float64 // semitones from the lowest pitch, with a fraction
 	sal          float64
 	strong, used bool
 }
 
-// framePeaksAoS holds the salience peaks of all frames in one slice. The
-// peaks of frame i are peaks[first[i]:first[i+1]].
-type framePeaksAoS struct {
-	peaks []salPeakAoS
-	first []int
-}
-
-// frame returns the peaks of frame i.
-func (f framePeaksAoS) frame(i int) []salPeakAoS { return f.peaks[f.first[i]:f.first[i+1]] }
-
-// trackContoursAoS returns the pitch contours of the salience grid sal. Each
-// contour starts at the strongest unused peak and grows in both directions.
+// trackContoursAoS returns the pitch contours of the salience grid sal, as
+// trackContours did when it kept a list of peaks per frame. It is the
+// reference.
 func trackContoursAoS(sal grid[float64]) []pitchContour {
 	// Step 1: Find the peaks of each frame and mark the strong ones.
-	f := framePeaksAoS{first: make([]int, sal.rows+1)}
-	sum, strong := 0.0, 0
-	for i := range sal.rows {
-		row := sal.row(i)
-		for c, v := range row {
-			l, r := 0.0, 0.0
-			if c > 0 {
-				l = row[c-1]
-			}
-			if c+1 < len(row) {
-				r = row[c+1]
-			}
+	peaks := make([][]*salPeakAoS, sal.rows)
+	var strong []*salPeakAoS
+	sum, sq := 0.0, 0.0
+	for i := range peaks {
+		row, top := slices.Concat([]float64{0}, sal.row(i), []float64{0}), 0.0
+		for c := range sal.cols {
+			l, v, r := row[c], row[c+1], row[c+2]
 			if v > l && v >= r {
 				off, _ := parabolicPeak(l, v, r)
-				f.peaks = append(f.peaks, salPeakAoS{pitch: float64(c) + off, sal: v})
+				peaks[i] = append(peaks[i], &salPeakAoS{frame: i, pitch: float64(c) + off, sal: v})
+				top = max(top, v)
 			}
 		}
-		f.first[i+1] = len(f.peaks)
-		top := 0.0
-		for _, p := range f.frame(i) {
-			top = max(top, p.sal)
-		}
-		for j := f.first[i]; j < f.first[i+1]; j++ {
-			if p := &f.peaks[j]; p.sal >= peakFrameShare*top {
-				p.strong, sum, strong = true, sum+p.sal, strong+1
+		for _, p := range peaks[i] {
+			if p.sal >= peakFrameShare*top {
+				p.strong, sum, strong = true, sum+p.sal, append(strong, p)
 			}
 		}
-	}
-	if strong == 0 {
-		return nil
 	}
 	// Step 2: Mark the strong peaks far below the mean as weak.
-	mean, sq := sum/float64(strong), 0.0
-	for _, p := range f.peaks {
-		if p.strong {
-			sq += (p.sal - mean) * (p.sal - mean)
-		}
+	mean := sum / float64(len(strong))
+	for _, p := range strong {
+		sq += (p.sal - mean) * (p.sal - mean)
 	}
-	std := math.Sqrt(sq / float64(strong))
-	type ref struct{ frame, peak int }
-	order := make([]ref, 0, strong)
-	for i := range sal.rows {
-		for j := f.first[i]; j < f.first[i+1]; j++ {
-			p := &f.peaks[j]
-			p.strong = p.strong && p.sal >= mean-peakSpread*std
-			if p.strong {
-				order = append(order, ref{i, j})
-			}
-		}
+	for _, p := range strong {
+		p.strong = p.sal >= mean-peakSpread*math.Sqrt(sq/float64(len(strong)))
 	}
-	slices.SortFunc(order, func(a, b ref) int {
-		return cmp.Or(cmp.Compare(f.peaks[b.peak].sal, f.peaks[a.peak].sal), cmp.Compare(a.peak, b.peak))
-	})
+	slices.SortStableFunc(strong, func(a, b *salPeakAoS) int { return cmp.Compare(b.sal, a.sal) })
 	// Step 3: Grow a contour from each unused strong peak, highest first.
 	var contours []pitchContour
-	var fwd, bwd []float64
-	for _, r := range order {
-		p := &f.peaks[r.peak]
-		if p.used {
+	for _, p := range strong {
+		if p.used || !p.strong {
 			continue
 		}
 		p.used = true
-		fwd, bwd = extendContourAoS(f, r.frame, p.pitch, 1, fwd[:0]), extendContourAoS(f, r.frame, p.pitch, -1, bwd[:0])
-		if 1+len(fwd)+len(bwd) < minContourFrames {
-			continue
+		before, after := extendContourAoS(peaks, *p, -1), extendContourAoS(peaks, *p, 1)
+		slices.Reverse(before)
+		if line := slices.Concat(before, []float64{p.pitch}, after); len(line) >= minContourFrames {
+			contours = append(contours, pitchContour{p.frame - len(before), line})
 		}
-		c := pitchContour{start: r.frame - len(bwd), pitch: make([]float64, 0, 1+len(fwd)+len(bwd))}
-		for k := len(bwd) - 1; k >= 0; k-- {
-			c.pitch = append(c.pitch, bwd[k])
-		}
-		c.pitch = append(append(c.pitch, p.pitch), fwd...)
-		contours = append(contours, c)
 	}
 	return contours
 }
 
-// extendContourAoS appends to out the pitches of the peaks that continue a
-// contour from frame i at pitch in direction d (1 or -1), and returns it.
-// It takes the nearest unused strong peak within contourStep semitones in
-// each frame, or a weak one for up to contourGapFrames frames. The contour
-// ends on a strong peak. It marks the peaks it takes as used.
-func extendContourAoS(f framePeaksAoS, i int, pitch float64, d int, out []float64) []float64 {
-	var weak [contourGapFrames]*salPeakAoS
-	gap := 0
-	for t := i + d; t >= 0 && t < len(f.first)-1; t += d {
-		// Step 1: Take the nearest strong peak, or a weak one in a gap.
-		p := nearestPeakAoS(f.frame(t), pitch, true)
-		if p == nil {
-			if gap == contourGapFrames {
-				break
-			}
-			if p = nearestPeakAoS(f.frame(t), pitch, false); p == nil {
-				break
-			}
-			weak[gap] = p
-			gap++
+// extendContourAoS returns the pitches of the peaks that continue a contour
+// from the peak last in direction d (1 or -1). It takes the nearest unused
+// strong peak within contourStep semitones in each frame, or a weak one for
+// up to contourGapFrames frames. The contour ends on a strong peak. It marks
+// the peaks it takes as used.
+func extendContourAoS(peaks [][]*salPeakAoS, last salPeakAoS, d int) (pitches []float64) {
+	// Step 1: Take the nearest strong peak, or a weak one in a gap.
+	var weak []*salPeakAoS
+	for t := last.frame + d; t >= 0 && t < len(peaks); t += d {
+		p := nearestPeakAoS(peaks[t], last.pitch, true)
+		if p != nil {
+			weak = nil
+		} else if p = nearestPeakAoS(peaks[t], last.pitch, false); p != nil && len(weak) < contourGapFrames {
+			weak = append(weak, p)
 		} else {
-			gap = 0
+			break
 		}
 		p.used = true
-		out = append(out, p.pitch)
-		pitch = p.pitch
+		pitches, last = append(pitches, p.pitch), *p
 	}
 	// Step 2: Give back the weak peaks at the end.
-	for _, p := range weak[:gap] {
+	for _, p := range weak {
 		p.used = false
 	}
-	return out[:len(out)-gap]
+	return pitches[:len(pitches)-len(weak)]
 }
 
 // nearestPeakAoS returns the unused peak of the given strength nearest to
 // pitch and less than contourStep semitones from it, or nil.
-func nearestPeakAoS(ps []salPeakAoS, pitch float64, strong bool) *salPeakAoS {
-	var best *salPeakAoS
+func nearestPeakAoS(peaks []*salPeakAoS, pitch float64, strong bool) (best *salPeakAoS) {
 	maxDist := contourStep
-	for j := range ps {
-		p := &ps[j]
+	for _, p := range peaks {
 		if d := math.Abs(p.pitch - pitch); !p.used && p.strong == strong && d < maxDist {
 			best, maxDist = p, d
 		}
