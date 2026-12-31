@@ -48,15 +48,13 @@ func equalLoudness(n, rate int) []float64 {
 	return gain
 }
 
-// harmonicSalience puts the salience of each semitone from lo into sal,
-// from the peaks of the magnitudes mag of an FFT at rate, and the part of
-// it that comes from odd partials into odd. The largest of mag is top. It
-// returns the best salience and its ratio to the mean salience, or 0 and 0
-// when no peak adds to sal.
+// harmonicSalience adds the salience of each semitone from lo to sal, from
+// the peaks of the magnitudes mag of an FFT at rate, and the part of it that
+// comes from odd partials to odd. The caller gives sal and odd as zeros. The
+// largest of mag is top. It returns the best salience and its ratio to the
+// mean salience, or 0 and 0 when no peak adds to sal.
 func harmonicSalience(mag []float64, top float64, sal, odd []float64, lo, rate int) (best, contrast float64) {
 	// Step 1: Add the partials of each peak within 40 dB of the top.
-	clear(sal)
-	clear(odd)
 	within40dB := top / 100
 	for j := 1; j < len(mag)-1; j++ {
 		isPeak := mag[j] >= within40dB && mag[j] > mag[j-1] && mag[j] >= mag[j+1]
