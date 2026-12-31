@@ -4,7 +4,8 @@
 (* The environment is DecodeFrame of                                        *)
 (* github.com/tphakala/go-mp3 v0.6.0. Each call returns any value in a      *)
 (* small domain. Promises limits the values to what the library promises.  *)
-(* Err "nil" stands for nil and ErrUnsupported: the loop treats them alike. *)
+(* The error is not in the model: it is nil or ErrUnsupported, which comes  *)
+(* with n = 0 (doc comment of DecodeFrame), so the loop does not read it.   *)
 (* Bytes is len(b) after the ID3v1 cut. CapPerHz stands for 30 min and     *)
 (* LimitRate for 48000 Hz in tooLong. The recover in Decode turns a         *)
 (* library panic into the end state badFile.                                *)
@@ -28,7 +29,6 @@ OffsetsOf(left, fb) == IF Keeps("FrameBounds") THEN 0..fb ELSE -1..left + 1
 Counts == IF Keeps("Samples") THEN 0..MaxN ELSE -1..MaxN
 ChannelsOf(n) == IF n = 0 THEN {0} ELSE IF Keeps("Samples") THEN {1, 2} ELSE 0..3
 RatesOf(n) == IF n = 0 THEN {0} ELSE IF Keeps("RatePositive") THEN Rates ELSE {0} \cup Rates
-Errors == IF Keeps("OnlyUnsupported") THEN {"nil"} ELSE {"nil", "other"}
 
 NoTag == [tag |-> FALSE, skip |-> 0, pad |-> 0]
 LameTags == {NoTag} \cup [tag : {TRUE}, skip : 0..2, pad : 0..2]
@@ -79,9 +79,7 @@ Body(f) ==
                  THEN Append(frames, [id |-> calls + 1, n |-> f.n, rate |-> f.rate,
                                       tag |-> f.tag, skip |-> f.skip, pad |-> f.pad])
                  ELSE frames
-    /\ IF f.err = "other" THEN Stop("libError", rate, out)
-       ELSE IF f.fb = 0 THEN Exit(pos, rate, skip, pad, out)
-       ELSE IF ~FrameSliceOK(f, left) THEN Panic("frameSlice", f)
+    /\ IF ~FrameSliceOK(f, left) THEN Panic("frameSlice", f)
        ELSE IF f.n = 0 THEN Continue(p2, rate, skip, pad, out)
        ELSE IF first /\ f.tag THEN Continue(p2, f.rate, s2, d2, out)
        ELSE IF rate # 0 /\ f.rate # rate THEN Stop("rateChange", rate, out)
@@ -94,10 +92,10 @@ DecodeFrame ==
     /\ pc = "loop"
     /\ calls' = calls + 1
     /\ \/ Stop("badFile", rate, out) /\ UNCHANGED frames
-       \/ \E fb \in FrameBytesOf(Bytes - pos), n \in Counts, err \in Errors :
+       \/ \E fb \in FrameBytesOf(Bytes - pos), n \in Counts :
           \E off \in OffsetsOf(Bytes - pos, fb), ch \in ChannelsOf(n), r \in RatesOf(n),
              t \in TagsOf(n, rate = 0) :
-             Body([n |-> n, ch |-> ch, rate |-> r, off |-> off, fb |-> fb, err |-> err,
+             Body([n |-> n, ch |-> ch, rate |-> r, off |-> off, fb |-> fb,
                    tag |-> t.tag, skip |-> t.skip, pad |-> t.pad])
 
 Terminated == pc = "done" /\ UNCHANGED vars

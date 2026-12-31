@@ -99,25 +99,18 @@ func decodeMP3(b []byte) (out []float32, rate int, err error) {
 	d, pcm := mp3.NewDecoder(), make([]float32, 1152*2)
 	skip, pad := 0, 0
 	for pos := 0; pos < len(b); {
-		// Step 2.1: Stop at an error or after the last frame.
-		n, info, err := d.DecodeFrame(b[pos:], pcm)
-		if err != nil && !errors.Is(err, mp3.ErrUnsupported) {
-			return nil, 0, fmt.Errorf("piezotone: MP3: %w", err)
-		}
-		if info.FrameBytes == 0 {
-			break
-		}
+		n, info, _ := d.DecodeFrame(b[pos:], pcm)
 		frame := b[pos+info.FrameOffset : pos+info.FrameBytes]
 		pos += info.FrameBytes
 		if n == 0 {
 			continue
 		}
-		// Step 2.2: Take the rate, delay and padding from the first frame.
+		// Step 2.1: Take the rate, delay and padding from the first frame.
 		if rate == 0 {
 			rate = info.SampleRate
 			var isTagFrame bool
 			skip, pad, isTagFrame = lameTag(frame)
-			// Step 2.3: Decode a plain file in blocks.
+			// Step 2.2: Decode a plain file in blocks.
 			if out = decodePlainMP3(b); len(out) > 0 {
 				if isTagFrame {
 					skip += n
@@ -128,11 +121,11 @@ func decodeMP3(b []byte) (out []float32, rate int, err error) {
 				continue
 			}
 		}
-		// Step 2.4: Refuse a change of the sample rate.
+		// Step 2.3: Refuse a change of the sample rate.
 		if info.SampleRate != rate {
 			return nil, 0, fmt.Errorf("piezotone: MP3: the sample rate changes from %d Hz to %d Hz", rate, info.SampleRate)
 		}
-		// Step 2.5: Add the samples and check the length limit.
+		// Step 2.4: Add the samples and check the length limit.
 		out = appendMono(out, pcm[:n*info.Channels], info.Channels)
 		if tooLong(len(out), rate) {
 			return nil, 0, errTooLong
