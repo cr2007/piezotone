@@ -27,19 +27,16 @@ func Write(w io.Writer, notes []piezotone.Note) error {
 	var restTicks int64
 	for i, n := range notes {
 		ms := n.Duration.Milliseconds()
-		silent := n.MIDI < 0 || n.MIDI > 127
-		if silent {
+		if silent := n.MIDI < 0 || n.MIDI > 127; silent {
 			restTicks += ms
+		} else {
+			trk = append(vlq.Append(trk, uint32(restTicks)), 0x90, byte(n.MIDI), 100)
+			trk = append(vlq.Append(trk, uint32(ms)), 0x80, byte(n.MIDI), 0)
+			restTicks = 0
 		}
 		if ms < 0 || ms > maxDelta || restTicks > maxDelta {
 			return fmt.Errorf("midi: note %d: its duration is negative, or the note or the silence up to it is longer than %d ms, the SMF limit", i, maxDelta)
 		}
-		if silent {
-			continue
-		}
-		trk = append(vlq.Append(trk, uint32(restTicks)), 0x90, byte(n.MIDI), 100)
-		trk = append(vlq.Append(trk, uint32(ms)), 0x80, byte(n.MIDI), 0)
-		restTicks = 0
 	}
 	// Step 2: Write the header and the track.
 	trk = append(vlq.Append(trk, uint32(restTicks)), 0xff, 0x2f, 0x00)
