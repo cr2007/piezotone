@@ -9,53 +9,48 @@ import (
 	"github.com/cr2007/piezotone"
 )
 
+// FuzzWriteRoundTrip reads each 3 bytes of b as a note: the MIDI key plus 1
+// modulo 129 (0 is a rest), then the length in ms in 2 bytes. The seeds check
+// that a repeated note stays two notes and that keys 0 and 127 are notes,
+// not silence.
 func FuzzWriteRoundTrip(f *testing.F) {
-	f.Add([]byte{69, 0, 200, 128, 0, 50, 69, 0, 7})
+	f.Add([]byte{70, 0, 200, 0, 0, 50, 70, 0, 7})
+	f.Add([]byte{70, 0, 250, 0, 0, 100, 73, 1, 144, 73, 0, 5})
+	f.Add([]byte{1, 0, 100, 128, 0, 100})
 	f.Fuzz(func(t *testing.T, b []byte) {
-		// Step 1: Turn each 3 bytes into a note of 1 ms or more.
-		var in []piezotone.Note
+		// Step 1: Make the notes, and the melody that must come back.
+		var in, want []piezotone.Note
+		var at time.Duration
 		for ; len(b) >= 3; b = b[3:] {
-			m := int(b[0] % 129)
-			if m == 128 {
-				m = piezotone.Rest
+			n := piezotone.Note{MIDI: int(b[0]%129) - 1, Start: at, Duration: time.Duration(int(b[1])<<8|int(b[2])) * time.Millisecond}
+			if n.Duration == 0 {
+				continue
 			}
-			if ms := int(b[1])<<8 | int(b[2]); ms > 0 {
-				in = append(in, piezotone.Note{MIDI: m, Duration: time.Duration(ms) * time.Millisecond})
+			in = append(in, n)
+			last := len(want) - 1
+			switch {
+			case n.MIDI != piezotone.Rest:
+				want = append(want, n)
+			case last < 0:
+				continue
+			case want[last].MIDI == piezotone.Rest:
+				want[last].Duration += n.Duration
+			default:
+				want = append(want, n)
 			}
+			at += n.Duration
 		}
-		// Step 2: Write the notes.
+		if last := len(want) - 1; last >= 0 && want[last].MIDI == piezotone.Rest {
+			want = want[:last]
+		}
+		// Step 2: Write the notes, read the file back and compare.
 		var w bytes.Buffer
 		if err := Write(&w, in); err != nil {
 			t.Fatal(err)
 		}
-		// Step 3: Drop the outer rests and join the rests that touch.
-		for len(in) > 0 && in[0].MIDI == piezotone.Rest {
-			in = in[1:]
-		}
-		for len(in) > 0 && in[len(in)-1].MIDI == piezotone.Rest {
-			in = in[:len(in)-1]
-		}
-		var wantRestsJoined []piezotone.Note
-		var at time.Duration
-		for _, n := range in {
-			restAfterRest := len(wantRestsJoined) > 0 && n.MIDI == piezotone.Rest && wantRestsJoined[len(wantRestsJoined)-1].MIDI == piezotone.Rest
-			if restAfterRest {
-				wantRestsJoined[len(wantRestsJoined)-1].Duration += n.Duration
-			} else {
-				wantRestsJoined = append(wantRestsJoined, piezotone.Note{MIDI: n.MIDI, Start: at, Duration: n.Duration})
-			}
-			at += n.Duration
-		}
-		// Step 4: Read the file back and compare.
 		got, err := piezotone.FromMIDI(&w, piezotone.MIDIOptions{Track: -1, Channel: -1})
-		if len(wantRestsJoined) == 0 {
-			if err == nil {
-				t.Fatalf("no notes written, read %v", got)
-			}
-			return
-		}
-		if err != nil || !slices.Equal(got, wantRestsJoined) {
-			t.Fatalf("read back %v, %v; want %v", got, err, wantRestsJoined)
+		if (err != nil) != (len(want) == 0) || !slices.Equal(got, want) {
+			t.Fatalf("read back %v, %v; want %v, and an error only without a note", got, err, want)
 		}
 	})
 }
