@@ -90,9 +90,8 @@ func afterID3v2(b []byte) []byte {
 // that a LAME tag gives.
 func decodeMP3(b []byte) (out []float32, rate int, err error) {
 	// Step 1: Remove the ID3v1 tag at the end.
-	const id3v1Size = 128
-	if hasID3v1 := len(b) >= id3v1Size && bytes.HasPrefix(b[len(b)-id3v1Size:], []byte("TAG")); hasID3v1 {
-		b = b[:len(b)-id3v1Size]
+	if id3v1 := len(b) - 128; id3v1 >= 0 && bytes.HasPrefix(b[id3v1:], []byte("TAG")) {
+		b = b[:id3v1]
 	}
 	// Step 2: Decode each frame and mix it down to mono.
 	d := mp3.NewDecoder()
@@ -161,12 +160,7 @@ func lameTag(frame []byte) (skip, pad int, ok bool) {
 		}
 	}
 	// Step 3: Read the delay and padding of a LAME or FFmpeg tag.
-	if len(frame) < off+24 {
-		return 0, 0, true
-	}
-	encoder := string(frame[off : off+4])
-	hasLAMETag := encoder == "LAME" || encoder == "Lavf" || encoder == "Lavc"
-	if !hasLAMETag {
+	if len(frame) < off+24 || !slices.Contains([]string{"LAME", "Lavf", "Lavc"}, string(frame[off:off+4])) {
 		return 0, 0, true
 	}
 	x := frame[off+21:]
@@ -193,7 +187,7 @@ func decodeFLAC(b []byte) (out []float32, rate int, err error) {
 	for {
 		f, err := st.ParseNext()
 		if err == io.EOF {
-			break
+			return out, rate, nil
 		}
 		if err != nil {
 			return nil, 0, fmt.Errorf("piezotone: FLAC: %w", err)
@@ -213,7 +207,6 @@ func decodeFLAC(b []byte) (out []float32, rate int, err error) {
 			return nil, 0, errTooLong
 		}
 	}
-	return out, rate, nil
 }
 
 // decodeOgg decodes an Ogg Vorbis file to mono samples and returns them with

@@ -53,9 +53,8 @@ func ReadWAV(r io.Reader) ([]float32, int, error) {
 			channels = int(binary.LittleEndian.Uint16(b[2:]))
 			rate = int(binary.LittleEndian.Uint32(b[4:]))
 			bits = int(binary.LittleEndian.Uint16(b[14:]))
-			if format == waveFormatExtensible && size >= 26 {
-				subformatTag := int(binary.LittleEndian.Uint16(b[24:]))
-				format = subformatTag
+			if subformat := 24; format == waveFormatExtensible && size >= 26 {
+				format = int(binary.LittleEndian.Uint16(b[subformat:]))
 			}
 		case "data":
 			// Step 2.2: Read the data up to the length limit, then mix to mono.
@@ -105,10 +104,8 @@ func readMono(r io.Reader, format, w, channels int, room int64) ([]float32, erro
 	// Step 2: Read, convert and mix one block at a time.
 	for {
 		k, err := 0, error(nil)
-		for k < len(buf) && err == nil {
-			var n int
+		for n := 0; k < len(buf) && err == nil; k += n {
 			n, err = r.Read(buf[k:])
-			k += n
 		}
 		k -= k % frame
 		pcmSamples(block, buf[:k], format, w)
