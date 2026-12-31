@@ -178,12 +178,6 @@ var partialSemitones, partialWeights = func() (semitones, weights [partials]floa
 // It adds the same amount to odd when h is odd. Fundamentals an octave
 // apart are at the same distance d, so they share its cosine.
 func addPartial(sal, odd []float64, lo int, pitch, amp float64) {
-	taper := func(dist float64) float64 {
-		if dist < 1 {
-			return math.Cos(math.Pi / 2 * dist)
-		}
-		return 0
-	}
 	for first := 1; first <= partials; first += 2 {
 		frac, below, above := -1.0, 0.0, 0.0
 		for h := first; h <= partials; h *= 2 {
@@ -194,15 +188,17 @@ func addPartial(sal, odd []float64, lo int, pitch, amp float64) {
 				continue
 			}
 			if d := f0 - floor; d != frac {
-				frac, below, above = d, taper(d), taper(floor+1-f0)
+				frac, below, above = d, math.Cos(math.Pi/2*d), 0
+				if up := floor + 1 - f0; up < 1 {
+					above = math.Cos(math.Pi / 2 * up)
+				}
 			}
 			for i, cw := range [2]float64{below, above} {
-				if k+i < 0 || k+i >= len(sal) {
-					continue
-				}
-				sal[k+i] += w * cw * cw * amp
-				if h == first {
-					odd[k+i] += w * cw * cw * amp
+				if k+i >= 0 && k+i < len(sal) {
+					sal[k+i] += w * cw * cw * amp
+					if h == first {
+						odd[k+i] += w * cw * cw * amp
+					}
 				}
 			}
 		}

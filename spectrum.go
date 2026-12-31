@@ -136,13 +136,7 @@ func frameSample(i, rate int) int { return int(int64(i) * int64(rate) * hopMS / 
 
 // largestPow2UpTo returns the largest power of 2 that is not more than
 // limit, or 1 when limit is less than 2.
-func largestPow2UpTo(limit int) int {
-	p := 1
-	for p*2 <= limit {
-		p *= 2
-	}
-	return p
-}
+func largestPow2UpTo(limit int) int { return 1 << (bits.Len(uint(max(1, limit))) - 1) }
 
 // hann returns a periodic Hann window of n samples.
 func hann(n int) []float64 {
