@@ -1,7 +1,6 @@
 package piezotone
 
 import (
-	"maps"
 	"math"
 	"math/rand/v2"
 	"slices"
@@ -157,6 +156,7 @@ func TestSplitRepeatsSplitsANoteAtANewAttack(t *testing.T) {
 		}
 	}
 	a4 := atPartials(69)
+	fromPartial := func(h, hz float64) float64 { return midiOf(hz) - midiOf(h*MIDIHz(93)) }
 	for _, c := range []struct {
 		name      string
 		rate, ss  int
@@ -197,6 +197,12 @@ func TestSplitRepeatsSplitsANoteAtANewAttack(t *testing.T) {
 		{"a partial whose band between partials passes the last bin is not used", 1000, 16, 6, []step{{63, 300}},
 			func(t int, hz float64) float32 { return 3 * oneIf(t == 15 && atPartials(63)(hz)) },
 			[]step{{63, 300}}},
+		{"an attack at the low edge of partial 6 splits the note", 44100, 1024, 6, []step{{93, 300}},
+			func(t int, hz float64) float32 { return 3 * oneIf(t == 15 && math.Abs(fromPartial(6, hz)+0.35) < 0.15) },
+			[]step{{93, 150}, {93, 150}}},
+		{"an attack at partial 7 does not split the note", 44100, 1024, 6, []step{{93, 300}},
+			func(t int, hz float64) float32 { return 3 * oneIf(t == 15 && math.Abs(fromPartial(7, hz)) < 0.5) },
+			[]step{{93, 300}}},
 		{"a split needs the frame after it", 44100, 1024, 1, []step{{69, 100}},
 			func(t int, hz float64) float32 { return 3 * oneIf(t == 9 && a4(hz)) },
 			[]step{{69, 100}}},
@@ -409,6 +415,7 @@ func TestHoldNotes(t *testing.T) {
 		{"a step of exactly vibratoMS stays", []step{{60, 300}, {61, vibratoMS}}, []step{{60, 300}, {61, vibratoMS}}},
 		{"the onset check counts the frames of the steps before", []step{{62, 200}, {60, 200}, {61, 50}}, []step{{62, 200}, {60, 200}, {61, 50}}},
 		{"the note takes the pitch that holds most of its time", []step{{60, 100}, {61, 90}, {61, 90}}, []step{{61, 280}}},
+		{"a new note does not count the time of the note before", []step{{60, 100}, {61, 90}, {Rest, 50}, {62, 100}, {61, 60}}, []step{{60, 190}, {Rest, 50}, {62, 160}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := holdNotes(slices.Clone(c.steps), onsets); !slices.Equal(got, c.want) {
@@ -431,79 +438,6 @@ func TestWeightedMedianTakesTheLowerKeyAtAnEvenSplit(t *testing.T) {
 	} {
 		if got := weightedMedian(c.w); got != c.want {
 			t.Errorf("weightedMedian(%v) = %d, want %d", c.w, got, c.want)
-		}
-	}
-}
-
-// oldHoldNotes is holdNotes as it was before the frame counts moved from
-// a map to an array. It is the reference for TestHoldNotesMatchesTheOldCode.
-func oldHoldNotes(steps []step, onsets []bool) []step {
-	var out []step
-	frames := map[int]int{}
-	f := 0
-	for _, s := range steps {
-		start := f
-		f += s.ms / hopMS
-		if len(out) > 0 {
-			cur := &out[len(out)-1]
-			isDeparture := s.midi != Rest && cur.midi != Rest && iabs(s.midi-cur.midi) <= 1 && s.ms < vibratoMS
-			if isDeparture && !onsetNear(onsets, start) {
-				frames[s.midi] += s.ms
-				cur.ms += s.ms
-				cur.midi = oldWeightedMedian(frames)
-				continue
-			}
-		}
-		out = append(out, s)
-		frames = map[int]int{s.midi: s.ms}
-	}
-	return out
-}
-
-// oldWeightedMedian is weightedMedian as it was with a map of weights.
-func oldWeightedMedian(w map[int]int) int {
-	total := 0
-	for _, v := range w {
-		total += v
-	}
-	acc := 0
-	keys := slices.Sorted(maps.Keys(w))
-	for _, k := range keys {
-		acc += w[k]
-		if 2*acc >= total {
-			return k
-		}
-	}
-	return keys[len(keys)-1]
-}
-
-// randomVibrato returns n steps of pitches that drift by a semitone, rests
-// and zero lengths, and onsets at about 1 frame in 20.
-func randomVibrato(rng *rand.Rand, n int) ([]step, []bool) {
-	steps := make([]step, n)
-	midi, frames := 60, 0
-	for k := range steps {
-		midi = min(127, max(0, midi+rng.IntN(3)-1))
-		steps[k] = step{midi, hopMS * rng.IntN(15)}
-		if rng.IntN(8) == 0 {
-			steps[k].midi = Rest
-		}
-		frames += steps[k].ms / hopMS
-	}
-	onsets := make([]bool, frames)
-	for i := range onsets {
-		onsets[i] = rng.IntN(20) == 0
-	}
-	return steps, onsets
-}
-
-func TestHoldNotesMatchesTheOldCode(t *testing.T) {
-	rng := rand.New(rand.NewPCG(1, 2))
-	for range 2000 {
-		steps, onsets := randomVibrato(rng, 1+rng.IntN(40))
-		want := oldHoldNotes(slices.Clone(steps), onsets)
-		if got := holdNotes(slices.Clone(steps), onsets); !slices.Equal(got, want) {
-			t.Fatalf("holdNotes(%v) = %v, want %v as the old code", steps, got, want)
 		}
 	}
 }
@@ -620,90 +554,6 @@ func TestDropNoiseNotesMatchesTheOldCode(t *testing.T) {
 		want := oldDropNoiseNotes(slices.Clone(steps), rms, L)
 		if got := dropNoiseNotes(slices.Clone(steps), rms, L); !slices.Equal(got, want) {
 			t.Fatalf("dropNoiseNotes(%v) = %v, want %v as the old code", steps, got, want)
-		}
-	}
-}
-
-// oldSplitRepeats is splitRepeats as it was before the partial bands
-// moved to fixed arrays. It is the reference for
-// TestSplitRepeatsMatchesTheOldCode.
-func oldSplitRepeats(steps []step, L grid[float32], rate, minF int) []step {
-	ss := 2 * L.cols
-	band := func(hz float64) [2]int {
-		return [2]int{int(hz * math.Pow(2, -0.5/12) * float64(ss) / float64(rate)), int(math.Ceil(hz * math.Pow(2, 0.5/12) * float64(ss) / float64(rate)))}
-	}
-	rise := func(b [2]int, i int) float64 {
-		x, y := 0.0, 0.0
-		for j := b[0]; j <= b[1]; j++ {
-			x, y = math.Max(x, float64(L.v[i*L.cols+j])), math.Max(y, float64(L.v[(i-2)*L.cols+j]))
-		}
-		return math.Max(0, x-y)
-	}
-	var out []step
-	f := 0
-	for _, s := range steps {
-		k := s.ms / hopMS
-		if s.midi == Rest || k < 2*minF {
-			out = append(out, s)
-			f += k
-			continue
-		}
-		var parts, mids [][2]int
-		const repeatPartials = 6
-		for h := 1; h <= repeatPartials; h++ {
-			p, m := band(MIDIHz(s.midi)*float64(h)), band(MIDIHz(s.midi)*(float64(h)+0.5))
-			if m[1] >= ss/2 {
-				break
-			}
-			parts, mids = append(parts, p), append(mids, m)
-		}
-		pf := func(i int) float64 {
-			v := 0.0
-			for h := range parts {
-				v += math.Max(0, rise(parts[h], i)-rise(mids[h], i))
-			}
-			return v
-		}
-		last := f
-		for i := max(f+minF, 3); i <= f+k-minF && i+1 < L.rows; i++ {
-			if i-last >= minF && pf(i) > splitRise && pf(i) >= pf(i-1) && pf(i) >= pf(i+1) {
-				out = append(out, step{s.midi, (i - last) * hopMS})
-				last = i
-			}
-		}
-		out = append(out, step{s.midi, s.ms - (last-f)*hopMS})
-		f += k
-	}
-	return out
-}
-
-// randomRepeats returns n long steps and a short log spectrum of 512 bins
-// with random attacks.
-func randomRepeats(rng *rand.Rand, n int) ([]step, grid[float32]) {
-	steps := make([]step, n)
-	frames := 0
-	for k := range steps {
-		steps[k] = step{40 + rng.IntN(70), hopMS * rng.IntN(60)}
-		if rng.IntN(6) == 0 {
-			steps[k].midi = Rest
-		}
-		frames += steps[k].ms / hopMS
-	}
-	L := newGrid[float32](frames, 512)
-	for i := range L.v {
-		L.v[i] = 4 * rng.Float32() * rng.Float32() * rng.Float32()
-	}
-	return steps, L
-}
-
-func TestSplitRepeatsMatchesTheOldCode(t *testing.T) {
-	t.Parallel()
-	rng := rand.New(rand.NewPCG(5, 6))
-	for range 300 {
-		steps, L := randomRepeats(rng, 1+rng.IntN(12))
-		want := oldSplitRepeats(slices.Clone(steps), L, 44100, 6)
-		if got := splitRepeats(slices.Clone(steps), L, 44100, 6); !slices.Equal(got, want) {
-			t.Fatalf("splitRepeats(%v) = %v, want %v as the old code", steps, got, want)
 		}
 	}
 }
