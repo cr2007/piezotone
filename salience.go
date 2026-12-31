@@ -157,9 +157,6 @@ func addPartial(sal, odd []float64, lo int, pitch, amp float64) {
 			f0, w := pitch-partialSemitones[h-1], partialWeights[h-1]
 			floor := math.Floor(f0)
 			k := int(floor) - lo
-			if inRange := k >= -1 && k < len(sal); !inRange {
-				continue
-			}
 			if d := f0 - floor; d != frac {
 				frac, below, above = d, math.Cos(math.Pi/2*d), 0
 				if up := floor + 1 - f0; up < 1 {
