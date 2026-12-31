@@ -13,9 +13,6 @@ import (
 // drumChannel is General MIDI channel 10, counted from 0.
 const drumChannel = 9
 
-// maxMIDIMS is the latest event time that [FromMIDI] accepts: 24 h in ms.
-const maxMIDIMS = 24 * 3600 * 1000
-
 // MIDIOptions picks the notes to play. A value below 0 means "any". When
 // both are below 0, FromMIDI picks the track and channel of the tune
 // (docs/adr/0001). The zero value does not pick: it plays track 0,
@@ -80,7 +77,7 @@ func FromMIDI(r io.Reader, o MIDIOptions) ([]Note, error) {
 	for i, tick := range times {
 		ms[i] = int(math.Round(float64(s.timeAt(tick)) / 1000))
 	}
-	inRange := ms[0] >= 0 && ms[len(ms)-1] <= maxMIDIMS
+	inRange := ms[0] >= 0 && ms[len(ms)-1] <= int(MaxMelody.Milliseconds())
 	if !inRange || !slices.IsSorted(ms) {
 		return nil, errors.New("piezotone: the MIDI tempo events give times that are negative, go back or pass 24 h")
 	}
