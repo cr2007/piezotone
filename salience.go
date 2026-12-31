@@ -105,50 +105,48 @@ func logSalience(row []float64, best float64) {
 	}
 }
 
-// viterbi returns the column of each of rows rows of nc values on the
-// path with the largest sum of values, less jumpCostPerSemitone per
-// column of change. values puts the values of row t into its row. It
-// takes O(rows*nc) time: a sweep from each side finds the best previous
+// viterbi returns the column of each row of values on the path with the
+// largest sum of values, less jumpCostPerSemitone per column of change. It
+// takes O(rows*cols) time: a sweep from each side finds the best previous
 // column.
-func viterbi(rows, nc int, values func(t int, row []float64)) []int {
+func viterbi(values grid[float64]) []int {
 	// Step 1: Start from the values of the first row.
-	score, next, row := make([]float64, nc), make([]float64, nc), make([]float64, nc)
-	values(0, score)
-	left, right := make([]int, nc), make([]int, nc)
-	bestPrev := make([]uint8, rows*nc)
-	jump := func(c, p int) float64 { return score[p] - jumpCostPerSemitone*math.Abs(float64(c-p)) }
+	nc := values.cols
+	score, next := slices.Clone(values.row(0)), make([]float64, nc)
+	below, left := make([]float64, nc), make([]int, nc)
+	bestPrev := newGrid[uint8](values.rows, nc)
 	// Step 2: For each later row, find the best previous column of each column.
-	for t := 1; t < rows; t++ {
-		values(t, row)
+	for t := 1; t < values.rows; t++ {
 		// Step 2.1: Sweep up for the best previous column at or below c.
-		for c := range nc {
-			left[c] = c
-			if c > 0 && jump(c, left[c-1]) >= jump(c, c) {
-				left[c] = left[c-1]
+		p := 0
+		for c, stay := range score {
+			below[c] = score[p] - jumpCostPerSemitone*float64(c-p)
+			if below[c] < stay {
+				below[c], p = stay, c
 			}
+			left[c] = p
 		}
-		// Step 2.2: Sweep down for the best previous column at or above c.
+		// Step 2.2: Sweep down for a better previous column at or above c.
+		row, prev := values.row(t), bestPrev.row(t)
+		p = nc - 1
 		for c := nc - 1; c >= 0; c-- {
-			right[c] = c
-			if c < nc-1 && jump(c, right[c+1]) > jump(c, c) {
-				right[c] = right[c+1]
+			above := score[p] - jumpCostPerSemitone*float64(p-c)
+			if above <= score[c] {
+				above, p = score[c], c
 			}
-		}
-		// Step 2.3: Keep the better side and its back pointer.
-		for c := range nc {
-			arg := left[c]
-			if jump(c, right[c]) > jump(c, arg) {
-				arg = right[c]
+			best, arg := below[c], left[c]
+			if above > best {
+				best, arg = above, p
 			}
-			next[c], bestPrev[t*nc+c] = jump(c, arg)+row[c], uint8(arg)
+			next[c], prev[c] = best+row[c], uint8(arg)
 		}
 		score, next = next, score
 	}
 	// Step 3: Follow the back pointers from the best last column.
-	path := make([]int, rows)
+	path := make([]int, values.rows)
 	path[len(path)-1] = slices.Index(score, slices.Max(score))
-	for t := rows - 1; t > 0; t-- {
-		path[t-1] = int(bestPrev[t*nc+path[t]])
+	for t := values.rows - 1; t > 0; t-- {
+		path[t-1] = int(bestPrev.row(t)[path[t]])
 	}
 	return path
 }

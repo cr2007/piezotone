@@ -140,13 +140,14 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 
 	// Step 6: Mask subharmonics, then find the best path per voiced run.
 	maskSubharmonics(sal, odd)
+	eachFrame(n, func(i int) {
+		if voiced[i] {
+			logSalience(sal.row(i), frameBest[i])
+		}
+	})
 	midiPerFrame := slices.Repeat([]int{Rest}, n)
 	for _, run := range voicedRuns(voiced) {
-		logSal := func(t int, row []float64) {
-			copy(row, sal.row(run[0]+t))
-			logSalience(row, frameBest[run[0]+t])
-		}
-		for k, c := range viterbi(run[1]-run[0], nc, logSal) {
+		for k, c := range viterbi(grid[float64]{sal.v[run[0]*nc : run[1]*nc], run[1] - run[0], nc}) {
 			midiPerFrame[run[0]+k] = lo + c
 		}
 	}
