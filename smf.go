@@ -9,6 +9,8 @@ import (
 	"slices"
 	"sort"
 	"time"
+
+	"github.com/cr2007/piezotone/internal/vlq"
 )
 
 // A song is what [readSMF] reads from a file: the notes, the track names
@@ -201,7 +203,7 @@ func readSMF(b []byte) (*song, error) {
 		// Step 3.6: Add the delta time and keep tempo events.
 		tempoTick += int64(delta)
 		if c == 0xFF && metaType == 0x51 {
-			s.tempos = append(s.tempos, tempo{tick: tempoTick, bpm: tempoBPM(dataLen, data)})
+			s.tempos = append(s.tempos, tempo{tick: tempoTick, bpm: tempoBPM(data)})
 		}
 		if trackEnded {
 			continue
@@ -288,21 +290,15 @@ func (s *song) ticksUS(bpm float64, ticks int64) int64 {
 	return time.Duration(int64(ns)).Microseconds()
 }
 
-// tempoBPM returns the tempo in BPM of a tempo event with n data bytes.
-// As gomidi does, it reads the 3 bytes after the first length byte, with
-// zeros after short data. It returns 0 when n is 0.
-func tempoBPM(n uint32, data []byte) float64 {
-	if n == 0 {
+// tempoBPM returns the tempo in BPM of a tempo event with data. As gomidi
+// does, it reads the 3 bytes after the first byte of the event length, with
+// zeros after short data. It returns 0 when there is no data.
+func tempoBPM(data []byte) float64 {
+	if len(data) == 0 {
 		return 0
 	}
-	var q [5]byte
-	i := len(q) - 1
-	q[i] = byte(n & 0x7F)
-	for x := n >> 7; x > 0; x >>= 7 {
-		i--
-		q[i] = byte(x&0x7F) | 0x80
-	}
-	var u [3]byte
-	copy(u[copy(u[:], q[i+1:]):], data)
-	return 6e7 / float64(uint32(u[0])<<16|uint32(u[1])<<8|uint32(u[2]))
+	event := vlq.Append(make([]byte, 0, 16), uint32(len(data)))
+	event = append(event, data[:min(3, len(data))]...)
+	event = append(event, 0, 0, 0)
+	return 6e7 / float64(binary.BigEndian.Uint32(event)&0xFFFFFF)
 }

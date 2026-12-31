@@ -7,6 +7,7 @@ import (
 	"io"
 
 	"github.com/cr2007/piezotone"
+	"github.com/cr2007/piezotone/internal/vlq"
 )
 
 // maxDelta is the largest delta time that SMF allows: a VLQ of 4 bytes.
@@ -36,25 +37,13 @@ func Write(w io.Writer, notes []piezotone.Note) error {
 		if silent {
 			continue
 		}
-		trk = append(appendVLQ(trk, uint32(restTicks)), 0x90, byte(n.MIDI), 100)
-		trk = append(appendVLQ(trk, uint32(ms)), 0x80, byte(n.MIDI), 0)
+		trk = append(vlq.Append(trk, uint32(restTicks)), 0x90, byte(n.MIDI), 100)
+		trk = append(vlq.Append(trk, uint32(ms)), 0x80, byte(n.MIDI), 0)
 		restTicks = 0
 	}
 	// Step 2: Write the header and the track.
-	trk = append(appendVLQ(trk, uint32(restTicks)), 0xff, 0x2f, 0x00)
+	trk = append(vlq.Append(trk, uint32(restTicks)), 0xff, 0x2f, 0x00)
 	const header = "MThd\x00\x00\x00\x06\x00\x00\x00\x01\x03\xe8MTrk"
 	_, err := w.Write(append(binary.BigEndian.AppendUint32([]byte(header), uint32(len(trk))), trk...))
 	return err
-}
-
-// appendVLQ appends v to b as a MIDI variable-length quantity.
-func appendVLQ(b []byte, v uint32) []byte {
-	var tmp [5]byte
-	i := len(tmp) - 1
-	tmp[i] = byte(v & 0x7f)
-	for v >>= 7; v > 0; v >>= 7 {
-		i--
-		tmp[i] = byte(v&0x7f) | 0x80
-	}
-	return append(b, tmp[i:]...)
 }
