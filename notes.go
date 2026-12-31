@@ -219,20 +219,12 @@ func fixSpikes(steps []step) []step {
 	}
 	// Step 2: Give each spike the pitch of the neighbor it comes from.
 	for i, s := range steps {
-		if s.midi == Rest {
-			continue
-		}
-		for _, d := range []int{-1, 1} {
+		for _, d := range []int{1, -1} {
 			p, q := nb(i, d), nb(i, -d)
-			nearOtherNeighbor := q != Rest && s.midi-q < 12
-			if p == Rest || nearOtherNeighbor {
-				continue
-			}
-			interval := s.midi - p
-			isPartial := interval == 12 || interval == 19 || interval == 24
-			if isPartial {
+			isPartial := p != Rest && slices.Contains([]int{12, 19, 24}, s.midi-p)
+			farFromOther := q == Rest || s.midi-q >= 12
+			if isPartial && farFromOther {
 				steps[i].midi = p
-				break
 			}
 		}
 	}
