@@ -211,7 +211,7 @@ go test ./...
 - The fuzz tests cover the parsers and the output formats, for example
   `go test -fuzz FuzzFromMIDI -fuzztime 60s .`
 - `go test -run '^$' -bench FromPCM .` times 26 s of audio: about 0.03 s, or 0.08 s with
-  drums, on a laptop. FromPCM uses up to GOMAXPROCS threads.
+  drums, on a laptop. FromPCM, and Decode for an MP3, use up to GOMAXPROCS threads.
 - CI also runs the formal checks of [ADR 0007](docs/adr/0007-formal-checks.md). The TLA+ specs in
   `docs/tla` model the decoder loops and the CLI end states. The Lean proofs in `docs/lean` cover
   the integer parts of `opendisplay.Fit`, `rtttl.Encode` and the Viterbi search.

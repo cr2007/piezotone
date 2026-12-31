@@ -47,7 +47,7 @@ func IsMIDI(b []byte) bool { return bytes.HasPrefix(b, []byte("MThd")) }
 // sample rate in Hz. Integer PCM is in [-1, 1]; float WAV and lossy data can
 // go past it. It returns an error for audio longer than 30 min (above 48 kHz,
 // longer than 30 min of 48 kHz samples) and for a panic in the MP3, FLAC or
-// Ogg Vorbis decoder.
+// Ogg Vorbis decoder. An MP3 decodes on up to GOMAXPROCS threads.
 func Decode(b []byte) (s []float32, rate int, err error) {
 	if len(b) >= 12 && string(b[:4]) == "RIFF" && string(b[8:12]) == "WAVE" {
 		return ReadWAV(bytes.NewReader(b))
