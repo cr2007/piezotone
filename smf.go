@@ -41,7 +41,7 @@ func readSMF(b []byte) (*song, error) {
 	// Step 1: Check the header chunk.
 	var h [14]byte
 	copy(h[:], b)
-	hasHeaderChunk := len(b) >= 13 && string(h[:4]) == "MThd" && binary.BigEndian.Uint32(h[4:]) == 6
+	hasHeaderChunk := len(b) >= 13 && string(h[:8]) == "MThd\x00\x00\x00\x06"
 	if !hasHeaderChunk {
 		return nil, errors.New("no MThd chunk of 6 bytes")
 	}
@@ -62,7 +62,7 @@ func readSMF(b []byte) (*song, error) {
 		runningStatus byte
 		tempoTick     int64
 	)
-	vlq := func() (v uint32, ok bool) {
+	readVLQ := func() (v uint32, ok bool) {
 		for pos < len(b) {
 			c := b[pos]
 			pos++
@@ -97,7 +97,7 @@ func readSMF(b []byte) (*song, error) {
 		)
 		for pos < chunkEnd {
 			// Step 3.2: Read the delta time and the status byte.
-			delta, _ := vlq()
+			delta, _ := readVLQ()
 			if pos == len(b) {
 				break
 			}
@@ -116,7 +116,7 @@ func readSMF(b []byte) (*song, error) {
 					metaType = b[pos]
 					pos++
 				}
-				dataLen, ok := vlq()
+				dataLen, ok := readVLQ()
 				if !ok {
 					return nil, errEndsInTrack
 				}
