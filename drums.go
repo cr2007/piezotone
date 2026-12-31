@@ -55,22 +55,22 @@ func percussiveFlux(L grid[float32]) []float64 {
 		// Step 1: Fill a ring of expm1(L) rows, from the frames before the band.
 		lo, hi := max(0, from-1-medianHalf), min(n, to+medianHalf)
 		ring := make([]float64, ringRows*nb)
-		fill := func(t int) {
-			for k, v := range L.row(t) {
-				ring[(t-lo)%ringRows*nb+k] = math.Expm1(float64(v))
+		fill := func(i int) {
+			if lo+i < hi {
+				for k, v := range L.row(lo + i) {
+					ring[i%ringRows*nb+k] = math.Expm1(float64(v))
+				}
 			}
 		}
-		for t := lo; t < min(lo+medianHalf+1, hi); t++ {
-			fill(t)
+		for i := range medianHalf + 1 {
+			fill(i)
 		}
 		percussivePart, cur, prev := make([]float64, nb), make([]float64, nb), make([]float64, nb)
 		keepPercussive := func(k int, m []float64) { percussivePart[k] = m[0] }
 		slideMedian(ring, nb, hi-lo, medianHalf, func(i int, harmonicPart []float64) {
 			// Step 2: Fill the row that the next slide reads.
+			fill(i + medianHalf + 1)
 			t := lo + i
-			if t+medianHalf+1 < hi {
-				fill(t + medianHalf + 1)
-			}
 			if t < from-1 || t >= to {
 				return
 			}
@@ -93,7 +93,7 @@ func percussiveFlux(L grid[float32]) []float64 {
 	}
 	// Step 4: Run one band of frames per goroutine.
 	var wg sync.WaitGroup
-	bands := min(runtime.GOMAXPROCS(0), n)
+	bands := runtime.GOMAXPROCS(0)
 	for b := range bands {
 		wg.Go(func() { band(b*n/bands, (b+1)*n/bands) })
 	}
