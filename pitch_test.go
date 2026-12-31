@@ -2,7 +2,7 @@ package piezotone
 
 import (
 	"errors"
-	"maps"
+	"fmt"
 	"math"
 	"math/rand/v2"
 	"runtime"
@@ -113,77 +113,56 @@ func noise(seed uint64, n int, filter func(v float64) float64) []float32 {
 
 func white(v float64) float64 { return v }
 
-func fMeasure(ref []tone, est []Note) (p, r, f float64) {
-	type on struct {
-		t    int
-		midi float64
+// scaled returns a copy of s times g.
+func scaled(s []float32, g float64) []float32 {
+	out := make([]float32, len(s))
+	for i, v := range s {
+		out[i] = float32(float64(v) * g)
 	}
-	var ro, eo []on
-	t := 0
+	return out
+}
+
+// fMeasure returns the note F-measure of mir_eval: a note matches when its
+// start is within 50 ms and its pitch within half a semitone. The first
+// note of est starts at 0.
+func fMeasure(ref []tone, est []Note) float64 {
+	// Step 1: Make lists of pitches and starts, with no rests.
+	var want, got []tone
+	startMS := 0
 	for _, n := range ref {
 		if n.midi != Rest {
-			ro = append(ro, on{t, n.midi})
+			want = append(want, tone{n.midi, startMS})
 		}
-		t += n.ms
+		startMS += n.ms
 	}
-	firstNoteMS := 0
 	for _, n := range est {
 		if n.MIDI != Rest {
-			if len(eo) == 0 {
-				firstNoteMS = int(n.Start / time.Millisecond)
-			}
-			eo = append(eo, on{int(n.Start/time.Millisecond) - firstNoteMS, float64(n.MIDI)})
+			got = append(got, tone{float64(n.MIDI), int(n.Start.Milliseconds())})
 		}
 	}
-	refOfEst := make([]int, len(eo))
-	for j := range refOfEst {
-		refOfEst[j] = -1
-	}
-	var augment func(i int, seen []bool) bool
-	augment = func(i int, seen []bool) bool {
-		for j, b := range eo {
-			if seen[j] || abs(ro[i].t-b.t) > 50 || math.Abs(ro[i].midi-b.midi) > 0.5 {
+	// Step 2: Find the largest matching with augmenting paths.
+	matchOf := map[int]int{}
+	var augment func(i int, seen map[int]bool) bool
+	augment = func(i int, seen map[int]bool) bool {
+		for j, g := range got {
+			if seen[j] || abs(want[i].ms-(g.ms-got[0].ms)) > 50 || math.Abs(want[i].midi-g.midi) > 0.5 {
 				continue
 			}
 			seen[j] = true
-			if refOfEst[j] < 0 || augment(refOfEst[j], seen) {
-				refOfEst[j] = i
+			if other, taken := matchOf[j]; !taken || augment(other, seen) {
+				matchOf[j] = i
 				return true
 			}
 		}
 		return false
 	}
-	match := 0
-	for i := range ro {
-		if augment(i, make([]bool, len(eo))) {
-			match++
-		}
+	for i := range want {
+		augment(i, map[int]bool{})
 	}
-	if match == 0 {
-		return 0, 0, 0
-	}
-	p, r = float64(match)/float64(len(eo)), float64(match)/float64(len(ro))
-	return p, r, 2 * p * r / (p + r)
+	return 2 * float64(len(matchOf)) / float64(len(want)+len(got))
 }
 
 func abs(x int) int { return max(x, -x) }
-
-func TestFromPCMFindsEveryNoteOfASineOrSquareMelody(t *testing.T) {
-	t.Parallel()
-	ref := refNotes(t)
-	for _, rate := range []int{44100, 48000} {
-		for _, square := range []bool{false, true} {
-			wave := map[bool]string{false: "sine", true: "square"}[square]
-			t.Run(wave+"/"+strconv.Itoa(rate), func(t *testing.T) {
-				samples, gotRate, err := Decode(writeWAV(synth(ref, rate, square), rate, 1, 16, waveFormatPCM, false))
-				if err != nil || gotRate != rate {
-					t.Fatalf("Decode: %d Hz, %v", gotRate, err)
-				}
-				checkTranscription(t, ref, samples, rate)
-			})
-		}
-	}
-}
 
 func checkTranscription(t *testing.T, ref []tone, samples []float32, rate int) {
 	t.Helper()
@@ -191,38 +170,183 @@ func checkTranscription(t *testing.T, ref []tone, samples []float32, rate int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkTimes(t, notes)
-	p, r, f := fMeasure(ref, notes)
-	t.Logf("P %.3f R %.3f F %.3f\n%v", p, r, f, notes)
-	if f < 1 {
-		t.Errorf("F-measure %.3f, want 1", f)
+	checkMelody(t, notes)
+	if f := fMeasure(ref, notes); f < 1 {
+		t.Errorf("F-measure %.3f, want 1: %v", f, notes)
 	}
 }
 
-func checkTimes(t *testing.T, notes []Note) {
-	t.Helper()
-	var end time.Duration
-	for i, n := range notes {
-		if n.Start != end || n.Duration <= 0 {
-			t.Errorf("note %d = %+v, want start %v and a positive duration", i, n, end)
-		}
-		end = n.Start + n.Duration
+// pcmCase is audio and the melody that [FromPCM] must find in it. A pitch
+// in want that is between two semitones accepts both.
+type pcmCase struct {
+	name     string
+	samples  []float32
+	rate     int
+	o        PCMOptions
+	want     []tone
+	withinMS int
+}
+
+// checkPCM checks that each case gives the notes and rests of want in the
+// same order. Each note must start within withinMS of its time in want, and
+// the melody must end in the 10 ms frame where want ends.
+func checkPCM(t *testing.T, cases []pcmCase) {
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			notes, err := FromPCM(c.samples, c.rate, c.o)
+			checkMelody(t, notes)
+			ok, atMS, wantMS := err == nil && len(notes) == len(c.want), 0, 0
+			for i := 0; ok && i < len(notes); i++ {
+				n, want := notes[i], c.want[i]
+				inTime := n.MIDI == Rest || abs(atMS-wantMS) <= c.withinMS
+				ok = inTime && math.Abs(float64(n.MIDI)-want.midi) <= 0.5
+				atMS += int(n.Duration.Milliseconds())
+				wantMS += want.ms
+			}
+			if !ok || atMS < wantMS || atMS >= wantMS+10 {
+				t.Errorf("FromPCM = %s, %v; want %v, each note within %d ms", short(notes), err, c.want, c.withinMS)
+			}
+		})
 	}
+}
+
+func TestFromPCMFindsTheNotesOfAMelody(t *testing.T) {
+	t.Parallel()
+	const rate = 44100
+	ref := refNotes(t)
+	low := []tone{{40, 400}, {45, 400}, {49, 400}, {57, 400}}
+	high := []tone{{83, 400}, {81, 400}, {84, 400}, {86, 400}, {83, 400}}
+	tune := []tone{{65, 200}, {67, 200}, {68, 350}, {70, 250}, {68, 200}, {67, 200}, {68, 350},
+		{67, 200}, {65, 350}, {63, 400}, {65, 200}, {67, 500}}
+	scooped := []tone{{Rest, 200}, {67, 450}, {71, 450}, {69, 450}, {67, 600}, {64, 450}, {62, 450}, {67, 700}}
+	scoop := func(sec float64) float64 { return -1.2 * max(0, 1-sec/0.07) }
+	repeated := []tone{{Rest, 200}, {72, 545}, {72, 545}, {79, 545}, {79, 545}, {81, 545}, {81, 545}, {79, 1090}}
+	hiHats := []float64{0.4725, 1.0175, 1.5625, 2.1075, 2.6525, 3.1975, 3.7425, 4.2875}
+	held := []tone{{Rest, 200}, {69, 1200}, {Rest, 800}}
+	heldWithHits := withClicks(voice(held, rate), rate, 0.3, 0.5, 0.8, 1.1, 1.6, 1.8)
+	struck := []tone{{Rest, 200}, {69, 275}, {Rest, 25}, {69, 275}, {Rest, 25}, {69, 275}, {Rest, 25}, {69, 300},
+		{Rest, 200}, {TickMIDI, 15}, {Rest, 185}, {TickMIDI, 15}, {Rest, 385}}
+	leaps := []tone{{Rest, 200}, {60, 400}, {67, 400}, {64, 400}, {Rest, 200}}
+	leapsFound := []tone{{Rest, 190}, {60, 410}, {67, 400}, {64, 400}, {Rest, 200}}
+	minute := []tone{{69, 60000}}
+	var scale []tone
+	for k := range 20 {
+		scale = append(scale, tone{float64(60 + k), 500}, tone{Rest, 500})
+	}
+	cases := []pcmCase{
+		{"quiet audio", scaled(synth(ref, rate, false), 0x1p-30), rate, PCMOptions{}, ref, 50},
+		{"a low voice", synth(low, rate, false), rate, PCMOptions{}, low, 50},
+		{"a ringtone over a chord", ringtone(tune, rate), rate, PCMOptions{}, tune, 50},
+		{"a scooped note starts at its attack", play(scooped, rate, 95, sung, scoop), rate, PCMOptions{}, scooped, 30},
+		{"repeated notes with hi-hats off the beat", withClicks(voice(repeated, rate), rate, 0.08, hiHats...), rate, PCMOptions{}, repeated, 30},
+		{"without Drums, hits change nothing", heldWithHits, rate, PCMOptions{}, held, 30},
+		{"with Drums, hits strike a held note again and tick in a rest", heldWithHits, rate, PCMOptions{Drums: true}, struck, 30},
+		{"snapStarts moves each start back to the attack of the new pitch; the first note starts 1 frame early", synth(leaps, rate, true), rate, PCMOptions{}, leapsFound, 0},
+		{"sample times do not overflow a 32-bit int after about 48 s", synth(minute, rate, false), rate, PCMOptions{}, minute, 0},
+	}
+	for _, rate := range []int{44100, 48000} {
+		for _, square := range []bool{false, true} {
+			samples, gotRate, err := Decode(writeWAV(synth(ref, rate, square), rate, 1, 16, waveFormatPCM, false))
+			if err != nil || gotRate != rate {
+				t.Fatalf("Decode: %d Hz, %v", gotRate, err)
+			}
+			cases = append(cases, pcmCase{fmt.Sprintf("WAV at %d Hz, square wave %t", rate, square), samples, rate, PCMOptions{}, ref, 50})
+		}
+	}
+	for _, rate := range []int{16000, 44100, 48000} {
+		name := fmt.Sprintf("%d Hz, a 100 Hz tone 3.5 dB louder than the melody: equal loudness weights it 7 dB below 1 kHz", rate)
+		s := withSine(scaled(synth(high, rate, false), 0.2), rate, 100, 0.15)
+		cases = append(cases, pcmCase{name, s, rate, PCMOptions{}, high, 50})
+	}
+	for _, rate := range []int{44100, 22050, 11025, 16000} {
+		name := fmt.Sprintf("%d Hz, starts do not drift: a frame is 10 ms, not %d samples", rate, rate/100)
+		cases = append(cases, pcmCase{name, synth(scale, rate, true), rate, PCMOptions{}, scale, 15})
+	}
+	checkPCM(t, cases)
+}
+
+func TestFromPCMFindsOneNote(t *testing.T) {
+	const rate = 44100
+	a4 := []tone{{69, 500}}
+	sine := synth(a4, rate, false)
+	late := []tone{{Rest, 4}, {69, 1000}}
+	vibrato := func(sec float64) float64 { return 0.6 * math.Sin(2*math.Pi*5.5*sec) }
+	border := []tone{{60.5, 1200}}
+	octaves := withSine(withSine(make([]float32, rate*800/1000), rate, 440, 0.1), rate, 220, 0.025)
+	cases := []pcmCase{
+		{"MaxHz +Inf is no upper limit", sine, rate, PCMOptions{MaxHz: math.Inf(1)}, a4, 0},
+		{"the smallest MinHz is no lower limit", sine, rate, PCMOptions{MinHz: math.SmallestNonzeroFloat64}, a4, 0},
+		{"SilenceDB -Inf is no silence limit", sine, rate, PCMOptions{SilenceDB: math.Inf(-1)}, a4, 0},
+		{"MinHz = MaxHz = 440, Voicing 1: the range has 1 semitone, and a contrast equal to Voicing is voiced", sine, rate, PCMOptions{MinHz: 440, MaxHz: 440, Voicing: 1}, a4, 0},
+		{"MinHz at A4", sine, rate, PCMOptions{MinHz: MIDIHz(69)}, a4, 0},
+		{"MinNoteMS 10 keeps a note in the first frames", synth(late, rate, true), rate, PCMOptions{MinNoteMS: 10}, []tone{{69, 1004}}, 0},
+		{"MinNoteMS 20 keeps a note in the first frames", synth(late, rate, true), rate, PCMOptions{MinNoteMS: 20}, []tone{{69, 1004}}, 0},
+		{"vibrato at a semitone border", play(border, rate, 100, sung, vibrato), rate, PCMOptions{}, border, 0},
+		{"a sine an octave below and 12 dB lower does not take the note: the salience of 57 comes from the even partials of 69 and that sine", octaves, rate, PCMOptions{}, []tone{{69, 800}}, 0},
+		{"the same after 1 s of silence", append(make([]float32, rate), octaves...), rate, PCMOptions{}, []tone{{Rest, 1000}, {69, 800}}, 30},
+	}
+	for _, bad := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		for _, at := range []int{0, 100, 44099} {
+			second := []tone{{69, 1000}}
+			s := synth(second, rate, false)
+			s[at] = float32(bad)
+			cases = append(cases, pcmCase{fmt.Sprintf("sample %d is %v and counts as 0", at, bad), s, rate, PCMOptions{}, second, 0})
+		}
+	}
+	for _, midi := range []float64{57, 69} {
+		note := []tone{{midi, 800}}
+		s := play(note, rate, 100, harmonics(0.02, 0.1, 0.05, 0.04, 0.03, 0.02), steady)
+		cases = append(cases, pcmCase{fmt.Sprintf("MIDI %v with a weak first partial: 37%% of its salience comes from odd partials", midi), s, rate, PCMOptions{}, note, 0})
+	}
+	for _, rate := range []int{16000, 44100, 48000} {
+		for _, midi := range []float64{40, 45} {
+			note := []tone{{midi, 800}}
+			s := play(note, rate, 100, harmonics(0.1, 0.08, 0.06, 0.04, 0.03, 0.02), steady)
+			cases = append(cases, pcmCase{fmt.Sprintf("%d Hz, low MIDI %v: equal loudness weights its first partial down", rate, midi), s, rate, PCMOptions{}, note, 0})
+		}
+	}
+	checkPCM(t, cases)
+}
+
+func TestFromPCMNoiseOrAQuietNoteFarFromTheMelodyMakesNoNote(t *testing.T) {
+	t.Parallel()
+	const rate = 44100
+	note := func(midi float64, ms int) []float32 { return voice([]tone{{midi, ms}}, rate) }
+	last, y1, y2 := 0.0, 0.0, 0.0
+	hiss := noise(3, rate*120/1000, func(v float64) float64 {
+		rise := v - last
+		last = v
+		return 0.25 * rise
+	})
+	r := math.Exp(-math.Pi * 100 / rate)
+	consonant := noise(3, rate*120/1000, func(v float64) float64 {
+		y1, y2 = 0.07*v+2*r*math.Cos(2*math.Pi*3500/rate)*y1-r*r*y2, y1
+		return y1
+	})
+	steps := synth([]tone{{69, 500}, {72, 500}}, rate, false)
+	a4 := synth([]tone{{69, 300}}, rate, false)
+	sine6kHz := synth([]tone{{69 + 12*math.Log2(6000.0/440), 200}}, rate, false)
+	afterA4 := []tone{{Rest, 200}, {69, 300}}
+	checkPCM(t, []pcmCase{
+		{"C5 40 dB below A4 is silent (SilenceDB -30)", slices.Concat(steps[:rate/2], scaled(steps[rate/2:], 0.01)), rate, PCMOptions{}, []tone{{69, 500}, {Rest, 500}}, 0},
+		{"200 ms of noise do not hide the note after them", slices.Concat(noise(1, rate/5, white), a4), rate, PCMOptions{}, afterA4, 30},
+		{"200 ms of a 6 kHz tone above MaxHz do not hide the note after them", slices.Concat(sine6kHz, a4), rate, PCMOptions{MaxHz: 500}, afterA4, 30},
+		{"an s between two sung notes", slices.Concat(note(50, 400), hiss, note(52, 400)), rate, PCMOptions{}, []tone{{50, 400}, {Rest, 120}, {52, 400}}, 30},
+		{"a loud consonant between two sung notes", slices.Concat(note(50, 400), consonant, note(52, 400)), rate, PCMOptions{}, []tone{{50, 400}, {Rest, 120}, {52, 400}}, 30},
+		{"a long low last note 3 dB softer stays", slices.Concat(note(60, 400), note(57, 400), scaled(note(45, 1500), 0.6)), rate, PCMOptions{}, []tone{{60, 400}, {57, 400}, {45, 1425}, {Rest, 75}}, 30},
+		{"a quiet low note between two sung notes", slices.Concat(note(62, 400), scaled(note(48, 150), 0.3), note(62, 400)), rate, PCMOptions{}, []tone{{62, 400}, {Rest, 150}, {62, 400}}, 30},
+		{"a loud high note between two sung notes stays", slices.Concat(note(57, 400), note(83, 150), note(57, 400)), rate, PCMOptions{}, []tone{{57, 400}, {83, 150}, {57, 400}}, 30},
+	})
 }
 
 func TestFromPCMSilenceGivesNoNotesError(t *testing.T) {
 	for _, c := range []struct{ samples, frames int }{{0, 0}, {44100, 100}, {44101, 101}} {
 		_, err := FromPCM(make([]float32, c.samples), 44100, PCMOptions{})
+		want := NoNotesError{Seconds: float64(c.samples) / 44100, PeakDB: math.Inf(-1), RMSDB: math.Inf(-1), Frames: c.frames, Voicing: 3}
 		var nn *NoNotesError
-		if !errors.As(err, &nn) || nn.Voiced != 0 || nn.Seconds != float64(c.samples)/44100 {
-			t.Errorf("%d samples of silence: %v", c.samples, err)
-			continue
-		}
-		if nn.Frames != c.frames {
-			t.Errorf("%d samples: %d frames, want %d: each 10 ms that starts gets a frame", c.samples, nn.Frames, c.frames)
-		}
-		if nn.PeakDB != math.Inf(-1) || nn.RMSDB != math.Inf(-1) || !strings.Contains(err.Error(), " 0% voiced") {
-			t.Errorf("%d samples of silence: %v, want -Inf dBFS and 0%% voiced", c.samples, err)
+		if !errors.As(err, &nn) || *nn != want || !strings.Contains(err.Error(), " 0% voiced") {
+			t.Errorf("%d samples of silence: %+v, want %+v and 0%% voiced: each 10 ms that starts gets a frame", c.samples, err, want)
 		}
 	}
 }
@@ -233,36 +357,45 @@ func TestNoNotesErrorGivesThePercentOfVoicedFrames(t *testing.T) {
 	}
 }
 
-func TestFromPCMRateIsFrom100HzTo1MHz(t *testing.T) {
-	for _, c := range []struct {
-		name         string
-		rate         int
-		minHz, maxHz float64
-		want         string
-	}{
-		{"100 Hz", 100, 5, 20, "found no notes"},
-		{"1 MHz", 1_000_000, 0, 0, "found no notes"},
-		{"50 Hz, where 10 ms is 0 samples", 50, 5, 20, "sample rate"},
-		{"2^31-1 Hz", math.MaxInt32, 0, 0, "sample rate"},
-	} {
-		_, err := FromPCM(make([]float32, 100), c.rate, PCMOptions{MinHz: c.minHz, MaxHz: c.maxHz})
-		if err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("100 samples of 0 at %s: %v, want an error with %q", c.name, err, c.want)
+func TestFromPCMNoiseGivesNoNotesError(t *testing.T) {
+	for _, drums := range []bool{false, true} {
+		_, err := FromPCM(noise(1, 2*44100, white), 44100, PCMOptions{Drums: drums})
+		var nn *NoNotesError
+		if !errors.As(err, &nn) || nn.Seconds != 2 || nn.Frames == 0 || nn.BestContrast >= nn.Voicing || nn.RMSDB > -10 || nn.RMSDB < -12 {
+			t.Errorf("noise, Drums %t: %v; want no notes: drum ticks are not pitched notes", drums, err)
 		}
 	}
 }
 
-func TestFromPCMPitchRangeIsEmpty(t *testing.T) {
+func TestFromPCMContrastIsZeroWithNoPartialInRange(t *testing.T) {
+	_, err := FromPCM(synth([]tone{{69 + 12*math.Log2(4000.0/440), 500}}, 44100, false), 44100, PCMOptions{MaxHz: 200})
+	var nn *NoNotesError
+	if !errors.As(err, &nn) || nn.BestContrast != 0 {
+		t.Errorf("err %v", err)
+	}
+}
+
+func TestFromPCMRefusesABadRateOrAnEmptyPitchRange(t *testing.T) {
+	silence := make([]float32, 880)
+	a4 := synth([]tone{{69, 500}}, 44100, false)
 	for _, c := range []struct {
-		name string
-		rate int
-		o    PCMOptions
+		name    string
+		samples []float32
+		rate    int
+		o       PCMOptions
+		want    string
 	}{
-		{"MinHz above MaxHz", 44100, PCMOptions{MinHz: 1000, MaxHz: 500}},
-		{"lowest pitch at the Nyquist frequency", 880, PCMOptions{MinHz: 440}},
+		{"100 Hz is the lowest rate", silence[:100], 100, PCMOptions{MinHz: 5, MaxHz: 20}, "found no notes"},
+		{"1 MHz is the highest rate", silence[:100], 1_000_000, PCMOptions{}, "found no notes"},
+		{"50 Hz, where 10 ms is 0 samples", silence[:100], 50, PCMOptions{MinHz: 5, MaxHz: 20}, "sample rate"},
+		{"2^31-1 Hz", silence[:100], math.MaxInt32, PCMOptions{}, "sample rate"},
+		{"MinHz above MaxHz", silence, 44100, PCMOptions{MinHz: 1000, MaxHz: 500}, "pitch range is empty"},
+		{"lowest pitch at the Nyquist frequency", silence, 880, PCMOptions{MinHz: 440}, "pitch range is empty"},
+		{"MinHz +Inf leaves no pitch", a4, 44100, PCMOptions{MinHz: math.Inf(1)}, "pitch range is empty"},
+		{"the smallest MaxHz leaves no pitch", a4, 44100, PCMOptions{MaxHz: math.SmallestNonzeroFloat64}, "pitch range is empty"},
 	} {
-		if _, err := FromPCM(make([]float32, 880), c.rate, c.o); err == nil || !strings.Contains(err.Error(), "pitch range is empty") {
-			t.Errorf("%s: %v, want an empty pitch range", c.name, err)
+		if notes, err := FromPCM(c.samples, c.rate, c.o); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %s, %v; want an error with %q", c.name, short(notes), err, c.want)
 		}
 	}
 }
@@ -279,157 +412,13 @@ func TestFromPCMRefusesOptionsWithNoMeaning(t *testing.T) {
 	}
 }
 
-func TestFromPCMInfiniteOptionsMeanTheSameOnEachPlatform(t *testing.T) {
-	a4 := synth([]tone{{69, 500}}, 44100, false)
-	inf := math.Inf(1)
-	for _, c := range []struct {
-		name    string
-		o       PCMOptions
-		wantErr string
-	}{
-		{"MaxHz +Inf is no upper limit", PCMOptions{MaxHz: inf}, ""},
-		{"the smallest MinHz is no lower limit", PCMOptions{MinHz: math.SmallestNonzeroFloat64}, ""},
-		{"SilenceDB -Inf is no silence limit", PCMOptions{SilenceDB: -inf}, ""},
-		{"MinHz +Inf leaves no pitch", PCMOptions{MinHz: inf}, "pitch range is empty"},
-		{"the smallest MaxHz leaves no pitch", PCMOptions{MaxHz: math.SmallestNonzeroFloat64}, "pitch range is empty"},
-	} {
-		notes, err := FromPCM(a4, 44100, c.o)
-		if c.wantErr != "" {
-			if err == nil || !strings.Contains(err.Error(), c.wantErr) {
-				t.Errorf("%s: %s, %v; want an error with %q", c.name, short(notes), err, c.wantErr)
-			}
-		} else if err != nil || pitched(notes) != 1 || notes[0].MIDI != 69 {
-			t.Errorf("%s: %s, %v; want only A4", c.name, short(notes), err)
-		}
-	}
-}
-
-func TestFromPCMPitchRangeIncludesMinHzAndMaxHz(t *testing.T) {
-	for _, c := range []struct {
-		name string
-		o    PCMOptions
-	}{
-		{"MinHz = MaxHz = 440, Voicing 1: the range has 1 semitone, and a contrast equal to Voicing is voiced", PCMOptions{MinHz: 440, MaxHz: 440, Voicing: 1}},
-		{"MinHz at A4", PCMOptions{MinHz: MIDIHz(69)}},
-	} {
-		notes, err := FromPCM(synth([]tone{{69, 500}}, 44100, false), 44100, c.o)
-		if err != nil || pitched(notes) != 1 || notes[0].MIDI != 69 {
-			t.Errorf("A4, %s: %s, %v; want only A4", c.name, short(notes), err)
-		}
-	}
-}
-
-func TestFromPCMNote40DBBelowTheLoudestIsSilent(t *testing.T) {
-	s := synth([]tone{{69, 500}, {72, 500}}, 44100, false)
-	for i := len(s) / 2; i < len(s); i++ {
-		s[i] *= 0.01
-	}
-	notes, err := FromPCM(s, 44100, PCMOptions{})
-	if err != nil || pitched(notes) != 1 || notes[0].MIDI != 69 {
-		t.Errorf("A4, then C5 40 dB lower: %s, %v; want only A4 (SilenceDB -30)", short(notes), err)
-	}
-}
-
-func TestFromPCMFramesWithNoPitchDoNotHideTheNoteAfterThem(t *testing.T) {
-	for _, c := range []struct {
-		name   string
-		before []float32
-		o      PCMOptions
-	}{
-		{"noise", noise(1, 44100/5, white), PCMOptions{}},
-		{"a 6 kHz tone above MaxHz", synth([]tone{{69 + 12*math.Log2(6000.0/440), 200}}, 44100, false), PCMOptions{MaxHz: 500}},
-	} {
-		notes, err := FromPCM(slices.Concat(c.before, synth([]tone{{69, 300}}, 44100, false)), 44100, c.o)
-		if err != nil || pitched(notes) != 1 || notes[len(notes)-1].MIDI != 69 {
-			t.Errorf("200 ms of %s, then A4: %s, %v; want A4", c.name, short(notes), err)
-		}
-	}
-}
-
-func TestFromPCMQuietAudioKeepsItsMelody(t *testing.T) {
-	ref := refNotes(t)
-	s := synth(ref, 44100, false)
-	for i := range s {
-		s[i] *= 0x1p-30
-	}
-	checkTranscription(t, ref, s, 44100)
-}
-
-func TestFromPCMNoiseGivesNoNotesError(t *testing.T) {
-	s := noise(1, 2*44100, white)
-	for name, o := range map[string]PCMOptions{"no drums": {}, "drum ticks are not pitched notes": {Drums: true}} {
-		t.Run(name, func(t *testing.T) {
-			_, err := FromPCM(s, 44100, o)
-			var nn *NoNotesError
-			if !errors.As(err, &nn) {
-				t.Fatalf("noise: %v", err)
-			}
-			t.Log(err)
-			if nn.Seconds != 2 || nn.Frames == 0 || nn.BestContrast >= nn.Voicing || nn.RMSDB > -10 || nn.RMSDB < -12 {
-				t.Errorf("noise: %+v", nn)
-			}
-		})
-	}
-}
-
-func TestFromPCMLowVoiceKeepsItsPitch(t *testing.T) {
-	low := []tone{{40, 400}, {45, 400}, {49, 400}, {57, 400}}
-	notes, err := FromPCM(synth(low, 44100, false), 44100, PCMOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, f := fMeasure(low, notes); f < 1 {
-		t.Errorf("FromPCM = %v, want %v", notes, low)
-	}
-}
-
-func TestFromPCMFindsARingtoneOverAChord(t *testing.T) {
-	melody := []tone{{65, 200}, {67, 200}, {68, 350}, {70, 250}, {68, 200}, {67, 200}, {68, 350},
-		{67, 200}, {65, 350}, {63, 400}, {65, 200}, {67, 500}}
-	notes, err := FromPCM(ringtone(melody, 44100), 44100, PCMOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	checkTimes(t, notes)
-	p, r, f := fMeasure(melody, notes)
-	t.Logf("P %.3f R %.3f F %.3f\n%v", p, r, f, notes)
-	if f < 1 {
-		t.Errorf("F-measure %.3f, want 1", f)
-	}
-}
-
-func TestFromPCMTakesANonFiniteSampleAsZero(t *testing.T) {
-	for _, bad := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
-		for _, at := range []int{0, 100, 44099} {
-			s := synth([]tone{{69, 1000}}, 44100, false)
-			s[at] = float32(bad)
-			notes, err := FromPCM(s, 44100, PCMOptions{})
-			if err != nil || pitched(notes) != 1 || notes[0].MIDI != 69 {
-				t.Errorf("sample %d is %v: %s, %v", at, bad, short(notes), err)
-			}
-		}
-	}
-}
-
-func TestFromPCMContrastIsZeroWithNoPartialInRange(t *testing.T) {
-	_, err := FromPCM(synth([]tone{{69 + 12*math.Log2(4000.0/440), 500}}, 44100, false), 44100, PCMOptions{MaxHz: 200})
-	var nn *NoNotesError
-	if !errors.As(err, &nn) || nn.BestContrast != 0 {
-		t.Errorf("err %v", err)
-	}
-}
-
 func TestFromPCMNotesStopAtMIDI127(t *testing.T) {
 	notes, err := FromPCM(synth([]tone{{69 + 12*math.Log2(15000.0/440), 500}}, 44100, false), 44100, PCMOptions{MaxHz: 20000})
 	var nn *NoNotesError
 	if err != nil && !errors.As(err, &nn) {
 		t.Fatal(err)
 	}
-	for _, n := range notes {
-		if n.MIDI > 127 {
-			t.Errorf("FromPCM = %s: MIDI %d", short(notes), n.MIDI)
-		}
-	}
+	checkMelody(t, notes)
 }
 
 func BenchmarkFromPCM(b *testing.B) {
@@ -455,8 +444,8 @@ func TestFMeasureFindsTheMaximumMatchingAsMirEval(t *testing.T) {
 		{MIDI: 69, Start: 0, Duration: 60 * time.Millisecond},
 		{MIDI: 69, Start: 60 * time.Millisecond, Duration: 100 * time.Millisecond},
 	}
-	if p, r, f := fMeasure(ref, est); f != 1 {
-		t.Errorf("onsets 40 and 100 ms against 0 and 60 ms: P %.2f R %.2f F %.2f, want F 1 (each pair is within 50 ms)", p, r, f)
+	if f := fMeasure(ref, est); f != 1 {
+		t.Errorf("onsets 40 and 100 ms against 0 and 60 ms: F %.2f, want 1 (each pair is within 50 ms)", f)
 	}
 }
 
@@ -474,34 +463,20 @@ func TestFromPCMLongerThan30MinIsAnError(t *testing.T) {
 	}
 }
 
-func TestFromPCMOneMinuteGivesAOneMinuteMelody(t *testing.T) {
-	t.Parallel()
-	notes, err := FromPCM(synth([]tone{{69, 60000}}, 44100, false), 44100, PCMOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if last := notes[len(notes)-1]; last.Start+last.Duration != time.Minute {
-		t.Errorf("melody %s ends at %v; want 1m0s: sample times must not overflow a 32-bit int after about 48 s", short(notes), last.Start+last.Duration)
-	}
-}
-
 func TestFromPCMQuieterChordKeepsTheMelody(t *testing.T) {
 	t.Parallel()
 	r := rand.New(rand.NewPCG(11, 12))
-	const rate = 44100
+	const rate, trials = 44100, 20
 	sum := 0.0
-	const trials = 20
-	for trial := range trials {
+	for range trials {
 		var melody []tone
 		for len(melody) < 8 {
 			m := float64(64 + r.IntN(20))
-			if len(melody) > 0 && melody[len(melody)-1].midi == m {
-				continue
+			if len(melody) == 0 || melody[len(melody)-1].midi != m {
+				melody = append(melody, tone{m, 250 + 50*r.IntN(6)})
 			}
-			melody = append(melody, tone{m, 250 + 50*r.IntN(6)})
 		}
-		s := synth(melody, rate, true)
-		root := 40 + r.IntN(12)
+		s, root := synth(melody, rate, true), 40+r.IntN(12)
 		for _, k := range []int{root, root + 4, root + 7} {
 			withSine(s, rate, MIDIHz(k), 0.12)
 		}
@@ -509,119 +484,15 @@ func TestFromPCMQuieterChordKeepsTheMelody(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, _, f := fMeasure(melody, notes)
-		t.Logf("trial %d: F %.2f", trial, f)
-		sum += f
+		sum += fMeasure(melody, notes)
 	}
 	if mean := sum / trials; mean < 0.95 {
 		t.Errorf("mean F-measure %.3f over %d melodies over a chord 12 dB lower, want 0.95 or more", mean, trials)
 	}
 }
 
-func onsetErrors(ref []tone, est []Note) []int {
-	const noMatchMS = 1000
-	var errs []int
-	t := 0
-	for _, r := range ref {
-		if r.midi != Rest {
-			best := noMatchMS
-			for _, e := range est {
-				if e.MIDI != Rest && math.Abs(float64(e.MIDI)-r.midi) <= 0.5 {
-					best = min(best, abs(int(e.Start/time.Millisecond)-t))
-				}
-			}
-			errs = append(errs, best)
-		}
-		t += r.ms
-	}
-	return errs
-}
-
-func pitched(notes []Note) int {
-	return len(notes) - len(slices.DeleteFunc(slices.Clone(notes), func(n Note) bool { return n.MIDI != Rest }))
-}
-
-func TestFromPCMScoopedNoteStartsAtItsAttack(t *testing.T) {
-	ref := []tone{{Rest, 200}, {67, 450}, {71, 450}, {69, 450}, {67, 600}, {64, 450}, {62, 450}, {67, 700}}
-	notes, err := FromPCM(play(ref, 44100, 95, sung, func(sec float64) float64 { return -1.2 * max(0, 1-sec/0.07) }), 44100, PCMOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	errs := onsetErrors(ref, notes)
-	t.Logf("onset errors %v ms\n%v", errs, notes)
-	if slices.Max(errs) > 30 {
-		t.Errorf("onset errors %v ms, want all within 30 ms", errs)
-	}
-}
-
-func TestFromPCMRepeatedNotesWithHiHatsOffBeat(t *testing.T) {
-	b := 545
-	ref := []tone{{Rest, 200}, {72, b}, {72, b}, {79, b}, {79, b}, {81, b}, {81, b}, {79, 2 * b}}
-	s := voice(ref, 44100)
-	var hats []float64
-	for t := 0.2 + float64(b)/2000; t < 4.5; t += float64(b) / 1000 {
-		hats = append(hats, t)
-	}
-	withClicks(s, 44100, 0.08, hats...)
-	notes, err := FromPCM(s, 44100, PCMOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	errs := onsetErrors(ref, notes)
-	t.Logf("onset errors %v ms\n%v", errs, notes)
-	if n := pitched(notes); n != 7 || slices.Max(errs) > 30 {
-		t.Errorf("%d notes with onset errors %v ms, want 7 notes within 30 ms", n, errs)
-	}
-}
-
-func TestFromPCMDrumsStrikeNotesAgainAndTickInRests(t *testing.T) {
-	ref := []tone{{Rest, 200}, {69, 1200}, {Rest, 800}}
-	s := voice(ref, 44100)
-	withClicks(s, 44100, 0.3, 0.5, 0.8, 1.1, 1.6, 1.8)
-
-	plain, err := FromPCM(s, 44100, PCMOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n := pitched(plain); n != 1 {
-		t.Errorf("without Drums: %d pitched notes, want 1\n%v", n, plain)
-	}
-
-	notes, err := FromPCM(s, 44100, PCMOptions{Drums: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("%v", notes)
-	var strikes, ticks []int
-	for _, n := range notes {
-		ms := int(n.Start / time.Millisecond)
-		switch n.MIDI {
-		case 69:
-			strikes = append(strikes, ms)
-		case TickMIDI:
-			ticks = append(ticks, ms)
-		}
-	}
-	near := func(got []int, want []int) bool {
-		if len(got) != len(want) {
-			return false
-		}
-		for i := range got {
-			if abs(got[i]-want[i]) > 30 {
-				return false
-			}
-		}
-		return true
-	}
-	if !near(strikes, []int{200, 500, 800, 1100}) || !near(ticks, []int{1600, 1800}) {
-		t.Errorf("A4 strikes at %v ms (want 200 500 800 1100), ticks at %v ms (want 1600 1800)", strikes, ticks)
-	}
-	checkTimes(t, notes)
-}
-
 func TestFromPCMGivesTheSameNotesWithOneOrEightWorkers(t *testing.T) {
-	s := voice(slices.Concat(refNotes(t), refNotes(t)), 44100)
-	withClicks(s, 44100, 0.3, 1.1, 3.3, 5.5, 7.7)
+	s := withClicks(voice(slices.Concat(refNotes(t), refNotes(t)), 44100), 44100, 0.3, 1.1, 3.3, 5.5, 7.7)
 	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(0))
 	var got [2][]Note
 	for i, procs := range []int{1, 8} {
@@ -637,178 +508,12 @@ func TestFromPCMGivesTheSameNotesWithOneOrEightWorkers(t *testing.T) {
 	}
 }
 
-func TestFromPCMShortMinNoteKeepsANoteInTheFirstFrames(t *testing.T) {
-	s := synth([]tone{{Rest, 4}, {69, 1000}}, 44100, true)
-	for _, ms := range []int{10, 20} {
-		notes, err := FromPCM(s, 44100, PCMOptions{MinNoteMS: ms})
-		if err != nil || pitched(notes) == 0 {
-			t.Errorf("min note %d ms: %d pitched notes, %v", ms, pitched(notes), err)
-		}
-	}
-}
-
-func TestFromPCMNoteStartsDoNotDriftAtRatesThatAreNotAMultipleOf100Hz(t *testing.T) {
-	t.Parallel()
-	var ref []tone
-	for k := range 20 {
-		ref = append(ref, tone{float64(60 + k), 500}, tone{Rest, 500})
-	}
-	for _, rate := range []int{44100, 22050, 11025, 16000} {
-		notes, err := FromPCM(synth(ref, rate, true), rate, PCMOptions{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if errs := onsetErrors(ref, notes); slices.Max(errs) > 15 {
-			t.Errorf("%d Hz: onset errors %v ms, want all within 15 ms: a frame is 10 ms, not %d samples", rate, errs, rate*hopMS/1000)
-		}
-	}
-}
-
 func TestFrameRMSHearsOnlyTheSamplesAroundTheFrame(t *testing.T) {
 	s := make([]float32, 100)
 	s[30] = 1
-	var hear []int
-	for i, v := range frameRMS(s, 10, 1000, 10) {
-		if v > 0 {
-			hear = append(hear, i)
-		}
-	}
-	if !slices.Equal(hear, []int{3}) {
-		t.Errorf("a click at sample 30, frames every 10 samples, width 10: frames %v hear it, want only frame 3", hear)
-	}
-}
-
-func TestFromPCMNoiseOrAQuietNoteFarFromTheMelodyMakesNoNote(t *testing.T) {
-	t.Parallel()
-	const rate = 44100
-	last, y1, y2 := 0.0, 0.0, 0.0
-	hiss := noise(3, rate*120/1000, func(v float64) float64 {
-		rise := v - last
-		last = v
-		return 0.25 * rise
-	})
-	r := math.Exp(-math.Pi * 100 / rate)
-	consonant := noise(3, rate*120/1000, func(v float64) float64 {
-		y1, y2 = 0.07*v+2*r*math.Cos(2*math.Pi*3500/rate)*y1-r*r*y2, y1
-		return y1
-	})
-	note := func(midi float64) []float32 { return voice([]tone{{midi, 400}}, rate) }
-	for _, c := range []struct {
-		name    string
-		samples []float32
-		want    []int
-	}{
-		{"an s between two sung notes", slices.Concat(note(50), hiss, note(52)), []int{50, 52}},
-		{"a loud consonant between two sung notes", slices.Concat(note(50), consonant, note(52)), []int{50, 52}},
-		{"a long low last note 3 dB softer stays", slices.Concat(note(60), note(57), scaled(voice([]tone{{45, 1500}}, rate), 0.6)), []int{60, 57, 45}},
-		{"a quiet low note between two sung notes", slices.Concat(note(62), scaled(voice([]tone{{48, 150}}, rate), 0.3), note(62)), []int{62, 62}},
-		{"a loud high note between two sung notes stays", slices.Concat(note(57), voice([]tone{{83, 150}}, rate), note(57)), []int{57, 83, 57}},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			notes, err := FromPCM(c.samples, rate, PCMOptions{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			var got []int
-			for _, n := range notes {
-				if n.MIDI != Rest {
-					got = append(got, n.MIDI)
-				}
-			}
-			if !slices.Equal(got, c.want) {
-				t.Errorf("pitched notes %v, want %v", got, c.want)
-			}
-		})
-	}
-}
-
-func TestFromPCMVibratoAtASemitoneBorderIsOneNote(t *testing.T) {
-	const rate = 44100
-	vibrato := func(sec float64) float64 { return 0.6 * math.Sin(2*math.Pi*5.5*sec) }
-	notes, err := FromPCM(play([]tone{{60.5, 1200}}, rate, 100, sung, vibrato), rate, PCMOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got []int
-	for _, n := range notes {
-		if n.MIDI != Rest {
-			got = append(got, n.MIDI)
-		}
-	}
-	if len(got) != 1 || (got[0] != 60 && got[0] != 61) {
-		t.Errorf("pitched notes %v, want one note 60 or 61", got)
-	}
-}
-
-func TestFromPCMQuietSineAnOctaveBelowDoesNotTakeTheMelody(t *testing.T) {
-	const rate = 44100
-	s := withSine(withSine(make([]float32, rate*800/1000), rate, 440, 0.1), rate, 220, 0.025)
-	for _, silence := range []int{0, rate} {
-		notes, err := FromPCM(append(make([]float32, silence), s...), rate, PCMOptions{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if last := notes[len(notes)-1]; len(notes) > 2 || last.MIDI != 69 {
-			t.Errorf("after %d s of silence: FromPCM = %v, want one note 69: the salience of 57 comes from the even partials of 69 and a sine 12 dB below it", silence/rate, notes)
-		}
-	}
-}
-
-func TestFromPCMWeakFirstPartialKeepsItsPitch(t *testing.T) {
-	const rate = 44100
-	sungAh := harmonics(0.02, 0.1, 0.05, 0.04, 0.03, 0.02)
-	for _, midi := range []int{57, 69} {
-		notes, err := FromPCM(play([]tone{{float64(midi), 800}}, rate, 100, sungAh, steady), rate, PCMOptions{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(notes) != 1 || notes[0].MIDI != midi {
-			t.Errorf("MIDI %d: FromPCM = %v, want one note %d: 37%% of its salience comes from odd partials", midi, notes, midi)
-		}
-	}
-}
-
-func TestFromPCMLoud100HzToneDoesNotTakeAMelodyAt1kHz(t *testing.T) {
-	melody := []tone{{83, 400}, {81, 400}, {84, 400}, {86, 400}, {83, 400}}
-	for _, rate := range []int{16000, 44100, 48000} {
-		s := synth(melody, rate, false)
-		notes, err := FromPCM(withSine(scaled(s, 0.2), rate, 100, 0.15), rate, PCMOptions{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, _, f := fMeasure(melody, notes); f < 1 {
-			t.Errorf("%d Hz: FromPCM = %v, want %v: the tone is 3.5 dB louder, but equal loudness weights 100 Hz 7 dB below 1 kHz", rate, notes, melody)
-		}
-	}
-}
-
-func TestFromPCMLoneLowSungNoteKeepsItsPitch(t *testing.T) {
-	sungAh := harmonics(0.1, 0.08, 0.06, 0.04, 0.03, 0.02)
-	for _, rate := range []int{16000, 44100, 48000} {
-		for _, midi := range []int{40, 45} {
-			notes, err := FromPCM(play([]tone{{float64(midi), 800}}, rate, 100, sungAh, steady), rate, PCMOptions{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(notes) != 1 || notes[0].MIDI != midi {
-				t.Errorf("%d Hz, MIDI %d: FromPCM = %v, want one note %d: equal loudness weights its first partial down", rate, midi, notes, midi)
-			}
-		}
-	}
-}
-
-func TestFromPCMStartsANewPitchAtItsAttack(t *testing.T) {
-	s := synth([]tone{{Rest, 200}, {60, 400}, {67, 400}, {64, 400}, {Rest, 200}}, 44100, true)
-	notes, err := FromPCM(s, 44100, PCMOptions{})
-	want := map[int]time.Duration{67: 600 * time.Millisecond, 64: 1000 * time.Millisecond}
-	got := map[int]time.Duration{}
-	for _, n := range notes {
-		if _, ok := want[n.MIDI]; ok {
-			got[n.MIDI] = n.Start
-		}
-	}
-	if err != nil || !maps.Equal(got, want) {
-		t.Errorf("starts %v, %v; want %v: snapStarts moves each start back to the attack of the new pitch", got, err, want)
+	want := []float64{3: math.Sqrt(0.1), 9: 0}
+	if got := frameRMS(s, 10, 1000, 10); !slices.Equal(got, want) {
+		t.Errorf("a click at sample 30, frames every 10 samples, width 10: RMS %v, want %v: only frame 3 hears it", got, want)
 	}
 }
 
@@ -835,15 +540,6 @@ func randomMelody(rng *rand.Rand, n int) []tone {
 		midi = next
 	}
 	return m
-}
-
-// scaled returns a copy of s times g.
-func scaled(s []float32, g float64) []float32 {
-	out := make([]float32, len(s))
-	for i, v := range s {
-		out[i] = float32(float64(v) * g)
-	}
-	return out
 }
 
 // notesMoved reports whether got has the pitched notes of want, each
