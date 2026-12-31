@@ -188,18 +188,19 @@ func splitRepeats(steps []step, L grid[float32], rate, minF int) []step {
 func absorbScoops(steps []step) []step {
 	var out []step
 	for k, s := range steps {
-		shortWithNext := k+1 < len(steps) && s.midi != Rest && s.ms <= scoopMS
-		if shortWithNext {
-			nx := steps[k+1]
-			scoopsIntoNext := nx.midi != Rest && iabs(nx.midi-s.midi) <= 2 && nx.ms >= 2*s.ms
-			if scoopsIntoNext {
-				steps[k+1].ms += s.ms
-				continue
-			}
+		isScoop := k+1 < len(steps) && s.ms <= scoopMS && near(s, steps[k+1], 2) && steps[k+1].ms >= 2*s.ms
+		if isScoop {
+			steps[k+1].ms += s.ms
+			continue
 		}
 		out = append(out, s)
 	}
 	return out
+}
+
+// near reports whether a and b are pitched and n semitones or less apart.
+func near(a, b step, n int) bool {
+	return a.midi != Rest && b.midi != Rest && iabs(a.midi-b.midi) <= n
 }
 
 // fixSpikes gives a note the pitch of a pitched neighbor when the note is
@@ -267,12 +268,12 @@ func dropNoiseNotes(steps []step, rms []float64, L grid[float32]) []step {
 	// Step 2: Find the far notes that are quiet, or that can be noise.
 	const toFind = 1
 	flat := make([]float64, L.rows)
-	near := func(k int) []int { return around(pitched, k, 2) }
+	nearby := func(k int) []int { return around(pitched, k, 2) }
 	var drop, noisy []int
 	for k, i := range pitched {
 		var levels [4]float64
 		n, far := 0, 0
-		for _, j := range near(k) {
+		for _, j := range nearby(k) {
 			if j != i {
 				levels[n] = level[j]
 				n++
@@ -289,7 +290,7 @@ func dropNoiseNotes(steps []step, rms []float64, L grid[float32]) []step {
 			continue
 		}
 		noisy = append(noisy, k)
-		for _, j := range near(k) {
+		for _, j := range nearby(k) {
 			frames := ofStep(j, flat)
 			for t := range frames {
 				frames[t] = toFind
@@ -305,7 +306,7 @@ func dropNoiseNotes(steps []step, rms []float64, L grid[float32]) []step {
 	for _, k := range noisy {
 		var around [4]float64
 		n := 0
-		for _, j := range near(k) {
+		for _, j := range nearby(k) {
 			if j != pitched[k] {
 				around[n] = medianOf(ofStep(j, flat))
 				n++
@@ -376,7 +377,7 @@ func joinABA(steps []step, onsets []bool) []step {
 		s := steps[k]
 		if len(out) > 0 && k+1 < len(steps) {
 			a, c := out[len(out)-1], steps[k+1]
-			isABA := s.midi != Rest && a.midi != Rest && a.midi == c.midi && iabs(s.midi-a.midi) == 1 && s.ms <= vibratoMS
+			isABA := a.midi == c.midi && near(s, a, 1) && s.ms <= vibratoMS
 			noAttack := !onsetNear(onsets, f) && !onsetNear(onsets, f+s.ms/hopMS)
 			if isABA && noAttack {
 				out[len(out)-1].ms += s.ms + c.ms
@@ -407,7 +408,7 @@ func holdNotes(steps []step, onsets []bool) []step {
 		// Step 1: Join a short departure with no onset into the note.
 		if len(out) > 0 {
 			cur := &out[len(out)-1]
-			isDeparture := s.midi != Rest && cur.midi != Rest && iabs(s.midi-cur.midi) <= 1 && s.ms < vibratoMS
+			isDeparture := near(s, *cur, 1) && s.ms < vibratoMS
 			if isDeparture && !onsetNear(onsets, start) {
 				frames[s.midi] += s.ms
 				lo, hi = min(lo, s.midi), max(hi, s.midi)
