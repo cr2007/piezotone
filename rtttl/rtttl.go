@@ -154,8 +154,8 @@ func headerName(s string) (string, []string) {
 func appendTokens(toks []token, midi int, d time.Duration, bpm int) []token {
 	whole := 4 * float64(time.Minute) / float64(bpm)
 	for left := float64(d); ; {
-		best, bestErr := token{midi, 32, false}, math.Inf(1)
-		for _, dur := range []int{1, 2, 4, 8, 16, 32} {
+		best, bestErr := token{}, math.Inf(1)
+		for dur := 1; dur <= 32; dur *= 2 {
 			for _, dot := range []bool{false, true} {
 				t := token{midi, dur, dot}
 				if e := math.Abs(left - t.ns(whole)); e < bestErr {
