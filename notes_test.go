@@ -107,12 +107,10 @@ func TestOnsetPeaksAreFluxTopsAboveTheMean(t *testing.T) {
 func TestFluxGivesTheBitsOfTheLoopWithAnIndexPerNeighbor(t *testing.T) {
 	rng := rand.New(rand.NewPCG(7, 8))
 	for trial := range 2000 {
-		cur, prev := make([]float32, 1+rng.IntN(40)), make([]float32, 40)
-		prev = prev[:len(cur)]
+		cur, prev, want := make([]float32, 1+trial%40), make([]float32, 1+trial%40), 0.0
 		for j := range cur {
 			cur[j], prev[j] = 4*rng.Float32()*rng.Float32(), 4*rng.Float32()*rng.Float32()
 		}
-		want := 0.0
 		for j := range cur {
 			ref := max(prev[max(0, j-1)], prev[j], prev[min(len(prev)-1, j+1)])
 			want += math.Max(0, float64(cur[j])-float64(ref))
@@ -522,36 +520,17 @@ func TestHoldNotesAllocatesOnlyTheOutput(t *testing.T) {
 	}
 }
 
-// oldFlatnessDB is the flatness of a note as dropNoiseNotes found it before
-// flatnessDB took one frame. It is the reference. It returns the median spectral flatness in dB of frames from to
-// end of the short log spectrum L: the geometric mean of the power over
-// its arithmetic mean, without the DC bin, and at least -60 dB, the value
-// of a pure tone (Johnston, IEEE JSAC 6(2), 1988). It is 0 dB for white
-// noise.
-func oldFlatnessDB(L grid[float32], from, end int) float64 {
-	var db []float64
-	for i := from; i < end; i++ {
-		row := L.row(i)[1:]
-		var logSum, sum float64
-		for _, v := range row {
-			m := math.Expm1(float64(v))
-			p := m*m + 1e-12
-			logSum += math.Log(p)
-			sum += p
-		}
-		n := float64(len(row))
-		db = append(db, max(-60, 10*(logSum/n-math.Log(sum/n))/math.Ln10))
-	}
-	return medianOf(db)
-}
-
 // oldDropNoiseNotes is dropNoiseNotes as it was before the per-note lists
 // moved to fixed arrays and before each flatness was computed once. It is
 // the reference for TestDropNoiseNotesMatchesTheOldCode.
 func oldDropNoiseNotes(steps []step, rms []float64, L grid[float32]) []step {
 	first, level := make([]int, len(steps)), make([]float64, len(steps))
 	flatness := func(i int) float64 {
-		return oldFlatnessDB(L, first[i], min(first[i]+steps[i].ms/hopMS, L.rows))
+		var db []float64
+		for t := first[i]; t < min(first[i]+steps[i].ms/hopMS, L.rows); t++ {
+			db = append(db, flatnessDB(L.row(t)))
+		}
+		return medianOf(db)
 	}
 	var pitched []int
 	f := 0

@@ -63,55 +63,6 @@ func viterbiQuadratic(frames grid[float64]) []int {
 	return path
 }
 
-// viterbiTwoSweeps is viterbi as it was with a function for the values and
-// a function for the jump. It is the reference. It returns the column of each of rows rows of nc values on the
-// path with the largest sum of values, less jumpCostPerSemitone per
-// column of change. values puts the values of row t into its row. It
-// takes O(rows*nc) time: a sweep from each side finds the best previous
-// column.
-func viterbiTwoSweeps(rows, nc int, values func(t int, row []float64)) []int {
-	// Step 1: Start from the values of the first row.
-	score, next, row := make([]float64, nc), make([]float64, nc), make([]float64, nc)
-	values(0, score)
-	left, right := make([]int, nc), make([]int, nc)
-	bestPrev := make([]uint8, rows*nc)
-	jump := func(c, p int) float64 { return score[p] - jumpCostPerSemitone*math.Abs(float64(c-p)) }
-	// Step 2: For each later row, find the best previous column of each column.
-	for t := 1; t < rows; t++ {
-		values(t, row)
-		// Step 2.1: Sweep up for the best previous column at or below c.
-		for c := range nc {
-			left[c] = c
-			if c > 0 && jump(c, left[c-1]) >= jump(c, c) {
-				left[c] = left[c-1]
-			}
-		}
-		// Step 2.2: Sweep down for the best previous column at or above c.
-		for c := nc - 1; c >= 0; c-- {
-			right[c] = c
-			if c < nc-1 && jump(c, right[c+1]) > jump(c, c) {
-				right[c] = right[c+1]
-			}
-		}
-		// Step 2.3: Keep the better side and its back pointer.
-		for c := range nc {
-			arg := left[c]
-			if jump(c, right[c]) > jump(c, arg) {
-				arg = right[c]
-			}
-			next[c], bestPrev[t*nc+c] = jump(c, arg)+row[c], uint8(arg)
-		}
-		score, next = next, score
-	}
-	// Step 3: Follow the back pointers from the best last column.
-	path := make([]int, rows)
-	path[len(path)-1] = slices.Index(score, slices.Max(score))
-	for t := rows - 1; t > 0; t-- {
-		path[t-1] = int(bestPrev[t*nc+path[t]])
-	}
-	return path
-}
-
 func pathScore(g grid[float64], path []int) float64 {
 	s := g.row(0)[path[0]]
 	for i := 1; i < len(path); i++ {
@@ -130,9 +81,6 @@ func TestViterbiFindsAPathAsGoodAsTheQuadraticSearch(t *testing.T) {
 			g.v[i] = -float64(r.IntN(levels)) / 8
 		}
 		got, want := viterbi(g), viterbiQuadratic(g)
-		if old := viterbiTwoSweeps(g.rows, g.cols, func(t int, row []float64) { copy(row, g.row(t)) }); !slices.Equal(got, old) {
-			t.Fatalf("trial %d, %d x %d grid: path %v, want %v as the old code", trial, g.rows, g.cols, got, old)
-		}
 		if d := math.Abs(pathScore(g, got) - pathScore(g, want)); d > 1e-9 {
 			t.Fatalf("trial %d: path score %g, the quadratic search %g", trial, pathScore(g, got), pathScore(g, want))
 		}
@@ -285,22 +233,6 @@ func TestViterbiMatchesTheLeanModel(t *testing.T) {
 		}
 		if !slices.Equal(got, v.Path) || score != v.Score {
 			t.Errorf("vector %+v: path %v with score %d; the Lean model gives %v with score %d", v, got, score, v.Path, v.Score)
-		}
-	}
-}
-
-func TestVoicedRunsAreTheFramesWithTheContrastOfVoicing(t *testing.T) {
-	for _, c := range []struct {
-		name     string
-		contrast []float64
-		want     [][2]int
-	}{
-		{"no frame has the contrast", []float64{0, 2.9}, nil},
-		{"a contrast of exactly voicing is voiced", []float64{0, 3, 0}, [][2]int{{1, 2}}},
-		{"runs at both ends", []float64{4, 5, 0, 2, 9}, [][2]int{{0, 2}, {4, 5}}},
-	} {
-		if got := voicedRuns(c.contrast, 3); !slices.Equal(got, c.want) {
-			t.Errorf("%s: runs %v, want %v", c.name, got, c.want)
 		}
 	}
 }

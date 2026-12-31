@@ -43,7 +43,7 @@ func TestOddShareMarksTheOctaveBelowATone(t *testing.T) {
 
 func TestMaskSubharmonicsMasksOnlyContoursWithLittleOddSalience(t *testing.T) {
 	type line struct {
-		col      int
+		col, len int
 		sal, odd float64
 		masked   bool
 	}
@@ -52,13 +52,16 @@ func TestMaskSubharmonicsMasksOnlyContoursWithLittleOddSalience(t *testing.T) {
 		frames, nc int
 		lines      []line
 	}{
-		{"a contour with no odd partials is masked, one with odd partials is kept", 30, 40, []line{{10, 1, 0, true}, {22, 1, 0.6, false}}},
-		{"an odd share of exactly maxSubOddShare is no subharmonic", 10, 8, []line{{3, 10, 10 * maxSubOddShare, false}}},
+		{"a contour with no odd partials is masked, one with odd partials is kept", 30, 40, []line{{10, 30, 1, 0, true}, {22, 30, 1, 0.6, false}}},
+		{"an odd share of exactly maxSubOddShare is no subharmonic", 10, 8, []line{{3, 10, 10, 10 * maxSubOddShare, false}}},
+		{"each odd share comes before the first clear: column 4 is in two contours", 30, 8, []line{{3, 30, 1, 0, true}, {4, 30, 1, 0.25, true}, {5, 10, 1.2, 0, true}}},
 	} {
 		sal, odd := newGrid[float64](c.frames, c.nc), newGrid[float64](c.frames, c.nc)
 		for i := range c.frames {
 			for _, l := range c.lines {
-				sal.row(i)[l.col], odd.row(i)[l.col] = l.sal, l.odd
+				if i < l.len {
+					sal.row(i)[l.col], odd.row(i)[l.col] = l.sal, l.odd
+				}
 			}
 		}
 		maskSubharmonics(sal, odd)
@@ -68,23 +71,6 @@ func TestMaskSubharmonicsMasksOnlyContoursWithLittleOddSalience(t *testing.T) {
 					t.Fatalf("%s: frame %d, column %d masked: %t, want %t", c.name, i, l.col, !l.masked, l.masked)
 				}
 			}
-		}
-	}
-}
-
-func TestMaskSubharmonicsFindsEachOddShareBeforeItClearsACell(t *testing.T) {
-	sal, odd := newGrid[float64](30, 8), newGrid[float64](30, 8)
-	for i := range sal.rows {
-		copy(sal.row(i), []float64{0, 0, 0, 1, 1})
-		odd.row(i)[4] = 0.25
-		if higherSubharmonicSharesColumn4 := i < minContourFrames; higherSubharmonicSharesColumn4 {
-			sal.row(i)[5] = 1.2
-		}
-	}
-	maskSubharmonics(sal, odd)
-	for i, v := range sal.v {
-		if v != 0 {
-			t.Fatalf("frame %d, column %d: salience %g, want 0: the odd share of each contour is 0.25 or less", i/sal.cols, i%sal.cols, v)
 		}
 	}
 }
