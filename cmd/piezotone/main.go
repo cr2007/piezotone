@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"flag"
 	"fmt"
@@ -85,11 +86,11 @@ func cli(args []string, stdout, stderr io.Writer) int {
 	}
 	var nn *piezotone.NoNotesError
 	if errors.As(err, &nn) {
+		text := hint
 		if silent := math.IsInf(nn.PeakDB, -1); silent {
-			fmt.Fprintln(stderr, silentHint)
-		} else {
-			fmt.Fprintln(stderr, hint)
+			text = silentHint
 		}
+		fmt.Fprintln(stderr, text)
 	}
 	return 2
 }
@@ -113,21 +114,18 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return errors.Join(errFlagPrinted, err)
 	}
-	if fs.NArg() != 1 {
+	knownFormat := *format == "opendisplay" || *format == "rtttl" || *format == "midi"
+	switch {
+	case fs.NArg() != 1:
 		fs.Usage()
 		return errors.New("give one FILE")
-	}
-	if *maxNotes < 0 {
+	case *maxNotes < 0:
 		return fmt.Errorf("-max-notes %d is negative; give N > 0 to cut, or 0 to keep all notes", *maxNotes)
-	}
-	if !(*voicing > 0) {
+	case !(*voicing > 0):
 		return fmt.Errorf("-voicing %v is not above 0; give V > 0, for example 2.5 to find more notes", *voicing)
-	}
-	if *minNote <= 0 {
+	case *minNote <= 0:
 		return fmt.Errorf("-min-note %d is not above 0; give MS > 0, for example 30 for shorter notes", *minNote)
-	}
-	knownFormat := *format == "opendisplay" || *format == "rtttl" || *format == "midi"
-	if !knownFormat {
+	case !knownFormat:
 		return fmt.Errorf("unknown format %q; use opendisplay, rtttl or midi", *format)
 	}
 	// Step 2: Read the file and find its notes.
@@ -139,11 +137,11 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if piezotone.IsMIDI(data) {
 		notes, err = piezotone.FromMIDI(bytes.NewReader(data), piezotone.MIDIOptions{Track: *track, Channel: *channel})
 	} else {
-		var s []float32
-		var rate int
-		if s, rate, err = piezotone.Decode(data); err == nil {
-			notes, err = piezotone.FromPCM(s, rate, piezotone.PCMOptions{Voicing: *voicing, MinNoteMS: *minNote, Drums: *drums})
+		s, rate, decodeErr := piezotone.Decode(data)
+		if decodeErr != nil {
+			return decodeErr
 		}
+		notes, err = piezotone.FromPCM(s, rate, piezotone.PCMOptions{Voicing: *voicing, MinNoteMS: *minNote, Drums: *drums})
 	}
 	if err != nil {
 		return err
@@ -156,7 +154,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		var steps []opendisplay.Step
 		fo := opendisplay.FitOptions{MaxNotes: *maxNotes}
 		if keepAllForChainedFrames := *maxNotes == 0; keepAllForChainedFrames {
-			fo = opendisplay.FitOptions{MaxNotes: math.MaxInt, MaxMS: math.MaxInt}
+			fo.MaxNotes, fo.MaxMS = math.MaxInt, math.MaxInt
 		}
 		steps, warns = opendisplay.Fit(notes, fo)
 		if len(steps) == 0 {
@@ -164,11 +162,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 		}
 		fmt.Fprintln(&out, opendisplay.Melody(steps))
 	case "rtttl":
-		if *name == "" {
-			*name = strings.TrimSuffix(filepath.Base(fs.Arg(0)), filepath.Ext(fs.Arg(0)))
-		}
 		var s string
-		s, warns = rtttl.Encode(notes, rtttl.Options{Name: *name})
+		fileName := strings.TrimSuffix(filepath.Base(fs.Arg(0)), filepath.Ext(fs.Arg(0)))
+		s, warns = rtttl.Encode(notes, rtttl.Options{Name: cmp.Or(*name, fileName)})
 		fmt.Fprintln(&out, s)
 	case "midi":
 		err = midi.Write(&out, notes)
@@ -183,7 +179,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if *outFile != "" {
 		return os.WriteFile(*outFile, out.Bytes(), 0o644)
 	}
-	_, err = stdout.Write(out.Bytes())
+	_, err = out.WriteTo(stdout)
 	return err
 }
 
@@ -193,11 +189,11 @@ func run(args []string, stdout, stderr io.Writer) error {
 func readInput(name, outFile string) ([]byte, error) {
 	// Step 1: Check the identity, the kind and the size of the file.
 	info, err := os.Stat(name)
-	outInfo, outErr := os.Stat(outFile)
+	outInfo, _ := os.Stat(outFile)
 	switch {
 	case err != nil:
 		return nil, err
-	case outErr == nil && os.SameFile(info, outInfo):
+	case os.SameFile(info, outInfo):
 		return nil, fmt.Errorf("-o %q is the input file; give another output FILE", outFile)
 	case !info.Mode().IsRegular():
 		return nil, fmt.Errorf("%q is not a regular file", name)
