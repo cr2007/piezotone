@@ -104,7 +104,7 @@ func readSMF(b []byte) (*song, error) {
 			c := b[pos]
 			pos++
 			// Step 3.3: Read the data of the event.
-			var channelStatus, d1, metaType byte
+			var metaType, d1, d2 byte
 			var data []byte
 			switch {
 			case c == 0xFF || c == 0xF0 || c == 0xF7:
@@ -126,25 +126,18 @@ func readSMF(b []byte) (*song, error) {
 				}
 				data = b[pos : pos+int(dataLen)]
 				pos += len(data)
-			case c >= 0x80 && c <= 0xEF:
-				runningStatus, trackStatus = c, c
-				if pos == len(b) {
-					continue
-				}
-				channelStatus, d1 = c, b[pos]
-				pos++
-			case runningStatus != 0:
-				channelStatus, d1 = runningStatus, c
-			case trackStatus != 0:
-				runningStatus, channelStatus, d1 = trackStatus, trackStatus, c
 			default:
-				pos = min(pos+1, len(b))
-			}
-			var d2 byte
-			if kind := channelStatus >> 4; kind != 0 && kind != 0xC && kind != 0xD {
-				if pos == len(b) {
-					channelStatus = 0
-				} else {
+				d1 = c
+				if isStatus := c >= 0x80 && c <= 0xEF; isStatus {
+					if pos == len(b) {
+						continue
+					}
+					runningStatus, trackStatus, d1 = c, c, b[pos]
+					pos++
+				}
+				runningStatus = cmp.Or(runningStatus, trackStatus)
+				kind := runningStatus >> 4
+				if hasSecondByte := kind != 0xC && kind != 0xD; hasSecondByte && pos < len(b) {
 					d2 = b[pos]
 					pos++
 				}
@@ -154,46 +147,37 @@ func readSMF(b []byte) (*song, error) {
 			if track > math.MaxInt16 {
 				return nil, errors.New("more than 32767 track chunks")
 			}
-			if track > trackCount-1 {
+			if track >= trackCount {
 				continue
 			}
-			// Step 3.5: End the track at its end-of-track event.
-			if c == 0xFF && metaType == 0x2F {
-				if !trackEnded {
-					trackEnded = true
-					trackTick += int64(delta)
-				}
-				tempoTick = 0
-				continue
-			}
-			// Step 3.6: Add the delta time and keep tempo events.
+			// Step 3.5: Add the delta time, up to the end-of-track event.
 			tempoTick += int64(delta)
-			if c == 0xFF && metaType == 0x51 {
+			if !trackEnded {
+				trackTick += int64(delta)
+			}
+			// Step 3.6: Keep the event; an ended track gives only tempos.
+			switch kind := runningStatus >> 4; {
+			case metaType == 0x2F:
+				trackEnded, tempoTick = true, 0
+			case metaType == 0x51:
 				s.tempos = append(s.tempos, tempo{tick: tempoTick, bpm: tempoBPM(data)})
-			}
-			if trackEnded {
+			case trackEnded:
 				continue
-			}
-			trackTick += int64(delta)
-			// Step 3.7: Keep track names, note starts and note ends.
-			ch, key := channelStatus&0x0F, d1&0x7F
-			switch {
-			case c == 0xFF && metaType == 0x03:
+			case metaType == 0x03:
 				s.names[track] = string(data)
-			case channelStatus>>4 == 0x9 && d2&0x7F > 0:
+			case kind == 0x8 || kind == 0x9:
+				ch, key := runningStatus&0x0F, d1&0x7F
 				if i := openNotes[ch][key]; i > 0 {
 					s.spans[i-1].offTick = trackTick
 				}
-				openNotes[ch][key] = int32(len(s.spans) + 1)
-				s.spans = append(s.spans, span{track, int(ch), int(key), trackTick, -1})
-			case channelStatus>>4 == 0x8 || channelStatus>>4 == 0x9:
-				if i := openNotes[ch][key]; i > 0 {
-					s.spans[i-1].offTick = trackTick
-					openNotes[ch][key] = 0
+				openNotes[ch][key] = 0
+				if kind == 0x9 && d2&0x7F > 0 {
+					s.spans = append(s.spans, span{track, int(ch), int(key), trackTick, -1})
+					openNotes[ch][key] = int32(len(s.spans))
 				}
 			}
 		}
-		// Step 3.8: End the held notes; keep the first track that is too long.
+		// Step 3.7: End the held notes; keep the first track that is too long.
 		for i := firstNote; i < len(s.spans); i++ {
 			if s.spans[i].offTick < 0 {
 				s.spans[i].offTick = trackTick
