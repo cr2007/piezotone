@@ -154,58 +154,30 @@ func addDrums(steps []step, hits []bool) []step {
 // around row i; the window is shorter at the ends. each must not keep row.
 // src holds row r at r mod len(src)/cols, so it can be a ring of 2*half+2
 // rows in which each(i) fills row i+half+1.
-func slideMedian[T float32 | float64](src []T, cols, count, half int, each func(i int, row []float64)) {
-	// Step 1: Fill a sorted window per column with the first half rows.
-	w := 2*half + 1
-	buf := make([]float64, cols*w+cols)
-	wins, row := buf[:cols*w], buf[cols*w:]
-	size, rows := 0, len(src)/max(cols, 1)
-	for j := range min(half, count) {
-		for c := range cols {
-			insertSorted(wins[c*w:c*w+size+1], float64(src[j*cols+c]))
-		}
-		size++
-	}
+func slideMedian(src []float64, cols, count, half int, each func(i int, row []float64)) {
+	// Step 1: Fill a sorted window per column with free places of +Inf.
+	w, rows := 2*half+1, len(src)/cols
+	free, row := slices.Repeat([]float64{math.Inf(1)}, cols), make([]float64, cols)
+	wins := slices.Repeat(free, w)
 	// Step 2: For each row, slide the windows and give their medians.
-	for i := range count {
-		in, out := i+half < count, i-half-1 >= 0
-		newRow, oldRow := src[min(i+half, count-1)%rows*cols:][:cols], src[max(i-half-1, 0)%rows*cols:][:cols]
-		switch {
-		case in && out:
-			for c := range cols {
-				replaceSorted(wins[c*w:c*w+size], float64(oldRow[c]), float64(newRow[c]))
-			}
-		case in:
-			for c := range cols {
-				insertSorted(wins[c*w:c*w+size+1], float64(newRow[c]))
-			}
-			size++
-		case out:
-			for c := range cols {
-				removeSorted(wins[c*w:c*w+size], float64(oldRow[c]))
-			}
-			size--
+	for i := -half; i < count; i++ {
+		in, out := free, free
+		if i+half < count {
+			in = src[(i+half)%rows*cols:][:cols]
 		}
+		if i > half {
+			out = src[(i-half-1)%rows*cols:][:cols]
+		}
+		size := min(i+half+1, count) - max(i-half, 0)
 		for c := range cols {
-			row[c] = wins[c*w+size/2]
+			win := wins[c*w:][:w]
+			replaceSorted(win, out[c], in[c])
+			row[c] = win[size/2]
 		}
-		each(i, row)
+		if i >= 0 {
+			each(i, row)
+		}
 	}
-}
-
-// insertSorted inserts v into the sorted s[:len(s)-1] so that s stays
-// sorted. The last element of s is free space.
-func insertSorted(s []float64, v float64) {
-	k, _ := slices.BinarySearch(s[:len(s)-1], v)
-	copy(s[k+1:], s[k:len(s)-1])
-	s[k] = v
-}
-
-// removeSorted removes one copy of old from the sorted s. The last
-// element of s is then not in use.
-func removeSorted(s []float64, old float64) {
-	k, _ := slices.BinarySearch(s, old)
-	copy(s[k:], s[k+1:])
 }
 
 // replaceSorted replaces one copy of old in the sorted s with v so that
