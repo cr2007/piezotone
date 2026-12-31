@@ -57,15 +57,10 @@ func readSMF(b []byte) (*song, error) {
 	trackCount := int(binary.BigEndian.Uint16(h[10:]))
 	// Step 2: Set up the read state.
 	var (
-		pos                  = min(14, len(b))
-		chunkEnd             = pos
-		track                = -1
-		runningStatus        byte
-		trackStatus          byte
-		tempoTick, trackTick int64
-		trackEnded           bool
-		firstNote            int
-		openNotes            [16][128]int32
+		pos           = min(14, len(b))
+		track         = -1
+		runningStatus byte
+		tempoTick     int64
 	)
 	vlq := func() (v uint32, ok bool) {
 		for pos < len(b) {
@@ -77,148 +72,133 @@ func readSMF(b []byte) (*song, error) {
 		}
 		return 0, false
 	}
-	stop := func() (*song, error) {
-		s.endTrack(firstNote, trackTick)
-		s.timeTempos()
-		return s, nil
-	}
-	// Step 3: Read events until the file ends.
-	for {
-		// Step 3.1: At the end of a chunk, start the next chunk.
-		if pos >= chunkEnd {
+	// Step 3: Read chunks until the file ends.
+	for pos < len(b) {
+		// Step 3.1: Read the chunk header; skip a chunk that is no track.
+		var head [8]byte
+		headLen := copy(head[:], b[pos:])
+		pos += headLen
+		chunkLen := int64(binary.BigEndian.Uint32(head[4:]))
+		chunkEnd := pos + int(min(chunkLen, int64(len(b)-pos)))
+		if string(head[:4]) != "MTrk" {
+			pos = chunkEnd
+			continue
+		}
+		if lengthCutAfterData := headLen < len(head) && chunkLen > 0; lengthCutAfterData {
+			return nil, errEndsInTrack
+		}
+		track++
+		var (
+			trackStatus byte
+			trackTick   int64
+			trackEnded  bool
+			firstNote   = len(s.spans)
+			openNotes   [16][128]int32
+		)
+		for pos < chunkEnd {
+			// Step 3.2: Read the delta time and the status byte.
+			delta, _ := vlq()
 			if pos == len(b) {
-				return stop()
+				break
 			}
-			var head [8]byte
-			pos += copy(head[:4], b[pos:])
-			if pos == len(b) {
-				return stop()
-			}
-			headerComplete := len(b)-pos >= 4
-			pos += copy(head[4:], b[pos:])
-			chunkLen, left := int64(binary.BigEndian.Uint32(head[4:])), int64(len(b)-pos)
-			if string(head[:4]) != "MTrk" {
-				if chunkLen > left {
-					return stop()
+			c := b[pos]
+			pos++
+			// Step 3.3: Read the data of the event.
+			var channelStatus, d1, metaType byte
+			var data []byte
+			switch {
+			case c == 0xFF || c == 0xF0 || c == 0xF7:
+				runningStatus = 0
+				if c == 0xFF {
+					if pos == len(b) {
+						continue
+					}
+					metaType = b[pos]
+					pos++
 				}
-				pos += int(chunkLen)
-				chunkEnd = pos
+				dataLen, ok := vlq()
+				if !ok {
+					return nil, errEndsInTrack
+				}
+				if claimsMoreThanTheFile := int64(dataLen) > int64(len(b)-pos); claimsMoreThanTheFile {
+					pos = len(b)
+					continue
+				}
+				data = b[pos : pos+int(dataLen)]
+				pos += len(data)
+			case c >= 0x80 && c <= 0xEF:
+				runningStatus, trackStatus = c, c
+				if pos == len(b) {
+					continue
+				}
+				channelStatus, d1 = c, b[pos]
+				pos++
+			case runningStatus != 0:
+				channelStatus, d1 = runningStatus, c
+			case trackStatus != 0:
+				runningStatus, channelStatus, d1 = trackStatus, trackStatus, c
+			default:
+				pos = min(pos+1, len(b))
+			}
+			var d2 byte
+			if kind := channelStatus >> 4; kind != 0 && kind != 0xC && kind != 0xD {
+				if pos == len(b) {
+					channelStatus = 0
+				} else {
+					d2 = b[pos]
+					pos++
+				}
+			}
+
+			// Step 3.4: Refuse tracks past int16; skip tracks past the header count.
+			if track > math.MaxInt16 {
+				return nil, errors.New("more than 32767 track chunks")
+			}
+			if track > trackCount-1 {
 				continue
 			}
-			if lengthCutAfterData := !headerComplete && chunkLen > 0; lengthCutAfterData {
-				return nil, errEndsInTrack
-			}
-			s.endTrack(firstNote, trackTick)
-			track++
-			trackTick, trackEnded, firstNote, openNotes, trackStatus = 0, false, len(s.spans), [16][128]int32{}, 0
-			chunkEnd = len(b)
-			if chunkLen < left {
-				chunkEnd = pos + int(chunkLen)
-			}
-			continue
-		}
-
-		// Step 3.2: Read the delta time and the status byte.
-		delta, ok := vlq()
-		if !ok {
-			return stop()
-		}
-		if pos == len(b) {
-			return stop()
-		}
-		c := b[pos]
-		pos++
-		// Step 3.3: Read the data of the event.
-		var channelStatus, d1, metaType byte
-		var dataLen uint32
-		var data []byte
-		switch {
-		case c == 0xFF || c == 0xF0 || c == 0xF7:
-			runningStatus = 0
-			if c == 0xFF {
-				if pos == len(b) {
-					return stop()
+			// Step 3.5: End the track at its end-of-track event.
+			if c == 0xFF && metaType == 0x2F {
+				if !trackEnded {
+					trackEnded = true
+					trackTick += int64(delta)
+					s.checkLength(track, trackTick)
 				}
-				metaType = b[pos]
-				pos++
+				tempoTick = 0
+				continue
 			}
-			if dataLen, ok = vlq(); !ok {
-				return nil, errEndsInTrack
+			// Step 3.6: Add the delta time and keep tempo events.
+			tempoTick += int64(delta)
+			if c == 0xFF && metaType == 0x51 {
+				s.tempos = append(s.tempos, tempo{tick: tempoTick, bpm: tempoBPM(data)})
 			}
-			if claimsMoreThanTheFile := int64(dataLen) > int64(len(b)-pos); claimsMoreThanTheFile {
-				return stop()
+			if trackEnded {
+				continue
 			}
-			data = b[pos : pos+int(dataLen)]
-			pos += len(data)
-		case c >= 0x80 && c <= 0xEF:
-			runningStatus, trackStatus = c, c
-			if pos == len(b) {
-				return stop()
-			}
-			channelStatus, d1 = c, b[pos]
-			pos++
-		case runningStatus != 0:
-			channelStatus, d1 = runningStatus, c
-		case trackStatus != 0:
-			runningStatus, channelStatus, d1 = trackStatus, trackStatus, c
-		default:
-			pos = min(pos+1, len(b))
-		}
-		var d2 byte
-		if kind := channelStatus >> 4; kind != 0 && kind != 0xC && kind != 0xD {
-			if pos == len(b) {
-				channelStatus = 0
-			} else {
-				d2 = b[pos]
-				pos++
+			trackTick += int64(delta)
+			s.checkLength(track, trackTick)
+			// Step 3.7: Keep track names, note starts and note ends.
+			ch, key := channelStatus&0x0F, d1&0x7F
+			switch {
+			case c == 0xFF && metaType == 0x03:
+				s.names[track] = string(data)
+			case channelStatus>>4 == 0x9 && d2&0x7F > 0:
+				if i := openNotes[ch][key]; i > 0 {
+					s.spans[i-1].offTick = trackTick
+				}
+				openNotes[ch][key] = int32(len(s.spans) + 1)
+				s.spans = append(s.spans, span{track, int(ch), int(key), trackTick, -1})
+			case channelStatus>>4 == 0x8 || channelStatus>>4 == 0x9:
+				if i := openNotes[ch][key]; i > 0 {
+					s.spans[i-1].offTick = trackTick
+					openNotes[ch][key] = 0
+				}
 			}
 		}
-
-		// Step 3.4: Refuse tracks past int16; skip tracks past the header count.
-		if track > math.MaxInt16 {
-			return nil, errors.New("more than 32767 track chunks")
-		}
-		if track > trackCount-1 {
-			continue
-		}
-		// Step 3.5: End the track at its end-of-track event.
-		if c == 0xFF && metaType == 0x2F {
-			if !trackEnded {
-				trackEnded = true
-				trackTick += int64(delta)
-				s.checkLength(track, trackTick)
-			}
-			tempoTick = 0
-			continue
-		}
-		// Step 3.6: Add the delta time and keep tempo events.
-		tempoTick += int64(delta)
-		if c == 0xFF && metaType == 0x51 {
-			s.tempos = append(s.tempos, tempo{tick: tempoTick, bpm: tempoBPM(data)})
-		}
-		if trackEnded {
-			continue
-		}
-		trackTick += int64(delta)
-		s.checkLength(track, trackTick)
-		// Step 3.7: Keep track names, note starts and note ends.
-		ch, key := channelStatus&0x0F, d1&0x7F
-		switch {
-		case c == 0xFF && metaType == 0x03:
-			s.names[track] = string(data)
-		case channelStatus>>4 == 0x9 && d2&0x7F > 0:
-			if i := openNotes[ch][key]; i > 0 {
-				s.spans[i-1].offTick = trackTick
-			}
-			openNotes[ch][key] = int32(len(s.spans) + 1)
-			s.spans = append(s.spans, span{track, int(ch), int(key), trackTick, -1})
-		case channelStatus>>4 == 0x8 || channelStatus>>4 == 0x9:
-			if i := openNotes[ch][key]; i > 0 {
-				s.spans[i-1].offTick = trackTick
-				openNotes[ch][key] = 0
-			}
-		}
+		s.endTrack(firstNote, trackTick)
 	}
+	s.timeTempos()
+	return s, nil
 }
 
 // checkLength sets s.longTrack to track when ticks reaches 2^32 and no
