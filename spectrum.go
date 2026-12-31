@@ -93,15 +93,28 @@ func shortLogSpec(samples []float32, n, rate int) grid[float32] {
 		spec := plan.withBuffer()
 		return func(from, to int) {
 			for i := from; i < to; i++ {
-				row := L.row(i)
 				mag, _ := spec.run(samples, frameSample(i, rate)-ss/2)
-				for j := range row {
-					row[j] = float32(math.Log1p(mag[j]))
-				}
+				log1pFloat32(L.row(i), mag, spec.re)
 			}
 		}
 	})
 	return L
+}
+
+// log1pFloat32 puts float32(math.Log1p(x)) into dst for each x of src. No x
+// is negative. It rounds a fast log when both ends of its error interval
+// give the same float32, and calls math.Log1p when they do not (Ziv, ACM
+// TOMS 17(3), 1991). work is a buffer of the same length.
+func log1pFloat32(dst []float32, src, work []float64) {
+	f64.AddScalar(work, src, 1)
+	f64.Log(work, work)
+	for i, y := range work {
+		maxErr := 1e-14 * (1 + y)
+		dst[i] = float32(y - maxErr)
+		if dst[i] != float32(y+maxErr) {
+			dst[i] = float32(math.Log1p(src[i]))
+		}
+	}
 }
 
 // grid is a matrix of rows by cols values, stored row after row.
