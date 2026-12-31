@@ -12,6 +12,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"slices"
 
 	"gitlab.com/gomidi/midi/v2"
 	"gitlab.com/gomidi/midi/v2/smf"
@@ -66,10 +67,10 @@ func song() []byte {
 		drumsWithTheMostNotes.Add(240, midi.NoteOff(9, 36))
 	}
 	drumsWithTheMostNotes.Close(0)
-	// Step 2: Write the tempo and chord tracks, and set the count to 4.
+	// Step 2: Write the three tracks, and set the count to 4.
 	s := smf.New()
 	s.TimeFormat = smf.MetricTicks(480)
-	for _, tr := range []smf.Track{tempo, chordsWithMoreNotesThanTheTune} {
+	for _, tr := range []smf.Track{tempo, chordsWithMoreNotesThanTheTune, drumsWithTheMostNotes} {
 		if err := s.Add(tr); err != nil {
 			log.Fatal(err)
 		}
@@ -78,22 +79,12 @@ func song() []byte {
 	if _, err := s.WriteTo(&b); err != nil {
 		log.Fatal(err)
 	}
-	head := b.Bytes()
+	file := b.Bytes()
 	const trackCountOffset, tempoChordsTuneDrums = 10, 4
-	binary.BigEndian.PutUint16(head[trackCountOffset:], tempoChordsTuneDrums)
-	// Step 3: Append the tune and the drum track.
-	var dr bytes.Buffer
-	d := smf.New()
-	d.TimeFormat = smf.MetricTicks(480)
-	if err := d.Add(drumsWithTheMostNotes); err != nil {
-		log.Fatal(err)
-	}
-	if _, err := d.WriteTo(&dr); err != nil {
-		log.Fatal(err)
-	}
-	const smfHeaderLen = 14
-	drumChunk := dr.Bytes()[smfHeaderLen:]
-	return append(append(head, unnamedTuneWithRunningStatusAfterLyrics()...), drumChunk...)
+	binary.BigEndian.PutUint16(file[trackCountOffset:], tempoChordsTuneDrums)
+	// Step 3: Put the tune before the drum track.
+	drumChunk := bytes.LastIndex(file, []byte("MTrk"))
+	return slices.Insert(file, drumChunk, unnamedTuneWithRunningStatusAfterLyrics()...)
 }
 
 // unnamedTuneWithRunningStatusAfterLyrics returns the MTrk chunk of the
