@@ -155,9 +155,11 @@ func shiftIntoRange(notes []Step) ([]Step, []string) {
 }
 
 // onGrid puts the note boundaries on the 5 ms grid. It drops notes that become
-// 0 ms, merges rests that touch and puts a 5 ms rest between two equal notes.
+// 0 ms and the rests at the start, merges rests that touch and puts a 5 ms rest
+// between two equal notes.
 func onGrid(notes []Step) ([]Step, []string) {
 	t, end, short := 0, 0, 0
+	silenceBefore := Step{Rest: true}
 	var q []Step
 	for _, n := range notes {
 		// Step 1: Round the end of the note to the grid.
@@ -165,22 +167,20 @@ func onGrid(notes []Step) ([]Step, []string) {
 		boundary := int(math.Round(float64(t)/UnitMS)) * UnitMS
 		n.MS, end = boundary-end, boundary
 		// Step 2: Drop, merge, separate or keep the note.
-		var prev Step
-		hasPrev := len(q) > 0
-		if hasPrev {
-			prev = q[len(q)-1]
+		prev := &silenceBefore
+		if len(q) > 0 {
+			prev = &q[len(q)-1]
 		}
-		restAfterRest := hasPrev && n.Rest && prev.Rest
-		sameNoteAgain := hasPrev && !n.Rest && !prev.Rest && prev.Index == n.Index && prev.MS > UnitMS
+		sameNoteAgain := !n.Rest && !prev.Rest && prev.Index == n.Index && prev.MS > UnitMS
 		switch {
 		case n.MS == 0:
 			if !n.Rest {
 				short++
 			}
-		case restAfterRest:
-			q[len(q)-1].MS += n.MS
+		case n.Rest && prev.Rest:
+			prev.MS += n.MS
 		case sameNoteAgain:
-			q[len(q)-1].MS -= UnitMS
+			prev.MS -= UnitMS
 			q = append(q, Step{Rest: true, MS: UnitMS}, n)
 		default:
 			q = append(q, n)
@@ -226,11 +226,8 @@ func splitAndCut(notes []Step, o FitOptions) ([]Step, []string) {
 		float64(cutMS)/1000, cutNotes, o.MaxNotes, o.MaxMS/1000)}
 }
 
-// trimRests returns n without the rests at its start and end.
+// trimRests returns n without the rests at its end.
 func trimRests(n []Step) []Step {
-	for len(n) > 0 && n[0].Rest {
-		n = n[1:]
-	}
 	for len(n) > 0 && n[len(n)-1].Rest {
 		n = n[:len(n)-1]
 	}
