@@ -265,7 +265,7 @@ func TestFlatnessDB(t *testing.T) {
 }
 
 func TestDropNoiseNotes(t *testing.T) {
-	const bins = 8
+	const framesPerNote = 10
 	for _, c := range []struct {
 		name  string
 		midis []int
@@ -282,32 +282,23 @@ func TestDropNoiseNotes(t *testing.T) {
 		{"a far note 4 dB softer than the notes around it stays", []int{60, 57, 45, 57, 60}, 0.63, false, 45},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			midis := c.midis
-			steps := make([]step, len(midis))
-			rms := make([]float64, 10*len(midis))
-			L := newGrid[float32](len(rms), bins)
-			for k, m := range midis {
-				steps[k] = step{m, 100}
-				for i := 10 * k; i < 10*(k+1); i++ {
-					rms[i] = 1
-					L.row(i)[1+k] = 5
-					if k == 2 {
-						rms[i] = c.level
-						if c.noisy {
-							for j := range bins {
-								L.row(i)[j] = 1
-							}
-						}
-					}
+			steps, L := make([]step, len(c.midis)), newGrid[float32](framesPerNote*len(c.midis), 8)
+			rms := slices.Repeat([]float64{1}, L.rows)
+			for i := range rms {
+				note := i / framesPerNote
+				steps[note] = step{c.midis[note], framesPerNote * hopMS}
+				L.row(i)[1+note] = 5
+				if note == 2 {
+					rms[i] = c.level
+				}
+				if note == 2 && c.noisy {
+					copy(L.row(i), slices.Repeat([]float32{1}, L.cols))
 				}
 			}
-			got := dropNoiseNotes(steps, rms, L)
-			want := slices.Clone(midis)
-			want[2] = c.want
-			for k := range got {
-				if got[k].midi != want[k] {
-					t.Fatalf("notes %v, want MIDI %v", got, want)
-				}
+			want := slices.Clone(steps)
+			want[2].midi = c.want
+			if got := dropNoiseNotes(steps, rms, L); !slices.Equal(got, want) {
+				t.Errorf("notes %v, want %v", got, want)
 			}
 		})
 	}
@@ -333,94 +324,76 @@ func TestHoldNotes(t *testing.T) {
 	})
 }
 
-// oldDropNoiseNotes is dropNoiseNotes as it was before the per-note lists
-// moved to fixed arrays and before each flatness was computed once. It is
-// the reference for TestDropNoiseNotesMatchesTheOldCode.
+// oldDropNoiseNotes is dropNoiseNotes as it was before it found only the
+// flatness of the frames that it needs: it finds the level and the flatness
+// of each step. It is the reference for TestDropNoiseNotesMatchesTheOldCode.
 func oldDropNoiseNotes(steps []step, rms []float64, L grid[float32]) []step {
-	first, level := make([]int, len(steps)), make([]float64, len(steps))
-	flatness := func(i int) float64 {
-		var db []float64
-		for t := first[i]; t < min(first[i]+steps[i].ms/hopMS, L.rows); t++ {
-			db = append(db, flatnessDB(L.row(t)))
-		}
-		return medianOf(db)
-	}
+	level, flatness := make([]float64, len(steps)), make([]float64, len(steps))
 	var pitched []int
 	f := 0
 	for i, s := range steps {
-		end := min(f+s.ms/hopMS, len(rms))
-		first[i], level[i] = f, 20*math.Log10(mean(rms[min(f, end):end]))
+		end := f + s.ms/hopMS
+		level[i] = 20 * math.Log10(mean(rms[f:end]))
+		var db []float64
+		for t := f; t < min(end, L.rows); t++ {
+			db = append(db, flatnessDB(L.row(t)))
+		}
+		flatness[i] = medianOf(db)
 		if s.midi != Rest {
 			pitched = append(pitched, i)
 		}
-		f += s.ms / hopMS
+		f = end
 	}
-	var drop []int
+	out := slices.Clone(steps)
 	for k, i := range pitched {
-		var around []int
-		var levels []float64
+		var levels, flats []float64
 		far := 0
 		for _, j := range pitched[max(0, k-2):min(len(pitched), k+3)] {
-			if j != i {
-				around, levels = append(around, j), append(levels, level[j])
-				if iabs(steps[i].midi-steps[j].midi) >= farSemitones {
-					far++
-				}
+			if j == i {
+				continue
+			}
+			levels, flats = append(levels, level[j]), append(flats, flatness[j])
+			if iabs(steps[i].midi-steps[j].midi) >= farSemitones {
+				far++
 			}
 		}
-		if len(around) < 2 || 2*far <= len(around) {
-			continue
-		}
-		if level[i]-medianOf(levels) <= quietDB {
-			drop = append(drop, i)
-			continue
-		}
-		var flat []float64
-		for _, j := range around {
-			flat = append(flat, flatness(j))
-		}
-		if flatness(i)-medianOf(flat) >= noisierDB {
-			drop = append(drop, i)
+		isFar := len(levels) >= 2 && 2*far > len(levels)
+		if isFar && (level[i]-medianOf(levels) <= quietDB || flatness[i]-medianOf(flats) >= noisierDB) {
+			out[i].midi = Rest
 		}
 	}
-	for _, i := range drop {
-		steps[i].midi = Rest
-	}
-	return steps
+	return out
 }
 
 // randomJumps returns n steps of wide pitch jumps, rests and zero lengths,
 // with a level and a short log spectrum of bins bins that are noisy or
 // tonal per step. The spectrum can end before the last step.
-func randomJumps(rng *rand.Rand, n, bins int) ([]step, []float64, grid[float32]) {
-	steps := make([]step, n)
+func randomJumps(rng *rand.Rand, n, bins int) (steps []step, rms []float64, L grid[float32]) {
 	frames := 0
-	for k := range steps {
-		steps[k] = step{40 + rng.IntN(60), hopMS * rng.IntN(12)}
+	for range n {
+		s := step{40 + rng.IntN(60), hopMS * rng.IntN(12)}
 		if rng.IntN(6) == 0 {
-			steps[k].midi = Rest
+			s.midi = Rest
 		}
-		frames += steps[k].ms / hopMS
+		steps, frames = append(steps, s), frames+s.ms/hopMS
 	}
-	rms := make([]float64, frames)
-	L := newGrid[float32](max(0, frames-rng.IntN(3)), bins)
-	f := 0
+	L = newGrid[float32](max(0, frames-rng.IntN(3)), bins)
 	for _, s := range steps {
 		level, noisy := rng.Float64(), rng.IntN(3) == 0
-		for i := f; i < f+s.ms/hopMS; i++ {
-			rms[i] = level * (1 + 0.1*rng.Float64())
-			if i >= L.rows {
+		for range s.ms / hopMS {
+			rms = append(rms, level*(1+0.1*rng.Float64()))
+			if len(rms) > L.rows {
 				continue
 			}
-			for j := range L.row(i) {
-				L.row(i)[j] = 0.01 * rng.Float32()
+			row := L.row(len(rms) - 1)
+			for j := range row {
+				row[j] = 0.01 * rng.Float32()
 				if noisy {
-					L.row(i)[j] += rng.Float32()
+					row[j] += rng.Float32()
 				}
 			}
-			L.row(i)[1+rng.IntN(bins-1)] = 5
+			row[1+rng.IntN(bins-1)] = 5
 		}
-		f += s.ms / hopMS
 	}
 	return steps, rms, L
 }
