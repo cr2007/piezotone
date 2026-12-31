@@ -7,40 +7,45 @@ import (
 	"testing"
 )
 
-func labelRuns(runs ...[2]int) []int {
-	var labels []int
-	for _, r := range runs {
-		for range r[1] {
-			labels = append(labels, r[0])
-		}
-	}
-	return labels
+// stepCase gives the steps that a rule must return for the steps and the
+// onsets it gets.
+type stepCase struct {
+	name   string
+	steps  []step
+	onsets []bool
+	want   []step
 }
 
-func oneIf(b bool) float32 {
-	if b {
-		return 1
+// unchanged is the want of a case in which the rule keeps the steps.
+var unchanged []step
+
+// checkSteps runs rule on each case.
+func checkSteps(t *testing.T, rule func(steps []step, onsets []bool) []step, cases []stepCase) {
+	t.Helper()
+	for _, c := range cases {
+		if c.want == nil {
+			c.want = c.steps
+		}
+		if got := rule(slices.Clone(c.steps), c.onsets); !slices.Equal(got, c.want) {
+			t.Errorf("%s: the steps %v with onsets at %v gave %v, want %v", c.name, c.steps, trueAt(c.onsets), got, c.want)
+		}
 	}
-	return 0
 }
 
 func TestSegmentJoinsSegmentsShorterThanMinNote(t *testing.T) {
-	for _, c := range []struct {
-		name   string
-		labels []int
-		want   []step
-	}{
-		{"a segment of exactly MinNoteMS stays", labelRuns([2]int{60, 10}, [2]int{62, 6}, [2]int{64, 10}), []step{{60, 100}, {62, 60}, {64, 100}}},
-		{"a short note at the start joins the next note", labelRuns([2]int{69, 2}, [2]int{72, 20}), []step{{72, 220}}},
-		{"a short rest at the start stays", labelRuns([2]int{Rest, 2}, [2]int{72, 20}), []step{{Rest, 20}, {72, 200}}},
-		{"a melody of one short note keeps the note", labelRuns([2]int{69, 2}), []step{{69, 20}}},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			if got := segment(c.labels, 6); !slices.Equal(got, c.want) {
-				t.Errorf("segment = %v, want %v", got, c.want)
-			}
-		})
+	segmentLabelsOf := func(runs []step, _ []bool) []step {
+		var labels []int
+		for _, r := range runs {
+			labels = append(labels, slices.Repeat([]int{r.midi}, r.ms/hopMS)...)
+		}
+		return segment(labels, 6)
 	}
+	checkSteps(t, segmentLabelsOf, []stepCase{
+		{"a segment of exactly MinNoteMS stays", []step{{60, 100}, {62, 60}, {64, 100}}, nil, unchanged},
+		{"a short note at the start joins the next note", []step{{69, 20}, {72, 200}}, nil, []step{{72, 220}}},
+		{"a short rest at the start stays", []step{{Rest, 20}, {72, 200}}, nil, unchanged},
+		{"a melody of one short note keeps the note", []step{{69, 20}}, nil, unchanged},
+	})
 }
 
 // trueAt returns the indices of the true values in b.
@@ -73,14 +78,8 @@ func TestOnsetPeaksAreFluxTopsAboveTheMean(t *testing.T) {
 	}
 	movingPartial := newGrid[float32](40, 8)
 	for i := range movingPartial.rows {
-		bin := 3
-		if i >= 20 {
-			bin = 4
-		}
-		movingPartial.row(i)[bin] = 1
-		if i >= 30 {
-			movingPartial.row(i)[6] = 1
-		}
+		movesAtFrame20, startsAtFrame30 := i/20, float32(i/30)
+		movingPartial.row(i)[3+movesAtFrame20], movingPartial.row(i)[6] = 1, startsAtFrame30
 	}
 	for _, c := range []struct {
 		name            string
@@ -121,30 +120,32 @@ func TestFluxGivesTheBitsOfTheLoopWithAnIndexPerNeighbor(t *testing.T) {
 }
 
 func TestSnapStartsMovesAStartBackToAnAttack(t *testing.T) {
-	for _, c := range []struct {
-		name            string
-		steps           []step
-		onsets, attacks []int
-		want            []step
-	}{
-		{"a start moves back to the nearest attack", []step{{60, 200}, {62, 200}}, []int{15, 17}, []int{15, 17}, []step{{60, 170}, {62, 230}}},
-		{"a short note moves back to its attack", []step{{60, 200}, {62, 60}}, []int{13}, []int{13}, []step{{60, 130}, {62, 130}}},
-		{"the note before keeps MinNoteMS", []step{{60, 100}, {62, 200}}, []int{3}, []int{3}, []step{{60, 100}, {62, 200}}},
-		{"the note before may shrink to exactly MinNoteMS", []step{{60, 100}, {62, 200}}, []int{6}, []int{6}, []step{{60, 60}, {62, 240}}},
-		{"a rest before may shrink to one frame", []step{{Rest, 90}, {62, 200}}, []int{1}, []int{1}, []step{{Rest, 10}, {62, 280}}},
-		{"a rest before does not shrink to 0 ms", []step{{60, 200}, {Rest, 50}, {62, 200}}, []int{20}, []int{20}, []step{{60, 200}, {Rest, 50}, {62, 200}}},
-		{"a start on an attack stays there", []step{{60, 200}, {62, 200}}, []int{15, 20}, []int{15, 20}, []step{{60, 200}, {62, 200}}},
-		{"a new pitch skips a weak onset inside the note before", []step{{60, 200}, {62, 200}}, []int{15, 17}, []int{15}, []step{{60, 150}, {62, 250}}},
-		{"a repeat moves to a weak onset: splitRepeats found its attack", []step{{60, 200}, {60, 200}}, []int{15, 17}, []int{15}, []step{{60, 170}, {60, 230}}},
-	} {
-		frames := 0
-		for _, s := range c.steps {
-			frames += s.ms / hopMS
+	eachOnsetIsAnAttack := func(steps []step, onsets []bool) []step { return snapStarts(steps, onsets, onsets, 6) }
+	checkSteps(t, eachOnsetIsAnAttack, []stepCase{
+		{"a start moves back to the nearest attack", []step{{60, 200}, {62, 200}}, trueOnlyAt(40, 15, 17), []step{{60, 170}, {62, 230}}},
+		{"a short note moves back to its attack", []step{{60, 200}, {62, 60}}, trueOnlyAt(26, 13), []step{{60, 130}, {62, 130}}},
+		{"the note before keeps MinNoteMS", []step{{60, 100}, {62, 200}}, trueOnlyAt(30, 3), unchanged},
+		{"the note before may shrink to exactly MinNoteMS", []step{{60, 100}, {62, 200}}, trueOnlyAt(30, 6), []step{{60, 60}, {62, 240}}},
+		{"a rest before may shrink to one frame", []step{{Rest, 90}, {62, 200}}, trueOnlyAt(29, 1), []step{{Rest, 10}, {62, 280}}},
+		{"a rest before does not shrink to 0 ms", []step{{60, 200}, {Rest, 50}, {62, 200}}, trueOnlyAt(45, 20), unchanged},
+		{"a start on an attack stays there", []step{{60, 200}, {62, 200}}, trueOnlyAt(40, 15, 20), unchanged},
+	})
+	onlyFrame15IsAnAttack := func(steps []step, onsets []bool) []step { return snapStarts(steps, onsets, trueOnlyAt(40, 15), 6) }
+	checkSteps(t, onlyFrame15IsAnAttack, []stepCase{
+		{"a new pitch skips a weak onset inside the note before", []step{{60, 200}, {62, 200}}, trueOnlyAt(40, 15, 17), []step{{60, 150}, {62, 250}}},
+		{"a repeat moves to a weak onset: splitRepeats found its attack", []step{{60, 200}, {60, 200}}, trueOnlyAt(40, 15, 17), []step{{60, 170}, {60, 230}}},
+	})
+}
+
+// levelsFrom returns the level per frame and frequency of a sound that
+// starts at frame from, at the frequencies for which at is true. It has one
+// of levels per frame and keeps the last one.
+func levelsFrom(from int, at func(hz float64) bool, levels ...float32) func(t int, hz float64) float32 {
+	return func(t int, hz float64) float32 {
+		if t < from || !at(hz) {
+			return 0
 		}
-		got := snapStarts(slices.Clone(c.steps), trueOnlyAt(frames, c.onsets...), trueOnlyAt(frames, c.attacks...), 6)
-		if !slices.Equal(got, c.want) {
-			t.Errorf("%s: snapStarts = %v, want %v", c.name, got, c.want)
-		}
+		return levels[min(t-from, len(levels)-1)]
 	}
 }
 
@@ -156,150 +157,79 @@ func TestSplitRepeatsSplitsANoteAtANewAttack(t *testing.T) {
 		}
 	}
 	a4 := atPartials(69)
+	aboveFundamental := func(hz float64) bool { return hz > 1.75*MIDIHz(69) }
+	inBinOfA4 := func(hz float64) bool { return math.Abs(hz-MIDIHz(69)) < 20 }
 	fromPartial := func(h, hz float64) float64 { return midiOf(hz) - midiOf(h*MIDIHz(93)) }
+	lowEdgeOfPartial6 := func(hz float64) bool { return math.Abs(fromPartial(6, hz)+0.35) < 0.15 }
+	partial7 := func(hz float64) bool { return math.Abs(fromPartial(7, hz)) < 0.5 }
+	steadyAt86HzWithAHitAt43Hz := func(t int, hz float64) float32 {
+		steady := levelsFrom(0, func(hz float64) bool { return hz > 60 && hz < 100 }, 5)
+		hit := levelsFrom(15, func(hz float64) bool { return hz > 30 && hz < 60 }, 3, 0)
+		return steady(t, hz) + hit(t, hz)
+	}
 	for _, c := range []struct {
-		name      string
-		rate, ss  int
-		minF      int
-		steps     []step
-		level     func(t int, hz float64) float32
-		wantSteps []step
+		name           string
+		rate, ss, minF int
+		in             step
+		level          func(t int, hz float64) float32
+		want           []step
 	}{
-		{"a repeated note splits at its new attack", 44100, 1024, 6, []step{{69, 300}},
-			func(t int, hz float64) float32 { return 3 * oneIf(t == 15 && a4(hz)) },
-			[]step{{69, 150}, {69, 150}}},
-		{"a hit above the fundamental lifts the bands between the partials too, so it does not split the note", 44100, 1024, 6, []step{{69, 300}},
-			func(t int, hz float64) float32 { return 3 * oneIf(t == 15 && hz > 1.75*MIDIHz(69)) },
-			[]step{{69, 300}}},
-		{"a rest never splits", 44100, 1024, 6, []step{{Rest, 300}},
-			func(t int, hz float64) float32 {
-				return 5*oneIf(hz > 60 && hz < 100) + 3*oneIf(t == 15 && hz > 30 && hz < 60)
-			},
-			[]step{{Rest, 300}}},
-		{"a note of exactly 2 MinNoteMS splits in the middle", 44100, 1024, 6, []step{{69, 120}},
-			func(t int, hz float64) float32 { return 3 * oneIf(t == 6 && a4(hz)) },
-			[]step{{69, 60}, {69, 60}}},
-		{"each part keeps MinNoteMS", 44100, 1024, 6, []step{{69, 300}},
-			func(t int, hz float64) float32 { return 3 * oneIf((t == 8 || t == 11) && a4(hz)) },
-			[]step{{69, 80}, {69, 220}}},
-		{"a split is at the top of the rise, not on its falling side", 44100, 1024, 2, []step{{69, 300}},
-			func(t int, hz float64) float32 {
-				level := map[int]float32{10: 1, 11: 0.8, 12: 1.6}[t]
-				if t >= 13 {
-					level = 0.8
-				}
-				return level * oneIf(a4(hz))
-			},
-			[]step{{69, 100}, {69, 200}}},
-		{"a rise one frame before MinNoteMS splits at MinNoteMS", 44100, 1024, 6, []step{{69, 300}},
-			func(t int, hz float64) float32 { return 3 * oneIf(t >= 5 && a4(hz)) },
-			[]step{{69, 60}, {69, 240}}},
-		{"a partial whose band between partials passes the last bin is not used", 1000, 16, 6, []step{{63, 300}},
-			func(t int, hz float64) float32 { return 3 * oneIf(t == 15 && atPartials(63)(hz)) },
-			[]step{{63, 300}}},
-		{"an attack at the low edge of partial 6 splits the note", 44100, 1024, 6, []step{{93, 300}},
-			func(t int, hz float64) float32 { return 3 * oneIf(t == 15 && math.Abs(fromPartial(6, hz)+0.35) < 0.15) },
-			[]step{{93, 150}, {93, 150}}},
-		{"an attack at partial 7 does not split the note", 44100, 1024, 6, []step{{93, 300}},
-			func(t int, hz float64) float32 { return 3 * oneIf(t == 15 && math.Abs(fromPartial(7, hz)) < 0.5) },
-			[]step{{93, 300}}},
-		{"a split needs the frame after it", 44100, 1024, 1, []step{{69, 100}},
-			func(t int, hz float64) float32 { return 3 * oneIf(t == 9 && a4(hz)) },
-			[]step{{69, 100}}},
+		{"a repeated note splits at its new attack", 44100, 1024, 6, step{69, 300}, levelsFrom(15, a4, 3, 0), []step{{69, 150}, {69, 150}}},
+		{"a hit above the fundamental lifts the bands between the partials too, so it does not split the note", 44100, 1024, 6, step{69, 300}, levelsFrom(15, aboveFundamental, 3, 0), []step{{69, 300}}},
+		{"a rest never splits", 44100, 1024, 6, step{Rest, 300}, steadyAt86HzWithAHitAt43Hz, []step{{Rest, 300}}},
+		{"a note of exactly 2 MinNoteMS splits in the middle", 44100, 1024, 6, step{69, 120}, levelsFrom(6, a4, 3, 0), []step{{69, 60}, {69, 60}}},
+		{"each part keeps MinNoteMS", 44100, 1024, 6, step{69, 300}, levelsFrom(8, a4, 3, 0, 0, 3, 0), []step{{69, 80}, {69, 220}}},
+		{"a split is at the top of the rise, not on its falling side", 44100, 1024, 2, step{69, 300}, levelsFrom(10, a4, 1, 0.8, 1.6, 0.8), []step{{69, 100}, {69, 200}}},
+		{"a rise one frame before MinNoteMS splits at MinNoteMS", 44100, 1024, 6, step{69, 300}, levelsFrom(5, a4, 3), []step{{69, 60}, {69, 240}}},
+		{"a partial whose band between partials passes the last bin is not used", 1000, 16, 6, step{63, 300}, levelsFrom(15, atPartials(63), 3, 0), []step{{63, 300}}},
+		{"an attack at the low edge of partial 6 splits the note", 44100, 1024, 6, step{93, 300}, levelsFrom(15, lowEdgeOfPartial6, 3, 0), []step{{93, 150}, {93, 150}}},
+		{"an attack at partial 7 does not split the note", 44100, 1024, 6, step{93, 300}, levelsFrom(15, partial7, 3, 0), []step{{93, 300}}},
+		{"a split needs the frame after it", 44100, 1024, 1, step{69, 100}, levelsFrom(9, a4, 3, 0), []step{{69, 100}}},
+		{"a step in level rises for two frames and splits at the first", 44100, 1024, 6, step{69, 400}, levelsFrom(20, inBinOfA4, 3), []step{{69, 200}, {69, 200}}},
+		{"a rise that grows for two frames splits where it is largest", 44100, 1024, 6, step{69, 400}, levelsFrom(20, inBinOfA4, 2.5, 4), []step{{69, 210}, {69, 190}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			rows := 0
-			for _, s := range c.steps {
-				rows += s.ms / hopMS
+			L := newGrid[float32](c.in.ms/hopMS, c.ss/2)
+			for i := range L.v {
+				L.v[i] = c.level(i/L.cols, float64(i%L.cols*c.rate)/float64(c.ss))
 			}
-			L := newGrid[float32](rows, c.ss/2)
-			for i := range rows {
-				for j := range L.cols {
-					L.v[i*L.cols+j] = c.level(i, float64(j*c.rate)/float64(c.ss))
-				}
-			}
-			if got := splitRepeats(slices.Clone(c.steps), L, c.rate, c.minF); !slices.Equal(got, c.wantSteps) {
-				t.Errorf("splitRepeats = %v, want %v", got, c.wantSteps)
+			if got := splitRepeats([]step{c.in}, L, c.rate, c.minF); !slices.Equal(got, c.want) {
+				t.Errorf("splitRepeats = %v, want %v", got, c.want)
 			}
 		})
-	}
-}
-
-func TestSplitRepeatsSplitsAtTheTopOfTheRise(t *testing.T) {
-	const rate, ss, frames = 44100, 1024, 41
-	bin := int(math.Round(MIDIHz(69) * ss / rate))
-	for _, c := range []struct {
-		name                string
-		before, at20, after float32
-		want                []step
-	}{
-		{"a step in level rises for two frames and splits at the first", 0, 3, 3, []step{{69, 200}, {69, 200}}},
-		{"a rise that grows for two frames splits where it is largest", 0, 2.5, 4, []step{{69, 210}, {69, 190}}},
-	} {
-		L := newGrid[float32](frames, ss/2)
-		for f := range frames {
-			L.row(f)[bin] = []float32{c.before, c.at20, c.after}[min(2, max(0, f-19))]
-		}
-		if got := splitRepeats([]step{{69, 400}}, L, rate, 6); !slices.Equal(got, c.want) {
-			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
-		}
 	}
 }
 
 func TestAbsorbScoopsFollowsTheAttackRuleOfADR0003(t *testing.T) {
-	for _, c := range []struct {
-		name    string
-		in, out []step
-	}{
-		{"a scoop 2 semitones below a note twice as long joins it", []step{{60, 50}, {62, 100}}, []step{{62, 150}}},
-		{"a short note before a long note 12 semitones away stays", []step{{60, 50}, {72, 400}}, []step{{60, 50}, {72, 400}}},
-		{"a short note before a note less than twice as long stays", []step{{60, 60}, {61, 100}}, []step{{60, 60}, {61, 100}}},
-		{"a scoop of exactly scoopMS joins", []step{{60, scoopMS}, {62, 400}}, []step{{62, 400 + scoopMS}}},
-		{"a short note at the end stays", []step{{60, 400}, {62, 50}}, []step{{60, 400}, {62, 50}}},
-	} {
-		if got := absorbScoops(slices.Clone(c.in)); !slices.Equal(got, c.out) {
-			t.Errorf("%s: absorbScoops(%v) = %v, want %v", c.name, c.in, got, c.out)
-		}
-	}
+	checkSteps(t, func(steps []step, _ []bool) []step { return absorbScoops(steps) }, []stepCase{
+		{"a scoop 2 semitones below a note twice as long joins it", []step{{60, 50}, {62, 100}}, nil, []step{{62, 150}}},
+		{"a short note before a long note 12 semitones away stays", []step{{60, 50}, {72, 400}}, nil, unchanged},
+		{"a short note before a note less than twice as long stays", []step{{60, 60}, {61, 100}}, nil, unchanged},
+		{"a scoop of exactly scoopMS joins", []step{{60, scoopMS}, {62, 400}}, nil, []step{{62, 400 + scoopMS}}},
+		{"a short note at the end stays", []step{{60, 400}, {62, 50}}, nil, unchanged},
+	})
 }
 
 func TestFixSpikesGivesAPartialThePitchOfItsNeighbor(t *testing.T) {
-	for _, c := range []struct {
-		name    string
-		in, out []step
-	}{
-		{"3rd partial of D#4 between D#4 and D4 becomes D#4", []step{{63, 340}, {82, 640}, {Rest, 60}, {62, 250}}, []step{{63, 340}, {63, 640}, {Rest, 60}, {62, 250}}},
-		{"a leap from a low voice up to the melody stays", []step{{51, 300}, {63, 300}, {65, 200}}, []step{{51, 300}, {63, 300}, {65, 200}}},
-		{"a spike after a rest is the 3rd partial of the note before it", []step{{Rest, 100}, {63, 300}, {82, 300}, {62, 300}}, []step{{Rest, 100}, {63, 300}, {63, 300}, {62, 300}}},
-		{"a note exactly 12 above both neighbors is their 2nd partial", []step{{60, 300}, {72, 300}, {60, 300}}, []step{{60, 300}, {60, 300}, {60, 300}}},
-		{"a spike before the first note is the partial of the note after it", []step{{Rest, 200}, {72, 100}, {60, 400}}, []step{{Rest, 200}, {60, 100}, {60, 400}}},
-		{"when both neighbors explain a spike, the note before it wins", []step{{72, 300}, {84, 300}, {65, 300}}, []step{{72, 300}, {72, 300}, {65, 300}}},
-	} {
-		if got := fixSpikes(slices.Clone(c.in)); !slices.Equal(got, c.out) {
-			t.Errorf("%s: fixSpikes(%v) = %v, want %v", c.name, c.in, got, c.out)
-		}
-	}
+	checkSteps(t, func(steps []step, _ []bool) []step { return fixSpikes(steps) }, []stepCase{
+		{"3rd partial of D#4 between D#4 and D4 becomes D#4", []step{{63, 340}, {82, 640}, {Rest, 60}, {62, 250}}, nil, []step{{63, 340}, {63, 640}, {Rest, 60}, {62, 250}}},
+		{"a leap from a low voice up to the melody stays", []step{{51, 300}, {63, 300}, {65, 200}}, nil, unchanged},
+		{"a spike after a rest is the 3rd partial of the note before it", []step{{Rest, 100}, {63, 300}, {82, 300}, {62, 300}}, nil, []step{{Rest, 100}, {63, 300}, {63, 300}, {62, 300}}},
+		{"a note exactly 12 above both neighbors is their 2nd partial", []step{{60, 300}, {72, 300}, {60, 300}}, nil, []step{{60, 300}, {60, 300}, {60, 300}}},
+		{"a spike before the first note is the partial of the note after it", []step{{Rest, 200}, {72, 100}, {60, 400}}, nil, []step{{Rest, 200}, {60, 100}, {60, 400}}},
+		{"when both neighbors explain a spike, the note before it wins", []step{{72, 300}, {84, 300}, {65, 300}}, nil, []step{{72, 300}, {72, 300}, {65, 300}}},
+	})
 }
 
 func TestJoinVibratoJoinsShortSemitoneStepsWithoutAnAttack(t *testing.T) {
-	for _, c := range []struct {
-		name   string
-		steps  []step
-		onsets []bool
-		want   []step
-	}{
+	joinVibrato := func(steps []step, onsets []bool) []step { return holdNotes(joinABA(steps, onsets), onsets) }
+	checkSteps(t, joinVibrato, []stepCase{
 		{"a semitone step between two equal notes joins them", []step{{60, 200}, {61, 80}, {60, 200}}, trueOnlyAt(100), []step{{60, 480}}},
-		{"a step that starts at an onset stays", []step{{60, 200}, {61, 80}, {60, 200}}, trueOnlyAt(100, 20), []step{{60, 200}, {61, 80}, {60, 200}}},
-		{"a rest between equal notes stays", []step{{60, 200}, {Rest, 80}, {60, 200}}, trueOnlyAt(100), []step{{60, 200}, {Rest, 80}, {60, 200}}},
+		{"a step that starts at an onset stays", []step{{60, 200}, {61, 80}, {60, 200}}, trueOnlyAt(100, 20), unchanged},
+		{"a rest between equal notes stays", []step{{60, 200}, {Rest, 80}, {60, 200}}, trueOnlyAt(100), unchanged},
 		{"a short step a semitone away joins the note before", []step{{60, 300}, {61, 90}, {62, 300}}, trueOnlyAt(100), []step{{60, 390}, {62, 300}}},
-		{"a step two semitones away stays", []step{{60, 300}, {62, 90}, {64, 300}}, trueOnlyAt(100), []step{{60, 300}, {62, 90}, {64, 300}}},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			if got := holdNotes(joinABA(slices.Clone(c.steps), c.onsets), c.onsets); !slices.Equal(got, c.want) {
-				t.Errorf("holdNotes(joinABA(%v)) = %v, want %v", c.steps, got, c.want)
-			}
-		})
-	}
+		{"a step two semitones away stays", []step{{60, 300}, {62, 90}, {64, 300}}, trueOnlyAt(100), unchanged},
+	})
 }
 
 func TestMedianOfTakesTheMeanOfTheMiddleTwo(t *testing.T) {
@@ -310,13 +240,11 @@ func TestMedianOfTakesTheMeanOfTheMiddleTwo(t *testing.T) {
 		{[]float64{3, 1, 2}, 2},
 		{[]float64{4, 1, 3, 2}, 2.5},
 		{[]float64{5}, 5},
+		{nil, math.NaN()},
 	} {
-		if got := medianOf(slices.Clone(c.v)); got != c.want {
+		if got := medianOf(slices.Clone(c.v)); math.Float64bits(got) != math.Float64bits(c.want) {
 			t.Errorf("medianOf(%v) = %g, want %g", c.v, got, c.want)
 		}
-	}
-	if got := medianOf(nil); !math.IsNaN(got) {
-		t.Errorf("medianOf(nil) = %g, want NaN", got)
 	}
 }
 
@@ -386,56 +314,23 @@ func TestDropNoiseNotes(t *testing.T) {
 }
 
 func TestJoinABA(t *testing.T) {
-	for _, c := range []struct {
-		name   string
-		steps  []step
-		onsets []bool
-		want   []step
-	}{
+	checkSteps(t, joinABA, []stepCase{
 		{"a step of exactly vibratoMS joins", []step{{60, 200}, {61, vibratoMS}, {60, 200}}, trueOnlyAt(100), []step{{60, 400 + vibratoMS}}},
-		{"a step that ends at an onset stays", []step{{60, 200}, {61, 80}, {60, 200}}, trueOnlyAt(100, 28), []step{{60, 200}, {61, 80}, {60, 200}}},
-		{"the onset check counts the frames of the steps before", []step{{62, 200}, {60, 200}, {61, 80}, {60, 200}}, trueOnlyAt(100, 40), []step{{62, 200}, {60, 200}, {61, 80}, {60, 200}}},
+		{"a step that ends at an onset stays", []step{{60, 200}, {61, 80}, {60, 200}}, trueOnlyAt(100, 28), unchanged},
+		{"the onset check counts the frames of the steps before", []step{{62, 200}, {60, 200}, {61, 80}, {60, 200}}, trueOnlyAt(100, 40), unchanged},
 		{"the onset check counts the frames of a join", []step{{60, 200}, {61, 80}, {60, 200}, {61, 80}, {60, 200}}, trueOnlyAt(100, 48), []step{{60, 480}, {61, 80}, {60, 200}}},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			if got := joinABA(slices.Clone(c.steps), c.onsets); !slices.Equal(got, c.want) {
-				t.Errorf("joinABA(%v) = %v, want %v", c.steps, got, c.want)
-			}
-		})
-	}
+	})
 }
 
 func TestHoldNotes(t *testing.T) {
 	onsets := trueOnlyAt(100, 40)
-	for _, c := range []struct {
-		name  string
-		steps []step
-		want  []step
-	}{
-		{"a step of exactly vibratoMS stays", []step{{60, 300}, {61, vibratoMS}}, []step{{60, 300}, {61, vibratoMS}}},
-		{"the onset check counts the frames of the steps before", []step{{62, 200}, {60, 200}, {61, 50}}, []step{{62, 200}, {60, 200}, {61, 50}}},
-		{"the note takes the pitch that holds most of its time", []step{{60, 100}, {61, 90}, {61, 90}}, []step{{61, 280}}},
-		{"a new note does not count the time of the note before", []step{{60, 100}, {61, 90}, {Rest, 50}, {62, 100}, {61, 60}}, []step{{60, 190}, {Rest, 50}, {62, 160}}},
-		{"a note with half of its time at each pitch takes the lower one", []step{{61, 90}, {60, 90}}, []step{{60, 180}}},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			if got := holdNotes(slices.Clone(c.steps), onsets); !slices.Equal(got, c.want) {
-				t.Errorf("holdNotes(%v) = %v, want %v", c.steps, got, c.want)
-			}
-		})
-	}
-}
-
-func TestHoldNotesAllocatesOnlyTheOutput(t *testing.T) {
-	steps := make([]step, 256)
-	for k := range steps {
-		steps[k] = step{60 + 12*(k%2), 200}
-	}
-	onsets := make([]bool, 256*20)
-	allocs := testing.AllocsPerRun(10, func() { holdNotes(slices.Clone(steps), onsets) })
-	if allocs > 12 {
-		t.Errorf("holdNotes of 256 notes made %v allocations, want at most 12 (the output and its growth)", allocs)
-	}
+	checkSteps(t, holdNotes, []stepCase{
+		{"a step of exactly vibratoMS stays", []step{{60, 300}, {61, vibratoMS}}, onsets, unchanged},
+		{"the onset check counts the frames of the steps before", []step{{62, 200}, {60, 200}, {61, 50}}, onsets, unchanged},
+		{"the note takes the pitch that holds most of its time", []step{{60, 100}, {61, 90}, {61, 90}}, onsets, []step{{61, 280}}},
+		{"a new note does not count the time of the note before", []step{{60, 100}, {61, 90}, {Rest, 50}, {62, 100}, {61, 60}}, onsets, []step{{60, 190}, {Rest, 50}, {62, 160}}},
+		{"a note with half of its time at each pitch takes the lower one", []step{{61, 90}, {60, 90}}, onsets, []step{{60, 180}}},
+	})
 }
 
 // oldDropNoiseNotes is dropNoiseNotes as it was before the per-note lists
@@ -542,31 +437,24 @@ func TestDropNoiseNotesMatchesTheOldCode(t *testing.T) {
 	}
 }
 
-func TestSplitRepeatsAllocatesNoListPerNote(t *testing.T) {
-	steps := make([]step, 64)
-	for k := range steps {
-		steps[k] = step{60, 400}
+func TestStepRulesAllocateNoListPerNote(t *testing.T) {
+	leaps, repeats := slices.Repeat([]step{{60, 200}, {72, 200}}, 128), slices.Repeat([]step{{60, 400}}, 64)
+	farNotes, tonal := slices.Repeat([]step{{40, 1000}, {80, 1000}}, 128), newGrid[float32](256*100, 8)
+	for i := range tonal.rows {
+		tonal.row(i)[1] = 5
 	}
-	L := newGrid[float32](64*40, 512)
-	allocs := testing.AllocsPerRun(10, func() { splitRepeats(steps, L, 44100, 6) })
-	if allocs > 10 {
-		t.Errorf("splitRepeats of 64 notes made %v allocations, want at most 10 (the output and its growth)", allocs)
-	}
-}
-
-func TestDropNoiseNotesAllocatesNoListPerNote(t *testing.T) {
-	const frames = 100
-	steps := make([]step, 256)
-	for k := range steps {
-		steps[k] = step{40 + 40*(k%2), frames * hopMS}
-	}
-	rms := make([]float64, frames*len(steps))
-	L := newGrid[float32](len(rms), 8)
-	for i := range rms {
-		rms[i], L.row(i)[1] = 1, 5
-	}
-	allocs := testing.AllocsPerRun(10, func() { dropNoiseNotes(slices.Clone(steps), rms, L) })
-	if allocs > 128 {
-		t.Errorf("dropNoiseNotes of %d far notes made %v allocations, want at most 128: half of one per note", len(steps), allocs)
+	onsets, silent, rms := make([]bool, 256*20), newGrid[float32](64*40, 512), slices.Repeat([]float64{1}, tonal.rows)
+	for _, c := range []struct {
+		name string
+		most float64
+		rule func()
+	}{
+		{"holdNotes of 256 notes: the output and its growth", 12, func() { holdNotes(slices.Clone(leaps), onsets) }},
+		{"splitRepeats of 64 notes: the output and its growth", 10, func() { splitRepeats(repeats, silent, 44100, 6) }},
+		{"dropNoiseNotes of 256 far notes: half of one per note", 128, func() { dropNoiseNotes(slices.Clone(farNotes), rms, tonal) }},
+	} {
+		if allocs := testing.AllocsPerRun(10, c.rule); allocs > c.most {
+			t.Errorf("%s: %v allocations, want at most %v", c.name, allocs, c.most)
+		}
 	}
 }
