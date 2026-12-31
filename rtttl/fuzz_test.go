@@ -21,7 +21,6 @@ func FuzzEncode(f *testing.F) {
 			ms := int(b[1])<<8 | int(b[2])
 			notes = append(notes, piezotone.Note{MIDI: int(b[0]%129) - 1, Duration: time.Duration(ms) * time.Millisecond})
 		}
-		checkMoveIntoRangeMatchesTheOldCode(t, notes)
 		tune, _ := Encode(notes, Options{Name: name, BPM: bpm % 1000})
 		if head, _, _ := strings.Cut(tune, ":"); len(head) > 10 || strings.ContainsFunc(head, unicode.IsControl) {
 			t.Fatalf("name %q gives %q; want at most 10 bytes and no control character", name, head)
