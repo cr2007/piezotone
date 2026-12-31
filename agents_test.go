@@ -13,8 +13,31 @@ import (
 // fillerWords add no fact to a sentence. AGENTS.md asks for plain technical text.
 var fillerWords = regexp.MustCompile(`(?i)\b(robust|seamless(ly)?|leverag(e|es|ing)|comprehensive|utiliz(e|es|ing)|delve|crucial|essentially|basically|simply)\b`)
 
-// proseFiles are the file kinds that hold prose or comments.
-var proseFiles = map[string]bool{".go": true, ".md": true, ".tla": true, ".cfg": true, ".lean": true, ".yml": true}
+// checkFiles reports the problems that problemsIn finds in each file of the
+// repository whose path matches files. It enters no directory whose name
+// matches skipDirs.
+func checkFiles(t *testing.T, skipDirs, files string, problemsIn func(path, text string) []string) {
+	t.Helper()
+	skip, want := regexp.MustCompile(skipDirs), regexp.MustCompile(files)
+	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case d.IsDir() && skip.MatchString(d.Name()):
+			return filepath.SkipDir
+		case d.IsDir() || !want.MatchString(path):
+			return nil
+		}
+		text, err := os.ReadFile(path)
+		for _, problem := range problemsIn(filepath.ToSlash(path), string(text)) {
+			t.Errorf("%s:%s", filepath.ToSlash(path), problem)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestAgentsRulesAppearOnce(t *testing.T) {
 	b, err := os.ReadFile("AGENTS.md")
@@ -36,28 +59,7 @@ func TestAgentsRulesAppearOnce(t *testing.T) {
 }
 
 func TestWritingRules(t *testing.T) {
-	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() && (d.Name() == ".git" || d.Name() == ".claude") {
-			return filepath.SkipDir
-		}
-		if d.IsDir() || !proseFiles[filepath.Ext(path)] {
-			return nil
-		}
-		b, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		for _, problem := range writingProblems(filepath.ToSlash(path), string(b)) {
-			t.Error(problem)
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	checkFiles(t, `^\.(git|claude)$`, `\.(go|md|tla|cfg|lean|yml)$`, writingProblems)
 }
 
 func TestWritingRulesCatchBadText(t *testing.T) {
@@ -85,16 +87,15 @@ func TestWritingRulesCatchBadText(t *testing.T) {
 	}
 }
 
-func writingProblems(path, text string) []string {
+func writingProblems(path, text string) (problems []string) {
 	isGo := strings.HasSuffix(path, ".go")
-	var problems []string
 	for i, line := range strings.Split(text, "\n") {
 		if strings.ContainsFunc(line, isDashOrEmoji) {
-			problems = append(problems, fmt.Sprintf("%s:%d: an em dash, en dash or emoji; the AGENTS.md writing rules ban them", path, i+1))
+			problems = append(problems, fmt.Sprintf("%d: an em dash, en dash or emoji; the AGENTS.md writing rules ban them", i+1))
 		}
 		isProse := !isGo || strings.HasPrefix(strings.TrimSpace(line), "//")
 		if word := fillerWords.FindString(line); isProse && word != "" {
-			problems = append(problems, fmt.Sprintf("%s:%d: filler word %q; write the fact in plain words (AGENTS.md writing rules)", path, i+1, word))
+			problems = append(problems, fmt.Sprintf("%d: filler word %q; write the fact in plain words (AGENTS.md writing rules)", i+1, word))
 		}
 	}
 	return problems

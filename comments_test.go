@@ -5,8 +5,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io/fs"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -18,25 +16,7 @@ const maxStepWords = 12
 var stepLine = regexp.MustCompile(`^// Step (\d+)(?:\.(\d+))?: (\S.*)$`)
 
 func TestCommentForm(t *testing.T) {
-	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		skipDir := d.IsDir() && path != "." && (strings.HasPrefix(d.Name(), ".") || d.Name() == "testdata")
-		if skipDir {
-			return filepath.SkipDir
-		}
-		if d.IsDir() || !strings.HasSuffix(path, ".go") {
-			return nil
-		}
-		for _, problem := range commentProblems(t, path) {
-			t.Errorf("%s:%s", filepath.ToSlash(path), problem)
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	checkFiles(t, `^\..|^testdata$`, `\.go$`, func(path, src string) []string { return commentProblems(t, path, src) })
 }
 
 func TestCommentFormCatchesBadComments(t *testing.T) {
@@ -55,121 +35,82 @@ func TestCommentFormCatchesBadComments(t *testing.T) {
 		{"go directives pass", "package p\n\n//go:generate echo\n\n// F does nothing.\nfunc F() {}\n", 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := len(commentProblemsIn(t, "x.go", c.src)); got != c.want {
+			if got := len(commentProblems(t, "x.go", c.src)); got != c.want {
 				t.Errorf("%d problems, want %d", got, c.want)
 			}
 		})
 	}
 }
 
-func commentProblems(t *testing.T, path string) []string {
-	return commentProblemsIn(t, path, nil)
-}
-
-func commentProblemsIn(t *testing.T, path string, src any) []string {
+func commentProblems(t *testing.T, path, src string) (problems []string) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, path, src, parser.ParseComments)
 	if err != nil {
 		t.Fatal(err)
 	}
-	isTest := strings.HasSuffix(path, "_test.go")
-	allowed := map[*ast.CommentGroup]bool{f.Doc: true}
-	var problems []string
 	report := func(pos token.Pos, format string, args ...any) {
 		problems = append(problems, fmt.Sprintf("%d: %s", fset.Position(pos).Line, fmt.Sprintf(format, args...)))
 	}
-	var bodies []*ast.BlockStmt
-	for _, decl := range f.Decls {
-		switch decl := decl.(type) {
+	allowed := map[*ast.CommentGroup]bool{f.Doc: true}
+	ast.Inspect(f, func(n ast.Node) (visitChildren bool) {
+		switch n := n.(type) {
 		case *ast.FuncDecl:
-			allowed[decl.Doc] = true
-			if decl.Body != nil {
-				bodies = append(bodies, decl.Body)
+			allowed[n.Doc] = true
+			name, isTest := n.Name.Name, strings.HasSuffix(path, "_test.go")
+			if startsWithName := strings.HasPrefix(n.Doc.Text(), name+" "); !isTest && !startsWithName {
+				report(n.Pos(), "func %s needs a doc comment that starts with %q", name, name)
 			}
-			if isTest {
-				continue
+			var steps []*ast.Comment
+			for _, g := range f.Comments {
+				if n.Body != nil && n.Body.Lbrace < g.Pos() && g.Pos() < n.Body.Rbrace {
+					allowed[g], steps = true, append(steps, g.List...)
+				}
 			}
-			name := decl.Name.Name
-			startsWithName := decl.Doc != nil && strings.HasPrefix(decl.Doc.Text(), name+" ")
-			if !startsWithName {
-				report(decl.Pos(), "func %s needs a doc comment that starts with %q", name, name)
-			}
+			reportBadSteps(steps, report)
+			return false
 		case *ast.GenDecl:
-			allowed[decl.Doc] = true
-			for _, spec := range decl.Specs {
-				markSpecDocs(spec, allowed)
-			}
+			allowed[n.Doc] = true
+		case *ast.TypeSpec:
+			allowed[n.Doc], allowed[n.Comment] = true, true
+			_, isStruct := n.Type.(*ast.StructType)
+			return isStruct
+		case *ast.ValueSpec:
+			allowed[n.Doc], allowed[n.Comment] = true, true
+			return false
+		case *ast.Field:
+			allowed[n.Doc], allowed[n.Comment] = true, true
+			return false
 		}
-	}
+		return true
+	})
 	for _, g := range f.Comments {
-		inBody := bodyOf(bodies, g.Pos()) != nil
-		if allowed[g] || inBody {
-			continue
-		}
 		for _, c := range g.List {
-			if !strings.HasPrefix(c.Text, "//go:") {
+			if !allowed[g] && !strings.HasPrefix(c.Text, "//go:") {
 				report(c.Pos(), "comment outside a doc comment: %q", c.Text)
 			}
 		}
 	}
-	for _, body := range bodies {
-		problems = append(problems, stepProblems(fset, f, body)...)
-	}
 	return problems
 }
 
-func markSpecDocs(spec ast.Spec, allowed map[*ast.CommentGroup]bool) {
-	switch s := spec.(type) {
-	case *ast.TypeSpec:
-		allowed[s.Doc], allowed[s.Comment] = true, true
-		if st, ok := s.Type.(*ast.StructType); ok {
-			for _, field := range st.Fields.List {
-				allowed[field.Doc], allowed[field.Comment] = true, true
-			}
-		}
-	case *ast.ValueSpec:
-		allowed[s.Doc], allowed[s.Comment] = true, true
-	}
-}
-
-func bodyOf(bodies []*ast.BlockStmt, pos token.Pos) *ast.BlockStmt {
-	for _, b := range bodies {
-		if b.Lbrace < pos && pos < b.Rbrace {
-			return b
-		}
-	}
-	return nil
-}
-
-func stepProblems(fset *token.FileSet, f *ast.File, body *ast.BlockStmt) []string {
-	var problems []string
+func reportBadSteps(comments []*ast.Comment, report func(pos token.Pos, format string, args ...any)) {
 	major, minor := 0, 0
-	for _, g := range f.Comments {
-		if g.Pos() <= body.Lbrace || g.Pos() >= body.Rbrace {
+	for _, c := range comments {
+		m := stepLine.FindStringSubmatch(c.Text)
+		if m == nil {
+			report(c.Pos(), "only \"// Step N: ...\" or \"// Step N.M: ...\" comments go in a function body, not %q", c.Text)
 			continue
 		}
-		for _, c := range g.List {
-			line := fset.Position(c.Pos()).Line
-			m := stepLine.FindStringSubmatch(c.Text)
-			if m == nil {
-				problems = append(problems, fmt.Sprintf("%d: only \"// Step N: ...\" or \"// Step N.M: ...\" comments go in a function body, not %q", line, c.Text))
-				continue
-			}
-			if words := len(strings.Fields(m[3])); words > maxStepWords {
-				problems = append(problems, fmt.Sprintf("%d: a step has %d words; keep it to %d", line, words, maxStepWords))
-			}
-			n, _ := strconv.Atoi(m[1])
-			sub := 0
-			if m[2] != "" {
-				sub, _ = strconv.Atoi(m[2])
-			}
-			sameMajorNextMinor := n == major && sub == minor+1
-			nextMajor := n == major+1 && sub <= 1
-			if !sameMajorNextMinor && !nextMajor {
-				problems = append(problems, fmt.Sprintf("%d: step %s comes after step %d.%d; steps go up by one", line, strings.TrimSuffix(m[1]+"."+m[2], "."), major, minor))
-			}
-			major, minor = n, sub
+		if words := len(strings.Fields(m[3])); words > maxStepWords {
+			report(c.Pos(), "a step has %d words; keep it to %d", words, maxStepWords)
 		}
+		n, _ := strconv.Atoi(m[1])
+		sub, _ := strconv.Atoi(m[2])
+		sameMajorNextMinor := n == major && sub == minor+1
+		nextMajor := n == major+1 && sub <= 1
+		if !sameMajorNextMinor && !nextMajor {
+			report(c.Pos(), "step %d.%d comes after step %d.%d; steps go up by one", n, sub, major, minor)
+		}
+		major, minor = n, sub
 	}
-	return problems
 }
