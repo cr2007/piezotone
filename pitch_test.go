@@ -25,25 +25,93 @@ func refNotes(t *testing.T) []tone {
 		{100, 200}, {103, 250}, {Rest, 120}, {81, 500}}
 }
 
-func synth(tones []tone, rate int, square bool) []float32 {
+// harmonics returns a wave with the given amplitude of each partial.
+func harmonics(amps ...float64) func(phase float64) float64 {
+	return func(phase float64) (v float64) {
+		for h, a := range amps {
+			v += a * math.Sin(float64(h+1)*phase)
+		}
+		return v
+	}
+}
+
+// sung is the wave of a sung vowel.
+var sung = harmonics(0.12, 0.06, 0.042, 0.03, 0.018)
+
+// steady is the bend of a note that keeps its pitch.
+func steady(float64) float64 { return 0 }
+
+// play returns the samples of tones at rate. Each tone sounds for the
+// first percent of its time, then stops. bend gives the semitones to add
+// at a time in seconds after the start of the tone.
+func play(tones []tone, rate, percent int, wave, bend func(float64) float64) []float32 {
 	var out []float32
 	phase := 0.0
 	for _, n := range tones {
 		phaseStep := 2 * math.Pi * 440 * math.Pow(2, (n.midi-69)/12) / float64(rate)
-		for range int(int64(n.ms) * int64(rate) / 1000) {
+		length := int(int64(n.ms) * int64(rate) / 1000)
+		for i := range length {
 			v := 0.0
-			if n.midi != Rest {
-				phase += phaseStep
-				v = 0.5 * math.Sin(phase)
-				if square {
-					v = 0.5 * math.Copysign(1, v)
-				}
+			if n.midi != Rest && i < length*percent/100 {
+				phase += phaseStep * math.Pow(2, bend(float64(i)/float64(rate))/12)
+				v = wave(phase)
 			}
 			out = append(out, float32(v))
 		}
 	}
 	return out
 }
+
+func synth(tones []tone, rate int, square bool) []float32 {
+	sine := harmonics(0.5)
+	if square {
+		return play(tones, rate, 100, func(phase float64) float64 { return math.Copysign(0.5, sine(phase)) }, steady)
+	}
+	return play(tones, rate, 100, sine, steady)
+}
+
+func voice(tones []tone, rate int) []float32 { return play(tones, rate, 95, sung, steady) }
+
+// withSine adds a sine to s and returns s.
+func withSine(s []float32, rate int, hz, amp float64) []float32 {
+	for i := range s {
+		s[i] += float32(amp * math.Sin(2*math.Pi*hz*float64(i)/float64(rate)))
+	}
+	return s
+}
+
+// withClicks adds a noise burst of 20 ms to s at each time in seconds and
+// returns s.
+func withClicks(s []float32, rate int, amp float64, at ...float64) []float32 {
+	rng := rand.New(rand.NewPCG(3, 4))
+	for _, a := range at {
+		i0 := int(a * float64(rate))
+		for j := range rate / 50 {
+			if i0+j < len(s) {
+				s[i0+j] += float32(amp * math.Exp(-float64(j)/float64(rate/200)) * (2*rng.Float64() - 1))
+			}
+		}
+	}
+	return s
+}
+
+func ringtone(melody []tone, rate int) []float32 {
+	const dSharp3Hz, aSharp3Hz = 155.56, 233.08
+	s := play(melody, rate, 100, harmonics(0.15, 0.1, 0.25), steady)
+	return withSine(withSine(s, rate, dSharp3Hz, 0.12), rate, aSharp3Hz, 0.08)
+}
+
+// noise returns n samples of white noise from -0.5 to 0.5 after filter.
+func noise(seed uint64, n int, filter func(v float64) float64) []float32 {
+	rng := rand.New(rand.NewPCG(seed, seed+1))
+	s := make([]float32, n)
+	for i := range s {
+		s[i] = float32(filter(rng.Float64() - 0.5))
+	}
+	return s
+}
+
+func white(v float64) float64 { return v }
 
 func fMeasure(ref []tone, est []Note) (p, r, f float64) {
 	type on struct {
@@ -263,17 +331,12 @@ func TestFromPCMNote40DBBelowTheLoudestIsSilent(t *testing.T) {
 }
 
 func TestFromPCMFramesWithNoPitchDoNotHideTheNoteAfterThem(t *testing.T) {
-	rng := rand.New(rand.NewPCG(1, 2))
-	noise := make([]float32, 44100/5)
-	for i := range noise {
-		noise[i] = float32(rng.Float64() - 0.5)
-	}
 	for _, c := range []struct {
 		name   string
 		before []float32
 		o      PCMOptions
 	}{
-		{"noise", noise, PCMOptions{}},
+		{"noise", noise(1, 44100/5, white), PCMOptions{}},
 		{"a 6 kHz tone above MaxHz", synth([]tone{{69 + 12*math.Log2(6000.0/440), 200}}, 44100, false), PCMOptions{MaxHz: 500}},
 	} {
 		notes, err := FromPCM(slices.Concat(c.before, synth([]tone{{69, 300}}, 44100, false)), 44100, c.o)
@@ -293,11 +356,7 @@ func TestFromPCMQuietAudioKeepsItsMelody(t *testing.T) {
 }
 
 func TestFromPCMNoiseGivesNoNotesError(t *testing.T) {
-	rng := rand.New(rand.NewPCG(1, 2))
-	s := make([]float32, 2*44100)
-	for i := range s {
-		s[i] = float32(rng.Float64() - 0.5)
-	}
+	s := noise(1, 2*44100, white)
 	for name, o := range map[string]PCMOptions{"no drums": {}, "drum ticks are not pitched notes": {Drums: true}} {
 		t.Run(name, func(t *testing.T) {
 			_, err := FromPCM(s, 44100, o)
@@ -322,27 +381,6 @@ func TestFromPCMLowVoiceKeepsItsPitch(t *testing.T) {
 	if _, _, f := fMeasure(low, notes); f < 1 {
 		t.Errorf("FromPCM = %v, want %v", notes, low)
 	}
-}
-
-func ringtone(melody []tone, rate int) []float32 {
-	var out []float32
-	phase := 0.0
-	for _, n := range melody {
-		for range n.ms * rate / 1000 {
-			v := 0.0
-			if n.midi != Rest {
-				phase += 2 * math.Pi * 440 * math.Pow(2, (n.midi-69)/12) / float64(rate)
-				v = 0.15*math.Sin(phase) + 0.1*math.Sin(2*phase) + 0.25*math.Sin(3*phase)
-			}
-			out = append(out, float32(v))
-		}
-	}
-	const dSharp3Hz, aSharp3Hz = 155.56, 233.08
-	for i := range out {
-		t := float64(i) / float64(rate)
-		out[i] += float32(0.12*math.Sin(2*math.Pi*dSharp3Hz*t) + 0.08*math.Sin(2*math.Pi*aSharp3Hz*t))
-	}
-	return out
 }
 
 func TestFromPCMFindsARingtoneOverAChord(t *testing.T) {
@@ -465,10 +503,7 @@ func TestFromPCMQuieterChordKeepsTheMelody(t *testing.T) {
 		s := synth(melody, rate, true)
 		root := 40 + r.IntN(12)
 		for _, k := range []int{root, root + 4, root + 7} {
-			hz := MIDIHz(k)
-			for i := range s {
-				s[i] += float32(0.12 * math.Sin(2*math.Pi*hz*float64(i)/rate))
-			}
+			withSine(s, rate, MIDIHz(k), 0.12)
 		}
 		notes, err := FromPCM(s, rate, PCMOptions{})
 		if err != nil {
@@ -480,42 +515,6 @@ func TestFromPCMQuieterChordKeepsTheMelody(t *testing.T) {
 	}
 	if mean := sum / trials; mean < 0.95 {
 		t.Errorf("mean F-measure %.3f over %d melodies over a chord 12 dB lower, want 0.95 or more", mean, trials)
-	}
-}
-
-func voice(tones []tone, rate int, scoop bool) []float32 {
-	var out []float32
-	phase := 0.0
-	for _, n := range tones {
-		k := n.ms * rate / 1000
-		for i := range k {
-			v := 0.0
-			const soundingPercent, scoopSemitones, scoopSeconds = 95, 1.2, 0.07
-			if n.midi != Rest && i < k*soundingPercent/100 {
-				m := n.midi
-				if t := float64(i) / float64(rate); scoop && t < scoopSeconds {
-					m -= scoopSemitones * (1 - t/scoopSeconds)
-				}
-				phase += 2 * math.Pi * 440 * math.Pow(2, (m-69)/12) / float64(rate)
-				for h, a := range []float64{1, 0.5, 0.35, 0.25, 0.15} {
-					v += 0.12 * a * math.Sin(float64(h+1)*phase)
-				}
-			}
-			out = append(out, float32(v))
-		}
-	}
-	return out
-}
-
-func clicks(s []float32, rate int, at []float64, amp float64) {
-	rng := rand.New(rand.NewPCG(3, 4))
-	for _, a := range at {
-		i0 := int(a * float64(rate))
-		for j := range rate / 50 {
-			if i0+j < len(s) {
-				s[i0+j] += float32(amp * math.Exp(-float64(j)/float64(rate/200)) * (2*rng.Float64() - 1))
-			}
-		}
 	}
 }
 
@@ -544,7 +543,7 @@ func pitched(notes []Note) int {
 
 func TestFromPCMScoopedNoteStartsAtItsAttack(t *testing.T) {
 	ref := []tone{{Rest, 200}, {67, 450}, {71, 450}, {69, 450}, {67, 600}, {64, 450}, {62, 450}, {67, 700}}
-	notes, err := FromPCM(voice(ref, 44100, true), 44100, PCMOptions{})
+	notes, err := FromPCM(play(ref, 44100, 95, sung, func(sec float64) float64 { return -1.2 * max(0, 1-sec/0.07) }), 44100, PCMOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -558,12 +557,12 @@ func TestFromPCMScoopedNoteStartsAtItsAttack(t *testing.T) {
 func TestFromPCMRepeatedNotesWithHiHatsOffBeat(t *testing.T) {
 	b := 545
 	ref := []tone{{Rest, 200}, {72, b}, {72, b}, {79, b}, {79, b}, {81, b}, {81, b}, {79, 2 * b}}
-	s := voice(ref, 44100, false)
+	s := voice(ref, 44100)
 	var hats []float64
 	for t := 0.2 + float64(b)/2000; t < 4.5; t += float64(b) / 1000 {
 		hats = append(hats, t)
 	}
-	clicks(s, 44100, hats, 0.08)
+	withClicks(s, 44100, 0.08, hats...)
 	notes, err := FromPCM(s, 44100, PCMOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -577,8 +576,8 @@ func TestFromPCMRepeatedNotesWithHiHatsOffBeat(t *testing.T) {
 
 func TestFromPCMDrumsStrikeNotesAgainAndTickInRests(t *testing.T) {
 	ref := []tone{{Rest, 200}, {69, 1200}, {Rest, 800}}
-	s := voice(ref, 44100, false)
-	clicks(s, 44100, []float64{0.5, 0.8, 1.1, 1.6, 1.8}, 0.3)
+	s := voice(ref, 44100)
+	withClicks(s, 44100, 0.3, 0.5, 0.8, 1.1, 1.6, 1.8)
 
 	plain, err := FromPCM(s, 44100, PCMOptions{})
 	if err != nil {
@@ -621,8 +620,8 @@ func TestFromPCMDrumsStrikeNotesAgainAndTickInRests(t *testing.T) {
 }
 
 func TestFromPCMGivesTheSameNotesWithOneOrEightWorkers(t *testing.T) {
-	s := voice(slices.Concat(refNotes(t), refNotes(t)), 44100, false)
-	clicks(s, 44100, []float64{1.1, 3.3, 5.5, 7.7}, 0.3)
+	s := voice(slices.Concat(refNotes(t), refNotes(t)), 44100)
+	withClicks(s, 44100, 0.3, 1.1, 3.3, 5.5, 7.7)
 	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(0))
 	var got [2][]Note
 	for i, procs := range []int{1, 8} {
@@ -682,42 +681,28 @@ func TestFrameRMSHearsOnlyTheSamplesAroundTheFrame(t *testing.T) {
 func TestFromPCMNoiseOrAQuietNoteFarFromTheMelodyMakesNoNote(t *testing.T) {
 	t.Parallel()
 	const rate = 44100
-	hiss := func(ms int, amp float64) []float32 {
-		rng := rand.New(rand.NewPCG(3, 4))
-		s, last := make([]float32, ms*rate/1000), 0.0
-		for i := range s {
-			v := rng.Float64() - 0.5
-			s[i], last = float32(amp*(v-last)), v
-		}
-		return s
-	}
-	consonant := func(ms int, hz, width float64) []float32 {
-		rng := rand.New(rand.NewPCG(3, 4))
-		r := math.Exp(-math.Pi * width / rate)
-		s, y1, y2 := make([]float32, ms*rate/1000), 0.0, 0.0
-		for i := range s {
-			y := 0.07*(rng.Float64()-0.5) + 2*r*math.Cos(2*math.Pi*hz/rate)*y1 - r*r*y2
-			s[i], y1, y2 = float32(y), y, y1
-		}
-		return s
-	}
-	scaled := func(s []float32, gain float64) []float32 {
-		for i := range s {
-			s[i] = float32(float64(s[i]) * gain)
-		}
-		return s
-	}
-	sung := func(midi float64) []float32 { return voice([]tone{{midi, 400}}, rate, false) }
+	last, y1, y2 := 0.0, 0.0, 0.0
+	hiss := noise(3, rate*120/1000, func(v float64) float64 {
+		rise := v - last
+		last = v
+		return 0.25 * rise
+	})
+	r := math.Exp(-math.Pi * 100 / rate)
+	consonant := noise(3, rate*120/1000, func(v float64) float64 {
+		y1, y2 = 0.07*v+2*r*math.Cos(2*math.Pi*3500/rate)*y1-r*r*y2, y1
+		return y1
+	})
+	note := func(midi float64) []float32 { return voice([]tone{{midi, 400}}, rate) }
 	for _, c := range []struct {
 		name    string
 		samples []float32
 		want    []int
 	}{
-		{"an s between two sung notes", slices.Concat(sung(50), hiss(120, 0.25), sung(52)), []int{50, 52}},
-		{"a loud consonant between two sung notes", slices.Concat(sung(50), consonant(120, 3500, 100), sung(52)), []int{50, 52}},
-		{"a long low last note 3 dB softer stays", slices.Concat(sung(60), sung(57), scaled(voice([]tone{{45, 1500}}, rate, false), 0.6)), []int{60, 57, 45}},
-		{"a quiet low note between two sung notes", slices.Concat(sung(62), scaled(voice([]tone{{48, 150}}, rate, false), 0.3), sung(62)), []int{62, 62}},
-		{"a loud high note between two sung notes stays", slices.Concat(sung(57), voice([]tone{{83, 150}}, rate, false), sung(57)), []int{57, 83, 57}},
+		{"an s between two sung notes", slices.Concat(note(50), hiss, note(52)), []int{50, 52}},
+		{"a loud consonant between two sung notes", slices.Concat(note(50), consonant, note(52)), []int{50, 52}},
+		{"a long low last note 3 dB softer stays", slices.Concat(note(60), note(57), scaled(voice([]tone{{45, 1500}}, rate), 0.6)), []int{60, 57, 45}},
+		{"a quiet low note between two sung notes", slices.Concat(note(62), scaled(voice([]tone{{48, 150}}, rate), 0.3), note(62)), []int{62, 62}},
+		{"a loud high note between two sung notes stays", slices.Concat(note(57), voice([]tone{{83, 150}}, rate), note(57)), []int{57, 83, 57}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			notes, err := FromPCM(c.samples, rate, PCMOptions{})
@@ -739,21 +724,8 @@ func TestFromPCMNoiseOrAQuietNoteFarFromTheMelodyMakesNoNote(t *testing.T) {
 
 func TestFromPCMVibratoAtASemitoneBorderIsOneNote(t *testing.T) {
 	const rate = 44100
-	vibrato := func(center, depth, hz float64, ms int) []float32 {
-		out := make([]float32, ms*rate/1000)
-		phase := 0.0
-		for i := range out {
-			m := center + depth*math.Sin(2*math.Pi*hz*float64(i)/rate)
-			phase += 2 * math.Pi * 440 * math.Pow(2, (m-69)/12) / rate
-			v := 0.0
-			for h, a := range []float64{1, 0.5, 0.35, 0.25, 0.15} {
-				v += 0.12 * a * math.Sin(float64(h+1)*phase)
-			}
-			out[i] = float32(v)
-		}
-		return out
-	}
-	notes, err := FromPCM(vibrato(60.5, 0.6, 5.5, 1200), rate, PCMOptions{})
+	vibrato := func(sec float64) float64 { return 0.6 * math.Sin(2*math.Pi*5.5*sec) }
+	notes, err := FromPCM(play([]tone{{60.5, 1200}}, rate, 100, sung, vibrato), rate, PCMOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -768,25 +740,9 @@ func TestFromPCMVibratoAtASemitoneBorderIsOneNote(t *testing.T) {
 	}
 }
 
-// partialTone returns ms milliseconds of a tone at the MIDI note midi with
-// the given amplitude of each partial.
-func partialTone(midi float64, amps []float64, ms, rate int) []float32 {
-	out := make([]float32, ms*rate/1000)
-	for i := range out {
-		phase := 2 * math.Pi * 440 * math.Pow(2, (midi-69)/12) * float64(i) / float64(rate)
-		for h, a := range amps {
-			out[i] += float32(a * math.Sin(float64(h+1)*phase))
-		}
-	}
-	return out
-}
-
 func TestFromPCMQuietSineAnOctaveBelowDoesNotTakeTheMelody(t *testing.T) {
 	const rate = 44100
-	s := partialTone(69, []float64{0.1}, 800, rate)
-	for i, v := range partialTone(57, []float64{0.025}, 800, rate) {
-		s[i] += v
-	}
+	s := withSine(withSine(make([]float32, rate*800/1000), rate, 440, 0.1), rate, 220, 0.025)
 	for _, silence := range []int{0, rate} {
 		notes, err := FromPCM(append(make([]float32, silence), s...), rate, PCMOptions{})
 		if err != nil {
@@ -800,9 +756,9 @@ func TestFromPCMQuietSineAnOctaveBelowDoesNotTakeTheMelody(t *testing.T) {
 
 func TestFromPCMWeakFirstPartialKeepsItsPitch(t *testing.T) {
 	const rate = 44100
-	sungAh := []float64{0.02, 0.1, 0.05, 0.04, 0.03, 0.02}
+	sungAh := harmonics(0.02, 0.1, 0.05, 0.04, 0.03, 0.02)
 	for _, midi := range []int{57, 69} {
-		notes, err := FromPCM(partialTone(float64(midi), sungAh, 800, rate), rate, PCMOptions{})
+		notes, err := FromPCM(play([]tone{{float64(midi), 800}}, rate, 100, sungAh, steady), rate, PCMOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -816,10 +772,7 @@ func TestFromPCMLoud100HzToneDoesNotTakeAMelodyAt1kHz(t *testing.T) {
 	melody := []tone{{83, 400}, {81, 400}, {84, 400}, {86, 400}, {83, 400}}
 	for _, rate := range []int{16000, 44100, 48000} {
 		s := synth(melody, rate, false)
-		for i := range s {
-			s[i] = 0.2*s[i] + float32(0.15*math.Sin(2*math.Pi*100*float64(i)/float64(rate)))
-		}
-		notes, err := FromPCM(s, rate, PCMOptions{})
+		notes, err := FromPCM(withSine(scaled(s, 0.2), rate, 100, 0.15), rate, PCMOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -830,10 +783,10 @@ func TestFromPCMLoud100HzToneDoesNotTakeAMelodyAt1kHz(t *testing.T) {
 }
 
 func TestFromPCMLoneLowSungNoteKeepsItsPitch(t *testing.T) {
-	sungAh := []float64{0.1, 0.08, 0.06, 0.04, 0.03, 0.02}
+	sungAh := harmonics(0.1, 0.08, 0.06, 0.04, 0.03, 0.02)
 	for _, rate := range []int{16000, 44100, 48000} {
 		for _, midi := range []int{40, 45} {
-			notes, err := FromPCM(partialTone(float64(midi), sungAh, 800, rate), rate, PCMOptions{})
+			notes, err := FromPCM(play([]tone{{float64(midi), 800}}, rate, 100, sungAh, steady), rate, PCMOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -936,7 +889,7 @@ func FuzzFromPCMRelations(f *testing.F) {
 		melody := randomMelody(rand.New(rand.NewPCG(seed, 1)), 4)
 		render := func(m []tone) []float32 { return synth(m, rate, false) }
 		if seed%2 == 1 {
-			render = func(m []tone) []float32 { return voice(m, rate, false) }
+			render = func(m []tone) []float32 { return voice(m, rate) }
 		}
 		x := render(melody)
 		notes := func(s []float32) []Note {
