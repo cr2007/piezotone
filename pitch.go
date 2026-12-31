@@ -192,10 +192,7 @@ type NoNotesError struct {
 // Error returns the length, loudness, voiced frames and best contrast of
 // the audio in one message.
 func (e *NoNotesError) Error() string {
-	pct := 0.0
-	if e.Frames > 0 {
-		pct = 100 * float64(e.Voiced) / float64(e.Frames)
-	}
+	pct := 100 * float64(e.Voiced) / float64(max(1, e.Frames))
 	return fmt.Sprintf("piezotone: found no notes in %.1f s of audio: peak %.1f dBFS, RMS %.1f dBFS, %.0f%% voiced frames, best pitch contrast %.1f (voicing %.1f)",
 		e.Seconds, e.PeakDB, e.RMSDB, pct, e.BestContrast, e.Voicing)
 }
