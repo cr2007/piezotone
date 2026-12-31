@@ -91,19 +91,18 @@ func song() []byte {
 // tune. It has no track name, and its notes use running status, also after
 // a lyric meta event.
 func unnamedTuneWithRunningStatusAfterLyrics() []byte {
-	// Step 1: Write each event after its delta time as a VLQ.
+	// Step 1: Write each event after its delta time, a VLQ of two bytes at most.
 	var t []byte
-	ev := func(delta uint32, b ...byte) {
-		var v []byte
-		for v = []byte{byte(delta & 0x7F)}; delta > 0x7F; v = append([]byte{byte(delta&0x7F | 0x80)}, v...) {
-			delta >>= 7
+	ev := func(delta int, b ...byte) {
+		if delta > 0x7F {
+			t = append(t, byte(delta>>7|0x80))
 		}
-		t = append(append(t, v...), b...)
+		t = append(append(t, byte(delta&0x7F)), b...)
 	}
 	const b4, c5, d5, e5, f5, g5 = 71, 72, 74, 76, 77, 79
 	const noteOnCh0, quarter, eighth = 0x90, 480, 240
-	on := func(delta uint32, key byte) { ev(delta, key, 100) }
-	off := func(delta uint32, key byte) { ev(delta, key, 0) }
+	on := func(delta int, key byte) { ev(delta, key, 100) }
+	off := func(delta int, key byte) { ev(delta, key, 0) }
 	// Step 2: Play the tune twice, with status bytes left out.
 	for range 2 {
 		ev(0, noteOnCh0, c5, 100)
@@ -116,7 +115,7 @@ func unnamedTuneWithRunningStatusAfterLyrics() []byte {
 		off(eighth, g5)
 		off(eighth, e5)
 		restThenSameNoteTwice := quarter
-		on(uint32(restThenSameNoteTwice), e5)
+		on(restThenSameNoteTwice, e5)
 		off(quarter, e5)
 		on(0, e5)
 		off(quarter, e5)
@@ -126,7 +125,7 @@ func unnamedTuneWithRunningStatusAfterLyrics() []byte {
 		off(eighth, d5)
 		longerThanOneBuzzerStep := 4 * quarter
 		on(0, c5)
-		off(uint32(longerThanOneBuzzerStep), c5)
+		off(longerThanOneBuzzerStep, c5)
 		on(0, b4)
 		off(quarter, b4)
 	}
