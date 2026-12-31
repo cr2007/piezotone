@@ -241,76 +241,68 @@ func iabs(x int) int { return max(x, -x) }
 // is the level and L the short log spectrum of each frame. It changes steps
 // in place.
 func dropNoiseNotes(steps []step, rms []float64, L grid[float32]) []step {
-	// Step 1: Find the first frame and the level of each step.
-	first, level := make([]int, len(steps)), make([]float64, len(steps))
+	// Step 1: Find the first frame of each step and the pitched notes.
+	first := make([]int, len(steps))
 	ofStep := func(i int, perFrame []float64) []float64 {
 		end := min(first[i]+steps[i].ms/hopMS, len(perFrame))
 		return perFrame[min(first[i], end):end]
 	}
-	var pitched []int
+	var pitched, far []int
 	f := 0
 	for i, s := range steps {
 		first[i] = f
-		level[i] = 20 * math.Log10(mean(ofStep(i, rms)))
 		if s.midi != Rest {
 			pitched = append(pitched, i)
 		}
 		f += s.ms / hopMS
 	}
-	// Step 2: Find the far notes that are quiet, or that can be noise.
+	// Step 2: Define how far a note is above its neighbors in a value.
 	const toFind = 1
 	flat := make([]float64, L.rows)
-	nearby := func(k int) []int { return around(pitched, k, 2) }
-	var drop, noisy []int
-	for k, i := range pitched {
-		var levels [4]float64
-		n, far := 0, 0
-		for _, j := range nearby(k) {
-			if j != i {
-				levels[n] = level[j]
-				n++
-				if iabs(steps[i].midi-steps[j].midi) >= farSemitones {
-					far++
-				}
+	level := func(i int) float64 { return 20 * math.Log10(mean(ofStep(i, rms))) }
+	flatness := func(i int) float64 { return medianOf(ofStep(i, flat)) }
+	aboveOthers := func(k int, value func(i int) float64) float64 {
+		others := make([]float64, 0, 4)
+		for _, j := range around(pitched, k, 2) {
+			if j != pitched[k] {
+				others = append(others, value(j))
 			}
 		}
-		if n < 2 || 2*far <= n {
+		return value(pitched[k]) - medianOf(others)
+	}
+	// Step 3: Find the far notes, and mark the frames of the loud ones.
+	for k, i := range pitched {
+		nearby, farFrom := around(pitched, k, 2), 0
+		for _, j := range nearby {
+			if iabs(steps[i].midi-steps[j].midi) >= farSemitones {
+				farFrom++
+			}
+		}
+		if others := len(nearby) - 1; others < 2 || 2*farFrom <= others {
 			continue
 		}
-		if level[i]-medianOf(levels[:n]) <= quietDB {
-			drop = append(drop, i)
+		far = append(far, k)
+		if aboveOthers(k, level) <= quietDB {
 			continue
 		}
-		noisy = append(noisy, k)
-		for _, j := range nearby(k) {
+		for _, j := range nearby {
 			frames := ofStep(j, flat)
 			for t := range frames {
 				frames[t] = toFind
 			}
 		}
 	}
-	// Step 3: Find the flatness of each frame of these notes once.
+	// Step 4: Find the flatness of each marked frame once.
 	eachFrame(L.rows, func(t int) {
 		if flat[t] == toFind {
 			flat[t] = flatnessDB(L.row(t))
 		}
 	})
-	for _, k := range noisy {
-		var around [4]float64
-		n := 0
-		for _, j := range nearby(k) {
-			if j != pitched[k] {
-				around[n] = medianOf(ofStep(j, flat))
-				n++
-			}
+	// Step 5: Turn the quiet and the noisy far notes into rests.
+	for _, k := range far {
+		if aboveOthers(k, level) <= quietDB || aboveOthers(k, flatness) >= noisierDB {
+			steps[pitched[k]].midi = Rest
 		}
-		if medianOf(ofStep(pitched[k], flat))-medianOf(around[:n]) >= noisierDB {
-			drop = append(drop, pitched[k])
-		}
-	}
-	// Step 4: Turn them into rests after the search.
-	for _, i := range drop {
-		steps[i].midi = Rest
 	}
 	return steps
 }
