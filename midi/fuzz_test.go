@@ -11,12 +11,13 @@ import (
 
 // FuzzWriteRoundTrip reads each 3 bytes of b as a note: the MIDI key plus 1
 // modulo 129 (0 is a rest), then the length in ms in 2 bytes. The seeds check
-// that a repeated note stays two notes and that keys 0 and 127 are notes,
-// not silence.
+// that a repeated note stays two notes, that keys 0 and 127 are notes, not
+// silence, and that 40 rests of 65 s are one delta time of 4 bytes.
 func FuzzWriteRoundTrip(f *testing.F) {
 	f.Add([]byte{70, 0, 200, 0, 0, 50, 70, 0, 7})
 	f.Add([]byte{70, 0, 250, 0, 0, 100, 73, 1, 144, 73, 0, 5})
 	f.Add([]byte{1, 0, 100, 128, 0, 100})
+	f.Add(slices.Concat([]byte{70, 0, 200}, bytes.Repeat([]byte{0, 255, 255}, 40), []byte{70, 0, 7}))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		// Step 1: Make the notes, and the melody that must come back.
 		var in, want []piezotone.Note
