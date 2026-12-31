@@ -38,6 +38,7 @@ Rules for coding agents and people who change this repository.
 ## Checks
 
 - `gofmt -l .`, `go vet ./...` and `go test ./...` must pass. CI runs them on Linux, macOS and Windows.
+- `TestExpm1IsMonotoneOnEveryShortLogValue` checks the Go standard library on 1.1e9 values, so it runs only with `SLOW_TESTS=1`. CI runs it on amd64 (job `formal`) and on arm64. After a change of the Go version, run `SLOW_TESTS=1 go test -run Expm1IsMonotone .`.
 - `TestGolden` compares the CLI output byte for byte. When a change should change the output, check the change, run
   `go test ./cmd/piezotone -run Golden -update` and review the diff. Never update the files to hide a failure.
 - After a change to a parser, run its fuzz test for 60 s with a memory limit and `-fuzzminimizetime 5s`: `capped -m 4G go test -run '^$' -fuzz <Name> -fuzztime 60s -fuzzminimizetime 5s .`. A fuzz input can make a parser allocate gigabytes. With the default minimize time, one worker can spend the whole 60 s on one input, and the run passes after a few hundred inputs. A fuzz target maps its inputs only into the range where its checks hold.

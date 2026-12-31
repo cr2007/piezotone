@@ -3,6 +3,7 @@ package piezotone
 import (
 	"math"
 	"math/rand/v2"
+	"os"
 	"runtime"
 	"slices"
 	"sync"
@@ -116,8 +117,8 @@ func TestAddDrumsTicksInRestsAndStrikesHeldNotes(t *testing.T) {
 }
 
 func TestExpm1IsMonotoneOnEveryShortLogValue(t *testing.T) {
-	if testing.Short() {
-		t.Skip("checks about 1.1e9 float32 values")
+	if os.Getenv("SLOW_TESTS") == "" {
+		t.Skip("checks 1.1e9 values of the Go standard library; SLOW_TESTS=1 runs it, as in CI")
 	}
 	largestShortLog := float32(math.Log1p(100 * math.MaxFloat32))
 	last := math.Float32bits(math.Nextafter32(largestShortLog, math.MaxFloat32))
