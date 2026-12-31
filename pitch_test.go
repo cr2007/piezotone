@@ -101,6 +101,7 @@ func fMeasure(ref []tone, est []Note) (p, r, f float64) {
 func abs(x int) int { return max(x, -x) }
 
 func TestFromPCMFindsEveryNoteOfASineOrSquareMelody(t *testing.T) {
+	t.Parallel()
 	ref := refNotes(t)
 	for _, rate := range []int{44100, 48000} {
 		for _, square := range []bool{false, true} {
@@ -434,6 +435,7 @@ func TestFromPCMLongerThan30MinIsAnError(t *testing.T) {
 }
 
 func TestFromPCMOneMinuteGivesAOneMinuteMelody(t *testing.T) {
+	t.Parallel()
 	notes, err := FromPCM(synth([]tone{{69, 60000}}, 44100, false), 44100, PCMOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -444,6 +446,7 @@ func TestFromPCMOneMinuteGivesAOneMinuteMelody(t *testing.T) {
 }
 
 func TestFromPCMQuieterChordKeepsTheMelody(t *testing.T) {
+	t.Parallel()
 	r := rand.New(rand.NewPCG(11, 12))
 	const rate = 44100
 	sum := 0.0
@@ -644,6 +647,7 @@ func TestFromPCMShortMinNoteKeepsANoteInTheFirstFrames(t *testing.T) {
 }
 
 func TestFromPCMNoteStartsDoNotDriftAtRatesThatAreNotAMultipleOf100Hz(t *testing.T) {
+	t.Parallel()
 	var ref []tone
 	for k := range 20 {
 		ref = append(ref, tone{float64(60 + k), 500}, tone{Rest, 500})
@@ -674,6 +678,7 @@ func TestFrameRMSHearsOnlyTheSamplesAroundTheFrame(t *testing.T) {
 }
 
 func TestFromPCMNoiseOrAQuietNoteFarFromTheMelodyMakesNoNote(t *testing.T) {
+	t.Parallel()
 	const rate = 44100
 	hiss := func(ms int, amp float64) []float32 {
 		rng := rand.New(rand.NewPCG(3, 4))
@@ -923,6 +928,7 @@ func FuzzFromPCMRelations(f *testing.F) {
 		f.Add(seed, uint8(8*seed), uint8(1+17*seed), int8(2*seed)-5)
 	}
 	f.Fuzz(func(t *testing.T, seed uint64, quieterDB, silentFrames uint8, semitones int8) {
+		t.Parallel()
 		// Step 1: Make a sine or voice melody and find its notes.
 		const rate = 44100
 		melody := randomMelody(rand.New(rand.NewPCG(seed, 1)), 4)

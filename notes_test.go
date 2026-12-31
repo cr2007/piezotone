@@ -603,6 +603,7 @@ func randomJumps(rng *rand.Rand, n, bins int) ([]step, []float64, grid[float32])
 }
 
 func TestDropNoiseNotesMatchesTheOldCode(t *testing.T) {
+	t.Parallel()
 	rng := rand.New(rand.NewPCG(3, 4))
 	for range 2000 {
 		steps, rms, L := randomJumps(rng, 1+rng.IntN(30), 8)
@@ -686,6 +687,7 @@ func randomRepeats(rng *rand.Rand, n int) ([]step, grid[float32]) {
 }
 
 func TestSplitRepeatsMatchesTheOldCode(t *testing.T) {
+	t.Parallel()
 	rng := rand.New(rand.NewPCG(5, 6))
 	for range 300 {
 		steps, L := randomRepeats(rng, 1+rng.IntN(12))

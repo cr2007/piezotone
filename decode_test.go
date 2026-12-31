@@ -70,6 +70,7 @@ func ffmpeg(t *testing.T, ext string, args ...string) []byte {
 }
 
 func TestDecodeMP3KeepsTheRateAndTheNotes(t *testing.T) {
+	t.Parallel()
 	ref := refNotes(t)
 	for _, rate := range []int{44100, 48000} {
 		samples, got, err := Decode(encodeMP3(t, synth(ref, rate, true), rate, 1))
@@ -81,6 +82,7 @@ func TestDecodeMP3KeepsTheRateAndTheNotes(t *testing.T) {
 }
 
 func TestDecodeFFmpeg(t *testing.T) {
+	t.Parallel()
 	ref := refNotes(t)
 	wav := filepath.Join(t.TempDir(), "in.wav")
 	s := synth(ref, 44100, false)
@@ -99,6 +101,7 @@ func TestDecodeFFmpeg(t *testing.T) {
 		{"mp3 with an ID3v1 tag after the last frame", "mp3", "libmp3lame", []string{"-write_id3v1", "1", "-metadata", "title=x"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			samples, rate, err := Decode(ffmpeg(t, c.ext, append([]string{"-i", wav, "-c:a", c.codec}, c.extra...)...))
 			if err != nil || rate != 44100 {
 				t.Fatalf("Decode: %d Hz, %v", rate, err)
@@ -158,6 +161,7 @@ func FuzzDecode(f *testing.F) {
 }
 
 func TestDecodeStopsAfter30Min(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		ext, codec, layout, rate, seconds string
 		copies                            int
@@ -165,6 +169,7 @@ func TestDecodeStopsAfter30Min(t *testing.T) {
 		{"flac", "flac", "mono", "1000", "1801", 1}, {"ogg", "vorbis", "stereo", "1000", "1801", 1}, {"mp3", "libmp3lame", "mono", "8000", "60.04", 30},
 	} {
 		t.Run(c.ext, func(t *testing.T) {
+			t.Parallel()
 			silence := ffmpeg(t, c.ext, "-f", "lavfi", "-i", "anullsrc=r="+c.rate+":cl="+c.layout, "-t", c.seconds, "-c:a", c.codec)
 			if _, _, err := Decode(bytes.Repeat(silence, c.copies)); !errors.Is(err, errTooLong) {
 				t.Errorf("Decode of 30 min 1 s of silence: %v, want errTooLong", err)

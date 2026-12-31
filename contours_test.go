@@ -135,6 +135,7 @@ func maskSubharmonicsGrid(logSal, sal, odd grid[float64]) {
 }
 
 func TestLogSalienceRowGivesTheBitsOfTheMaskedLogSalienceGrid(t *testing.T) {
+	t.Parallel()
 	r := rand.New(rand.NewPCG(3, 4))
 	floored := 0
 	for trial := range 300 {
@@ -172,6 +173,7 @@ func TestLogSalienceRowGivesTheBitsOfTheMaskedLogSalienceGrid(t *testing.T) {
 }
 
 func TestTrackContoursGivesTheContoursOfTheArrayOfPeaks(t *testing.T) {
+	t.Parallel()
 	r := rand.New(rand.NewPCG(5, 6))
 	contours := 0
 	for trial := range 500 {

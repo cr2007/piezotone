@@ -340,6 +340,7 @@ type onlyReader struct{ r io.Reader }
 func (o onlyReader) Read(p []byte) (int, error) { return o.r.Read(p) }
 
 func TestReadWAVMatchesTheOldCode(t *testing.T) {
+	t.Parallel()
 	r := rand.New(rand.NewPCG(3, 4))
 	formats := []struct{ format, bits int }{
 		{waveFormatPCM, 8}, {waveFormatPCM, 16}, {waveFormatPCM, 24}, {waveFormatPCM, 32},

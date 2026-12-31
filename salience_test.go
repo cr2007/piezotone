@@ -72,6 +72,7 @@ func pathScore(g grid[float64], path []int) float64 {
 }
 
 func TestViterbiFindsAPathAsGoodAsTheQuadraticSearch(t *testing.T) {
+	t.Parallel()
 	r := rand.New(rand.NewPCG(17, 18))
 	for trial := range 3000 {
 		g := newGrid[float64](1+r.IntN(40), 1+r.IntN(80))
