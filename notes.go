@@ -34,38 +34,29 @@ func median(labels []int, win int) []int {
 // than minFrames joins the step before it. A short note at the start joins
 // the next run; a short rest at the start stays.
 func segment(labels []int, minFrames int) []step {
-	// Step 1: Count the frames of each run of equal labels.
-	type seg struct{ label, frames int }
-	var segs []seg
-	for _, l := range labels {
-		if len(segs) > 0 && segs[len(segs)-1].label == l {
-			segs[len(segs)-1].frames++
-			continue
+	// Step 1: Make one step of each run of equal labels.
+	var runs []step
+	for i, l := range labels {
+		if i == 0 || l != labels[i-1] {
+			runs = append(runs, step{l, 0})
 		}
-		segs = append(segs, seg{l, 1})
+		runs[len(runs)-1].ms += hopMS
 	}
 	// Step 2: Join each short run to a neighbor.
-	var out []seg
-	for i, s := range segs {
-		short := s.frames < minFrames
-		shortNoteAtStart := short && s.label != Rest && i+1 < len(segs)
+	var out []step
+	for i, s := range runs {
+		short, last := s.ms < minFrames*hopMS, len(out)-1
+		shortNoteAtStart := short && s.midi != Rest && i+1 < len(runs)
 		switch {
-		case short && len(out) > 0:
-			out[len(out)-1].frames += s.frames
+		case last >= 0 && (short || out[last].midi == s.midi):
+			out[last].ms += s.ms
 		case shortNoteAtStart:
-			segs[i+1].frames += s.frames
-		case len(out) > 0 && out[len(out)-1].label == s.label:
-			out[len(out)-1].frames += s.frames
+			runs[i+1].ms += s.ms
 		default:
 			out = append(out, s)
 		}
 	}
-	// Step 3: Turn the frame counts into milliseconds.
-	var notes []step
-	for _, s := range out {
-		notes = append(notes, step{s.label, s.frames * hopMS})
-	}
-	return notes
+	return out
 }
 
 // onsetPeaks marks the onsets and the attacks in the short log spectrum
