@@ -9,6 +9,8 @@ import (
 	"slices"
 	"sync"
 	"sync/atomic"
+
+	"github.com/tphakala/simd/f32"
 )
 
 // PCMOptions tunes [FromPCM]. Zero values use the defaults in brackets.
@@ -82,13 +84,7 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 
 	// Step 3: Set each sample that is NaN or infinite to 0.
 	notFinite := func(v float32) bool { return v-v != 0 }
-	var foundBad atomic.Bool
-	eachFrame(n, func(i int) {
-		if slices.ContainsFunc(samples[frameSample(i, rate):min(len(samples), frameSample(i+1, rate))], notFinite) {
-			foundBad.Store(true)
-		}
-	})
-	if foundBad.Load() {
+	if notFinite(f32.Sum(samples)) {
 		samples = slices.Clone(samples)
 		for i, v := range samples {
 			if notFinite(v) {
