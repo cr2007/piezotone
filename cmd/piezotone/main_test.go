@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -19,16 +20,26 @@ import (
 	"gitlab.com/gomidi/midi/v2/smf"
 )
 
+// tempFile returns the path of a new file name that holds b.
+func tempFile(t *testing.T, name string, b []byte) string {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(file, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
 // songFile returns the path of a MIDI file that plays A2, B2 and C#3 for
 // 250 ms each.
 func songFile(t *testing.T) string {
 	t.Helper()
-	return midiFile(t, []uint8{45, 47, 49}, 240)
+	return tempFile(t, "song.mid", midiSong(t, 240, 45, 47, 49))
 }
 
-// midiFile returns the path of a new MIDI file that plays keys one after the
-// other, each for ticks at 480 ticks per quarter note and 120 BPM.
-func midiFile(t *testing.T, keys []uint8, ticks uint32) string {
+// midiSong returns a MIDI file that plays keys one after the other, each
+// for ticks at 480 ticks per quarter note and 120 BPM.
+func midiSong(t *testing.T, ticks uint32, keys ...uint8) []byte {
 	t.Helper()
 	var tr smf.Track
 	for _, k := range keys {
@@ -39,15 +50,11 @@ func midiFile(t *testing.T, keys []uint8, ticks uint32) string {
 	s := smf.New()
 	s.TimeFormat = smf.MetricTicks(480)
 	s.Add(tr)
-	file := filepath.Join(t.TempDir(), "song.mid")
 	var b bytes.Buffer
 	if _, err := s.WriteTo(&b); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(file, b.Bytes(), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return file
+	return b.Bytes()
 }
 
 func TestRunOpenDisplayMovesLowNotesUpTwoOctaves(t *testing.T) {
@@ -67,7 +74,7 @@ func TestRunOpenDisplayMovesLowNotesUpTwoOctaves(t *testing.T) {
 
 func TestRunMIDIFormatWritesNotesThatReadBack(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "out.mid")
-	if err := run([]string{"-format", "midi", "-o", out, songFile(t)}, new(bytes.Buffer), new(bytes.Buffer)); err != nil {
+	if err := run([]string{"-format", "midi", "-o", out, songFile(t)}, io.Discard, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	f, err := os.Open(out)
@@ -81,47 +88,9 @@ func TestRunMIDIFormatWritesNotesThatReadBack(t *testing.T) {
 	}
 }
 
-func TestRunRefusesBadArgumentsAndFiles(t *testing.T) {
-	bad := filepath.Join(t.TempDir(), "x.txt")
-	if err := os.WriteFile(bad, []byte("not audio"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range []struct {
-		rule string
-		args []string
-		want string
-	}{
-		{"no FILE", nil, "give one FILE"},
-		{"two FILEs", []string{"a", "b"}, "give one FILE"},
-		{"a file that is not MIDI or audio", []string{bad}, "unknown file format"},
-		{"a missing file", []string{"/no/such/file"}, "/no/such/file"},
-		{"an unknown -format", []string{"-format", "wav", bad}, "unknown format"},
-		{"-voicing 0, which the library reads as its default", []string{"-voicing", "0", bad}, "-voicing 0"},
-		{"-voicing NaN", []string{"-voicing", "NaN", bad}, "-voicing NaN"},
-		{"-min-note 0, which the library reads as its default", []string{"-min-note", "0", bad}, "-min-note 0"},
-		{"a negative -min-note", []string{"-min-note", "-5", bad}, "-min-note -5"},
-		{"a device, refused before the read so that /dev/zero cannot fill the memory", []string{os.DevNull}, "not a regular file"},
-	} {
-		if err := run(c.args, new(bytes.Buffer), new(bytes.Buffer)); err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%s: run(%q) gave %v, want an error with %q", c.rule, c.args, err, c.want)
-		}
-	}
-}
-
 func TestRunInputLimitFitsInASlice(t *testing.T) {
 	if n := int(maxInputBytes); int64(n) != maxInputBytes {
 		t.Errorf("maxInputBytes = %d does not fit in an int: a file of that size makes make panic on a 32-bit build", maxInputBytes)
-	}
-}
-
-func TestRunRefusalsQuoteTheFileName(t *testing.T) {
-	name := filepath.Join(t.TempDir(), "a\x1b[2Jb")
-	if err := os.Mkdir(name, 0o700); err != nil {
-		t.Skipf("this system has no such file name: %v", err)
-	}
-	err := run([]string{name}, new(bytes.Buffer), new(bytes.Buffer))
-	if err == nil || strings.Contains(err.Error(), "\x1b") {
-		t.Errorf("run gave %q; want an error with no control character of the file name", err)
 	}
 }
 
@@ -134,11 +103,11 @@ func TestRunRefusesAFileLargerThanTheInputLimit(t *testing.T) {
 	defaultLimit := maxInputBytes
 	t.Cleanup(func() { maxInputBytes = defaultLimit })
 	maxInputBytes = info.Size()
-	if err := run([]string{file}, new(bytes.Buffer), new(bytes.Buffer)); err != nil {
+	if err := run([]string{file}, io.Discard, io.Discard); err != nil {
 		t.Errorf("a file of exactly the limit gave %v", err)
 	}
 	maxInputBytes = info.Size() - 1
-	if err := run([]string{file}, new(bytes.Buffer), new(bytes.Buffer)); err == nil || !strings.Contains(err.Error(), "input limit") {
+	if err := run([]string{file}, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "input limit") {
 		t.Errorf("a file 1 byte past the limit gave %v; want an input limit error", err)
 	}
 }
@@ -146,15 +115,12 @@ func TestRunRefusesAFileLargerThanTheInputLimit(t *testing.T) {
 func TestCLIRefusesToOverwriteTheInput(t *testing.T) {
 	file := songFile(t)
 	link := filepath.Join(t.TempDir(), "link.mid")
-	if err := os.Link(file, link); err != nil {
-		t.Fatal(err)
-	}
-	before, err := os.ReadFile(file)
-	if err != nil {
+	before, readErr := os.ReadFile(file)
+	if err := errors.Join(readErr, os.Link(file, link)); err != nil {
 		t.Fatal(err)
 	}
 	for _, out := range []string{file, link} {
-		if code := cli([]string{"-o", out, file}, new(bytes.Buffer), new(bytes.Buffer)); code == 0 {
+		if code := cli([]string{"-o", out, file}, io.Discard, io.Discard); code == 0 {
 			t.Errorf("-o %s: exit 0, want an error: it names the input file", out)
 		}
 		if after, _ := os.ReadFile(file); !bytes.Equal(after, before) {
@@ -166,11 +132,11 @@ func TestCLIRefusesToOverwriteTheInput(t *testing.T) {
 func TestCLIWritesOverAnotherExistingFile(t *testing.T) {
 	in, out := songFile(t), songFile(t)
 	var stderr bytes.Buffer
-	if code := cli([]string{"-o", out, in}, new(bytes.Buffer), &stderr); code != 0 {
+	if code := cli([]string{"-o", out, in}, io.Discard, &stderr); code != 0 {
 		t.Errorf("-o to another existing file: exit %d, %q; want exit 0", code, stderr.String())
 	}
 	missing := filepath.Join(t.TempDir(), "missing.mid")
-	if err := run([]string{"-o", out, missing}, new(bytes.Buffer), new(bytes.Buffer)); !errors.Is(err, fs.ErrNotExist) {
+	if err := run([]string{"-o", out, missing}, io.Discard, io.Discard); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("a missing input with an existing -o file gave %v; want a file-not-found error, not a same-file error", err)
 	}
 }
@@ -180,9 +146,8 @@ func TestRunNoCutByDefault(t *testing.T) {
 	for i := range 130 {
 		keys = append(keys, uint8(60+i%12))
 	}
-	file := midiFile(t, keys, 480)
 	var out bytes.Buffer
-	if err := run([]string{file}, &out, new(bytes.Buffer)); err != nil {
+	if err := run([]string{tempFile(t, "song.mid", midiSong(t, 480, keys...))}, &out, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(strings.Fields(out.String())); n != 130 {
@@ -191,10 +156,11 @@ func TestRunNoCutByDefault(t *testing.T) {
 }
 
 func TestCLIExitCodesAndMessages(t *testing.T) {
-	short := midiFile(t, []uint8{69}, 1)
-	silent := filepath.Join(t.TempDir(), "silent.wav")
-	if err := os.WriteFile(silent, pcm16WAV(8000, 8000), 0o600); err != nil {
-		t.Fatal(err)
+	song, short := songFile(t), tempFile(t, "short.mid", midiSong(t, 1, 69))
+	silent, text := tempFile(t, "silent.wav", pcm16WAV(8000, 8000)), tempFile(t, "x.txt", []byte("not audio"))
+	dir, dirRefused := filepath.Join(t.TempDir(), "a\x1b[2Jb"), `a\x1b[2Jb" is not a regular file`
+	if noSuchNameOnWindows := os.Mkdir(dir, 0o700) != nil; noSuchNameOnWindows {
+		dirRefused = `a\x1b[2Jb": `
 	}
 	for _, c := range []struct {
 		name   string
@@ -207,13 +173,25 @@ func TestCLIExitCodesAndMessages(t *testing.T) {
 		{"warnings print when the buzzer can play no note", []string{short}, 2, "dropped 1 note(s) shorter than 5 ms"},
 		{"a silent file gives no advice about -voicing", []string{silent}, 2, "-Inf dBFS, 0% voiced frames, best pitch contrast 0.0 (voicing 3.0)\nThe audio is silent.\n"},
 		{"a missing file is quoted", []string{"no\x1b[2Jfile"}, 2, `"no\x1b[2Jfile": `},
-		{"an output path that does not open is quoted", []string{"-o", filepath.Join("nodir", "a\x1b[2Jb"), songFile(t)}, 2, "a\\x1b[2Jb\": "},
-		{"a negative -max-notes is an error, not a cut at 104 notes", []string{"-max-notes", "-1", songFile(t)}, 2, "-max-notes -1"},
+		{"an output path that does not open is quoted", []string{"-o", filepath.Join("nodir", "a\x1b[2Jb"), song}, 2, `a\x1b[2Jb": `},
+		{"a directory is refused with its name quoted", []string{dir}, 2, dirRefused},
+		{"a negative -max-notes is an error, not a cut at 104 notes", []string{"-max-notes", "-1", song}, 2, "-max-notes -1"},
+		{"no FILE", nil, 2, "give one FILE"},
+		{"two FILEs", []string{"a", "b"}, 2, "give one FILE"},
+		{"a file that is not MIDI or audio", []string{text}, 2, "unknown file format"},
+		{"a missing file", []string{"/no/such/file"}, 2, "/no/such/file"},
+		{"an unknown -format", []string{"-format", "wav", text}, 2, "unknown format"},
+		{"-voicing 0, which the library reads as its default", []string{"-voicing", "0", text}, 2, "-voicing 0"},
+		{"-voicing NaN", []string{"-voicing", "NaN", text}, 2, "-voicing NaN"},
+		{"-min-note 0, which the library reads as its default", []string{"-min-note", "0", text}, 2, "-min-note 0"},
+		{"a negative -min-note", []string{"-min-note", "-5", text}, 2, "-min-note -5"},
+		{"a device, refused before the read so that /dev/zero cannot fill the memory", []string{os.DevNull}, 2, "not a regular file"},
 	} {
-		var errOut bytes.Buffer
-		code := cli(c.args, new(bytes.Buffer), &errOut)
-		if code != c.code || !strings.Contains(errOut.String(), c.stderr) || strings.Count(errOut.String(), "not defined") > 1 {
-			t.Errorf("%s: exit %d, stderr %q; want exit %d and %q once", c.name, code, errOut.String(), c.code, c.stderr)
+		var stderr bytes.Buffer
+		code := cli(c.args, io.Discard, &stderr)
+		got := stderr.String()
+		if code != c.code || !strings.Contains(got, c.stderr) || strings.Count(got, "not defined") > 1 || strings.Contains(got, "\x1b") {
+			t.Errorf("%s: exit %d, stderr %q; want exit %d and %q once", c.name, code, got, c.code, c.stderr)
 		}
 	}
 }
@@ -398,12 +376,7 @@ func pcm16WAV(rate, n int) []byte {
 // of the stderr lines. It runs each path with an old -o file.
 func TestCLIFollowsEveryPathOfTheModel(t *testing.T) {
 	read := func(b []byte) func(*cliRun) { return func(r *cliRun) { r.input = b } }
-	a4, errA4 := os.ReadFile(midiFile(t, []uint8{69}, 480))
-	a2, errA2 := os.ReadFile(midiFile(t, []uint8{45}, 480))
-	tooShort, errShort := os.ReadFile(midiFile(t, []uint8{69}, 1))
-	if err := errors.Join(errA4, errA2, errShort); err != nil {
-		t.Fatal(err)
-	}
+	a4, a2, tooShort := midiSong(t, 480, 69), midiSong(t, 480, 45), midiSong(t, 1, 69)
 	drivers := map[string]func(*cliRun){
 		"Parse:opendisplay":   func(r *cliRun) { r.flags = append(r.flags, "-format", "opendisplay") },
 		"Parse:rtttl":         func(r *cliRun) { r.flags = append(r.flags, "-format", "rtttl") },
