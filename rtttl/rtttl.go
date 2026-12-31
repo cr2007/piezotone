@@ -232,16 +232,16 @@ func mostCommonLengthAndOctave(toks []token) (dur, oct int) {
 			octsFromMinus1[octave(t.midi)+1]++
 		}
 	}
-	return mostCommon(durs[:], 0, 4), mostCommon(octsFromMinus1[:], -1, 6)
+	return mostCommon(durs[:], 4), mostCommon(octsFromMinus1[:], 6+1) - 1
 }
 
-// mostCommon returns the key with the highest count, the smallest such key on
-// a tie, or def when all counts are 0. The count of key k is count[k-first].
-func mostCommon(count []int, first, def int) int {
+// mostCommon returns the index of the highest count, the smallest such index
+// on a tie, or def when all counts are 0.
+func mostCommon(count []int, def int) int {
 	best, n := def, 0
 	for i, c := range count {
 		if c > n {
-			best, n = i+first, c
+			best, n = i, c
 		}
 	}
 	return best
