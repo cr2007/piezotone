@@ -412,7 +412,7 @@ func TestDropNoiseNotesMatchesTheOldCode(t *testing.T) {
 
 func TestStepRulesAllocateNoListPerNote(t *testing.T) {
 	leaps, repeats := slices.Repeat([]step{{60, 200}, {72, 200}}, 128), slices.Repeat([]step{{60, 400}}, 64)
-	farNotes, tonal := slices.Repeat([]step{{40, 1000}, {80, 1000}}, 128), newGrid[float32](256*100, 8)
+	farNotes, tonal := slices.Repeat([]step{{40, 1000}, {60, 1000}, {80, 1000}, {100, 1000}}, 64), newGrid[float32](256*100, 8)
 	for i := range tonal.rows {
 		tonal.row(i)[1] = 5
 	}
