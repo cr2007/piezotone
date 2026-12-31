@@ -118,13 +118,13 @@ func log1pFloat32(dst []float32, src, work []float64) {
 }
 
 // grid is a matrix of rows by cols values, stored row after row.
-type grid[T uint8 | float32 | float64] struct {
+type grid[T any] struct {
 	v          []T
 	rows, cols int
 }
 
 // newGrid returns a grid of rows by cols zeros.
-func newGrid[T uint8 | float32 | float64](rows, cols int) grid[T] {
+func newGrid[T any](rows, cols int) grid[T] {
 	return grid[T]{make([]T, rows*cols), rows, cols}
 }
 
