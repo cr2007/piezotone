@@ -25,22 +25,15 @@ func drumOnsets(L grid[float32]) []bool {
 	// Step 2: Pick the peaks of the flux by the rules of librosa.
 	hi := slices.Max(env)
 	pk := make([]bool, n)
-	if hi == 0 {
-		return pk
-	}
 	const preMaxFrames, avgFrames, delta, waitFrames = 3, 10, 0.07, 3
 	last := -waitFrames - 1
-	for t := range n {
-		e := env[t] / hi
-		m, c, isLocalMax := 0.0, 0, true
-		for j := max(0, t-avgFrames); j <= min(n-1, t+avgFrames); j++ {
-			m += env[j] / hi
-			c++
-			if j >= t-preMaxFrames && j <= t && env[j] > env[t] {
-				isLocalMax = false
-			}
+	for t, e := range env {
+		around, sum := env[max(0, t-avgFrames):min(n, t+avgFrames+1)], 0.0
+		for _, v := range around {
+			sum += v / hi
 		}
-		aboveMean := e >= m/float64(c)+delta
+		isLocalMax := e == slices.Max(env[max(0, t-preMaxFrames):t+1])
+		aboveMean := e/hi >= sum/float64(len(around))+delta
 		waited := t-last > waitFrames
 		if isLocalMax && aboveMean && waited {
 			pk[t], last = true, t
