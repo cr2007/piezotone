@@ -116,19 +116,30 @@ func TestDecodeFFmpeg(t *testing.T) {
 	}
 }
 
-func TestDecodeFindsTheFormatFromTheFirstBytes(t *testing.T) {
+func TestDecodeErrorSaysWhatIsWrong(t *testing.T) {
+	mp3At := func(rate int) []byte { return encodeMP3(t, synth(refNotes(t), rate, true), rate, 1) }
+	flacBlock := func(rate uint32) flacFrame { return flacFrame{16, rate, []int32{1}} }
 	for _, c := range []struct {
 		name string
-		b    []byte
+		file []byte
 		want string
 	}{
 		{"text", []byte("hello, world"), "unknown file format"},
 		{"empty file", nil, "unknown file format"},
-		{"RIFF WAVE header of 12 bytes is a WAV file", []byte("RIFF\x04\x00\x00\x00WAVE"), "no data chunk"},
+		{"RIFF WAVE header of 12 bytes is a WAV file", []byte("RIFF\x04\x00\x00\x00WAVE"), "WAV file has no data chunk"},
+		{"only an ID3v2 header that claims 256 MiB", []byte("ID3\x03\x00\x00\x7f\x7f\x7f\x7f"), "MP3: no Layer III frames"},
+		{"MP3 at 44.1 kHz and then 48 kHz has no one rate", append(mp3At(44100), mp3At(48000)...), "MP3: the sample rate changes from 44100 Hz to 48000 Hz"},
+		{"FLAC with a frame at another rate", encodeFLAC(t, 16, 1, flacBlock(8000), flacBlock(16000)), "FLAC: the sample rate changes from 8000 Hz to 16000 Hz"},
+		{"FLAC of 4 bits", encodeFLAC(t, 4, 1), "FLAC: 4 bits per sample are not supported; convert the file to 16 or 24 bits"},
+		{"FLAC of 14 bits", encodeFLAC(t, 14, 1), "FLAC: 14 bits per sample are not supported; convert the file to 16 or 24 bits"},
+		{"FLAC of 32 bits", encodeFLAC(t, 32, 1), "FLAC: 32 bits per sample are not supported; convert the file to 16 or 24 bits"},
 	} {
-		if _, _, err := Decode(c.b); err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%s: %v, want an error with %q", c.name, err, c.want)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			s, rate, err := Decode(c.file)
+			if !strings.HasPrefix(fmt.Sprint(err), "piezotone: "+c.want) || errors.Is(err, errTooLong) {
+				t.Errorf("%d samples at %d Hz, %v; want an error that starts with %q", len(s), rate, err, "piezotone: "+c.want)
+			}
+		})
 	}
 }
 
@@ -260,21 +271,30 @@ func FuzzLameTag(f *testing.F) {
 	})
 }
 
-// encodeFLAC returns a FLAC file with the format of info. Each header gives
-// one frame, and the frame holds the value of each channel in values.
-func encodeFLAC(t *testing.T, info meta.StreamInfo, headers []frame.Header, values [][]int32) []byte {
+// flacFrame is a FLAC frame of 16 samples per channel. Each sample of channel
+// c is values[c].
+type flacFrame struct {
+	bits   uint8
+	rate   uint32
+	values []int32
+}
+
+// encodeFLAC returns a FLAC file of frames. Its stream header gives 8000 Hz,
+// bits per sample and channels.
+func encodeFLAC(t *testing.T, bits uint8, channels int, frames ...flacFrame) []byte {
 	t.Helper()
+	const n = 16
 	var b bytes.Buffer
-	enc, err := flac.NewEncoder(&b, &info)
+	enc, err := flac.NewEncoder(&b, &meta.StreamInfo{BlockSizeMin: n, BlockSizeMax: n, SampleRate: 8000, NChannels: uint8(channels), BitsPerSample: bits, NSamples: uint64(n * len(frames))})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i, h := range headers {
-		f := &frame.Frame{Header: h}
-		for _, v := range values[i] {
-			f.Subframes = append(f.Subframes, &frame.Subframe{SubHeader: frame.SubHeader{Pred: frame.PredVerbatim}, Samples: slices.Repeat([]int32{v}, int(h.BlockSize)), NSamples: int(h.BlockSize)})
+	for _, f := range frames {
+		out := &frame.Frame{Header: frame.Header{HasFixedBlockSize: true, BlockSize: n, SampleRate: f.rate, Channels: frame.Channels(channels - 1), BitsPerSample: f.bits}}
+		for _, v := range f.values {
+			out.Subframes = append(out.Subframes, &frame.Subframe{SubHeader: frame.SubHeader{Pred: frame.PredVerbatim}, Samples: slices.Repeat([]int32{v}, n), NSamples: n})
 		}
-		if err := enc.WriteFrame(f); err != nil {
+		if err := enc.WriteFrame(out); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -284,73 +304,28 @@ func encodeFLAC(t *testing.T, info meta.StreamInfo, headers []frame.Header, valu
 	return b.Bytes()
 }
 
-func TestDecodeFLACScalesToFullScaleAndAveragesTheChannels(t *testing.T) {
-	const rate, bits, n = 8000, 16, 16
-	h := frame.Header{HasFixedBlockSize: true, BlockSize: n, SampleRate: rate, Channels: frame.ChannelsLR, BitsPerSample: bits}
-	b := encodeFLAC(t, meta.StreamInfo{BlockSizeMin: n, BlockSizeMax: n, SampleRate: rate, NChannels: 2, BitsPerSample: bits, NSamples: n}, []frame.Header{h}, [][]int32{{-32768, 16384}})
-	got, gotRate, err := Decode(b)
-	if want := slices.Repeat([]float32{-0.25}, n); err != nil || gotRate != rate || !slices.Equal(got, want) {
-		t.Errorf("Decode = %v, %d Hz, %v; want %v: -32768 is -1, 16384 is 0.5, and the mono sample is their mean", got, gotRate, err, want)
-	}
-}
-
-func TestDecodeFLACAfterAnID3v2Tag(t *testing.T) {
-	info := meta.StreamInfo{BlockSizeMin: 16, BlockSizeMax: 16, SampleRate: 8000, NChannels: 1, BitsPerSample: 16, NSamples: 16}
-	h := frame.Header{HasFixedBlockSize: true, BlockSize: 16, SampleRate: 8000, Channels: frame.ChannelsMono, BitsPerSample: 16}
-	b := encodeFLAC(t, info, []frame.Header{h}, [][]int32{{1 << 14}})
-	const bodyLen, footerFlag = 300, 0x10
-	body := make([]byte, bodyLen)
-	for name, tag := range map[string][]byte{
-		"a tag of 300 bytes": append([]byte{'I', 'D', '3', 3, 0, 0, 0, 0, bodyLen >> 7, bodyLen & 0x7F}, body...),
-		"a tag with a footer": slices.Concat([]byte{'I', 'D', '3', 4, 0, footerFlag, 0, 0, bodyLen >> 7, bodyLen & 0x7F}, body,
-			[]byte{'3', 'D', 'I', 4, 0, footerFlag, 0, 0, bodyLen >> 7, bodyLen & 0x7F}),
+func TestDecodeFLACGivesTheMonoSamplesOfEachFrame(t *testing.T) {
+	half := flacFrame{16, 8000, []int32{1 << 14}}
+	const size300, footerFlag = "\x00\x00\x02\x2c", "\x10"
+	id3 := zeroPadded("ID3\x03\x00\x00"+size300, 10+300)
+	id3WithFooter := append(zeroPadded("ID3\x04\x00"+footerFlag+size300, 10+300), "3DI\x04\x00"+footerFlag+size300...)
+	for _, c := range []struct {
+		name   string
+		file   []byte
+		frames int
+		sample float32
+	}{
+		{"-32768 is -1, 16384 is 0.5, and the mono sample is their mean", encodeFLAC(t, 16, 2, flacFrame{16, 8000, []int32{-32768, 16384}}), 1, -0.25},
+		{"2^14 of 16 bits and 2^22 of 24 bits are both half scale", encodeFLAC(t, 16, 1, half, flacFrame{24, 8000, []int32{1 << 22}}), 2, 0.5},
+		{"a frame with no rate has the rate of the stream", encodeFLAC(t, 16, 1, flacFrame{16, 8000, []int32{1}}, flacFrame{16, 0, []int32{1}}), 2, 1.0 / 32768},
+		{"a file after an ID3v2 tag of 300 bytes", append(id3, encodeFLAC(t, 16, 1, half)...), 1, 0.5},
+		{"a file after an ID3v2 tag with a footer", append(id3WithFooter, encodeFLAC(t, 16, 1, half)...), 1, 0.5},
 	} {
-		if got, rate, err := Decode(append(tag, b...)); err != nil || len(got) != 16 || rate != 8000 {
-			t.Errorf("%s: %d samples at %d Hz, %v; want the 16 samples at 8000 Hz of the FLAC file after the tag", name, len(got), rate, err)
+		got, rate, err := Decode(c.file)
+		if want := slices.Repeat([]float32{c.sample}, 16*c.frames); err != nil || rate != 8000 || !slices.Equal(got, want) {
+			t.Errorf("%s: Decode = %v, %d Hz, %v; want %v at 8000 Hz", c.name, got, rate, err, want)
 		}
 	}
-	if _, _, err := Decode([]byte("ID3\x03\x00\x00\x7f\x7f\x7f\x7f")); err == nil {
-		t.Error("a file with only a tag header that claims 256 MiB: no error")
-	}
-}
-
-func TestDecodeFLACNamesTheBitDepthThatItCannotRead(t *testing.T) {
-	for _, bits := range []uint8{4, 14, 32} {
-		info := meta.StreamInfo{BlockSizeMin: 16, BlockSizeMax: 16, SampleRate: 8000, NChannels: 1, BitsPerSample: bits}
-		_, _, err := Decode(encodeFLAC(t, info, nil, nil))
-		if want := fmt.Sprintf("%d bits per sample are not supported; convert the file to 16 or 24 bits", bits); err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("%d bits: %v; want an error that contains %q", bits, err, want)
-		}
-	}
-}
-
-func TestDecodeFLACFollowsTheHeaderOfEachFrame(t *testing.T) {
-	const rate, n = 8000, 16
-	info := meta.StreamInfo{BlockSizeMin: n, BlockSizeMax: n, SampleRate: rate, NChannels: 1, BitsPerSample: 16, NSamples: 2 * n}
-	first := frame.Header{HasFixedBlockSize: true, BlockSize: n, SampleRate: rate, Channels: frame.ChannelsMono, BitsPerSample: 16}
-	t.Run("a change of the bits per sample keeps the scale", func(t *testing.T) {
-		second := first
-		second.BitsPerSample = 24
-		got, _, err := Decode(encodeFLAC(t, info, []frame.Header{first, second}, [][]int32{{1 << 14}, {1 << 22}}))
-		if want := slices.Repeat([]float32{0.5}, 2*n); err != nil || !slices.Equal(got, want) {
-			t.Errorf("Decode = %v, %v; want %v: 2^14 of 16 bits and 2^22 of 24 bits are both half scale", got, err, want)
-		}
-	})
-	t.Run("a change of the sample rate is an error", func(t *testing.T) {
-		second := first
-		second.SampleRate = 2 * rate
-		got, gotRate, err := Decode(encodeFLAC(t, info, []frame.Header{first, second}, [][]int32{{1}, {1}}))
-		if err == nil || !strings.Contains(err.Error(), "the sample rate changes from 8000 Hz to 16000 Hz") {
-			t.Errorf("Decode = %d samples at %d Hz, %v; want an error with both rates", len(got), gotRate, err)
-		}
-	})
-	t.Run("a frame with no rate has the rate of the stream", func(t *testing.T) {
-		second := first
-		second.SampleRate = 0
-		if got, gotRate, err := Decode(encodeFLAC(t, info, []frame.Header{first, second}, [][]int32{{1}, {1}})); err != nil || len(got) != 2*n || gotRate != rate {
-			t.Errorf("Decode = %d samples at %d Hz, %v; want %d samples at %d Hz", len(got), gotRate, err, 2*n, rate)
-		}
-	})
 }
 
 // oggCRC returns the CRC-32 of an Ogg page: polynomial 0x04c11db7, no
@@ -479,13 +454,6 @@ func TestDecodeOggWithMoreThan8ChannelsHasAShorterLimit(t *testing.T) {
 		if s, _, err := Decode(b); !errors.Is(err, want) {
 			t.Errorf("%d channels: %d samples at %d Hz, %v; want %v: each channel costs as much as a mono file", channels, len(s), rate, err, want)
 		}
-	}
-}
-
-func TestDecodeMP3WithTwoSampleRatesIsAnError(t *testing.T) {
-	a, b := encodeMP3(t, synth(refNotes(t), 44100, true), 44100, 1), encodeMP3(t, synth(refNotes(t), 48000, true), 48000, 1)
-	if s, rate, err := Decode(append(a, b...)); err == nil {
-		t.Errorf("44.1 kHz then 48 kHz: %d samples at %d Hz, no error; want an error, not one rate for all samples", len(s), rate)
 	}
 }
 
