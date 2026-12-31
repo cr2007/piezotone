@@ -49,13 +49,12 @@ func equalLoudness(n, rate int) []float64 {
 }
 
 // harmonicSalience puts the salience of each semitone from lo into sal,
-// from the spectral peaks of frame weighted by gain, and the part of it
-// that comes from odd partials into odd. It returns the best salience and
-// its ratio to the mean salience, or 0 and 0 when no peak adds to sal. mag
-// is a work buffer.
-func harmonicSalience(spec magFFT, gain, frame, mag, sal, odd []float64, lo, rate int) (best, contrast float64) {
+// from the peaks of the magnitudes mag of an FFT at rate, and the part of
+// it that comes from odd partials into odd. The largest of mag is top. It
+// returns the best salience and its ratio to the mean salience, or 0 and 0
+// when no peak adds to sal.
+func harmonicSalience(mag []float64, top float64, sal, odd []float64, lo, rate int) (best, contrast float64) {
 	// Step 1: Add the partials of each peak within 40 dB of the top.
-	top := spec.run(frame, gain, mag)
 	clear(sal)
 	clear(odd)
 	for j := 1; j < len(mag)-1; j++ {
@@ -65,7 +64,7 @@ func harmonicSalience(spec magFFT, gain, frame, mag, sal, odd []float64, lo, rat
 			continue
 		}
 		offset, logAmp := parabolicPeak(math.Log(mag[j-1]+1e-12), math.Log(mag[j]+1e-12), math.Log(mag[j+1]+1e-12))
-		pitch := midiOf((float64(j) + offset) * float64(rate) / float64(len(frame)))
+		pitch := midiOf((float64(j) + offset) * float64(rate) / float64(2*len(mag)))
 		addPartial(sal, odd, lo, pitch, math.Exp(logAmp))
 	}
 	// Step 2: Find the best salience and its ratio to the mean.

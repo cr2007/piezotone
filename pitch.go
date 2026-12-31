@@ -104,22 +104,19 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 
 	// Step 5: Find the salience of each loud frame in parallel blocks.
 	nc := hi - lo + 1
-	win := hann(size)
 	sal, odd := newGrid[float64](n, nc), newGrid[float64](n, nc)
 	best, contrast := make([]float64, n), make([]float64, n)
-	plan, gain := newMagFFT(size), equalLoudness(size, rate)
+	plan := newMagFFT(hann(size), equalLoudness(size, rate))
 	inBlocks(n, func() func(from, to int) {
 		spec := plan.withBuffer()
-		frame := make([]float64, size)
-		mag := make([]float64, size/2)
 		return func(from, to int) {
 			for i := from; i < to; i++ {
 				silent := rms[i] <= floor || peak == 0
 				if silent {
 					continue
 				}
-				windowed(frame, samples, frameSample(i, rate)-size/2, win)
-				best[i], contrast[i] = harmonicSalience(spec, gain, frame, mag, sal.row(i), odd.row(i), lo, rate)
+				mag, top := spec.run(samples, frameSample(i, rate)-size/2)
+				best[i], contrast[i] = harmonicSalience(mag, top, sal.row(i), odd.row(i), lo, rate)
 			}
 		}
 	})

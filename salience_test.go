@@ -12,8 +12,8 @@ import (
 
 func TestHarmonicSalienceGivesNoNaNOnSpecialSpectra(t *testing.T) {
 	const n, rate, lo = 16, 16000, 40
-	pulses := func(at map[int]float64) []float64 {
-		x := make([]float64, n)
+	pulses := func(at map[int]float32) []float32 {
+		x := make([]float32, n)
 		for i, v := range at {
 			x[i] = v
 		}
@@ -21,16 +21,17 @@ func TestHarmonicSalienceGivesNoNaNOnSpecialSpectra(t *testing.T) {
 	}
 	for _, c := range []struct {
 		name      string
-		frame     []float64
+		frame     []float32
 		wantPitch bool
 	}{
-		{"impulse: a flat spectrum has no peak", pulses(map[int]float64{0: 1}), false},
-		{"a flat top of 3 bins is a peak", pulses(map[int]float64{0: 2, 4: 2, 6: 1}), true},
-		{"pulse train: a bin of 0 next to each peak", pulses(map[int]float64{0: 1, n / 2: 1}), true},
-		{"pulse train with peaks below the 1e-12 log floor", pulses(map[int]float64{0: 1e-13, n / 2: 1e-13}), true},
+		{"impulse: a flat spectrum has no peak", pulses(map[int]float32{0: 1}), false},
+		{"a flat top of 3 bins is a peak", pulses(map[int]float32{0: 2, 4: 2, 6: 1}), true},
+		{"pulse train: a bin of 0 next to each peak", pulses(map[int]float32{0: 1, n / 2: 1}), true},
+		{"pulse train with peaks below the 1e-12 log floor", pulses(map[int]float32{0: 1e-13, n / 2: 1e-13}), true},
 	} {
-		mag, sal, odd := make([]float64, n/2), make([]float64, 128-lo), make([]float64, 128-lo)
-		best, contrast := harmonicSalience(newMagFFT(n), slices.Repeat([]float64{1}, n/2), c.frame, mag, sal, odd, lo, rate)
+		mag, top := newMagFFT(ones(n), ones(n/2)).run(c.frame, 0)
+		sal, odd := make([]float64, 128-lo), make([]float64, 128-lo)
+		best, contrast := harmonicSalience(mag, top, sal, odd, lo, rate)
 		if math.IsNaN(best) || math.IsNaN(contrast) || (best > 0) != c.wantPitch {
 			t.Errorf("%s: spectrum %v, best %g, contrast %g; want a pitch: %t, and no NaN", c.name, mag, best, contrast, c.wantPitch)
 		}

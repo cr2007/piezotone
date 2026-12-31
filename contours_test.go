@@ -19,12 +19,11 @@ func TestOddShareMarksTheOctaveBelowATone(t *testing.T) {
 		}
 	}
 	size := largestPow2UpTo(rate / 10)
-	spec, win, gain := newMagFFT(size).withBuffer(), hann(size), equalLoudness(size, rate)
-	frame, mag := make([]float64, size), make([]float64, size/2)
+	spec := newMagFFT(hann(size), equalLoudness(size, rate))
 	sal, odd := newGrid[float64](frames, nc), newGrid[float64](frames, nc)
 	for i := range frames {
-		windowed(frame, samples, frameSample(i+20, rate)-size/2, win)
-		harmonicSalience(spec, gain, frame, mag, sal.row(i), odd.row(i), lo, rate)
+		mag, top := spec.run(samples, frameSample(i+20, rate)-size/2)
+		harmonicSalience(mag, top, sal.row(i), odd.row(i), lo, rate)
 	}
 	line := func(midi int) pitchContour {
 		c := pitchContour{pitch: make([]float64, frames)}
