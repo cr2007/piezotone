@@ -125,8 +125,8 @@ func fit(notes []Step, o FitOptions) ([]Step, []string) {
 
 const indexesPerOctave = 24
 
-// shiftIntoRange moves the notes into [MinIndex] to [MaxIndex] by the octave
-// rule of [octaverule.Move]. The warnings tell what moved.
+// shiftIntoRange moves the notes in place into [MinIndex] to [MaxIndex] by the
+// octave rule of [octaverule.Move]. The warnings tell what moved.
 func shiftIntoRange(notes []Step) ([]Step, []string) {
 	// Step 1: Move the pitched notes into range.
 	ps := make([]octaverule.Pitch, len(notes))
@@ -146,12 +146,10 @@ func shiftIntoRange(notes []Step) ([]Step, []string) {
 	if folded > 0 {
 		warns = append(warns, fmt.Sprintf("moved %d note(s) by octaves into %s", folded, rangeHz))
 	}
-	var out []Step
-	for i, n := range notes {
-		n.Index = ps[i].Value
-		out = append(out, n)
+	for i := range notes {
+		notes[i].Index = ps[i].Value
 	}
-	return out, warns
+	return notes, warns
 }
 
 // onGrid puts the note boundaries on the 5 ms grid. It drops notes that become
