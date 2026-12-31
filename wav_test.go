@@ -198,64 +198,19 @@ func TestReadWAVStopsAtTheLengthLimit(t *testing.T) {
 	}
 }
 
-// oldReadWAV is the ReadWAV that reads the whole data chunk, converts it to
-// interleaved float32 and then mixes it to mono. It is the reference for
-// [ReadWAV].
-func oldReadWAV(r io.Reader) ([]float32, int, error) {
-	// Step 1: Check the RIFF WAVE header.
-	var hdr [12]byte
-	if _, err := io.ReadFull(r, hdr[:]); err != nil || string(hdr[:4]) != "RIFF" || string(hdr[8:]) != "WAVE" {
-		return nil, 0, errors.New("piezotone: not a RIFF WAVE file")
+// oldReadWAV is the part of the old [ReadWAV] after the header: it converts the
+// whole data chunk of size bytes to interleaved float32 and then mixes it to
+// mono. It is the reference for [ReadWAV].
+func oldReadWAV(data []byte, size int64, format, bits, channels, rate int) ([]float32, int, error) {
+	if err := wavFormatError(format, bits); err != nil {
+		return nil, 0, err
 	}
-	// Step 2: Read the chunks up to the data chunk.
-	var format, channels, bits, rate int
-	for {
-		var ch [8]byte
-		if _, err := io.ReadFull(r, ch[:]); err != nil {
-			return nil, 0, errors.New("piezotone: WAV file has no data chunk")
-		}
-		size := int64(binary.LittleEndian.Uint32(ch[4:]))
-		switch string(ch[:4]) {
-		case "fmt ":
-			// Step 2.1: Read the format, channels, rate and bits.
-			if size < 16 || size > 1024 {
-				return nil, 0, fmt.Errorf("piezotone: WAV fmt chunk has a bad size %d", size)
-			}
-			b := make([]byte, size+size%2)
-			if _, err := io.ReadFull(r, b); err != nil {
-				return nil, 0, fmt.Errorf("piezotone: WAV fmt chunk: %w", err)
-			}
-			format = int(binary.LittleEndian.Uint16(b))
-			channels = int(binary.LittleEndian.Uint16(b[2:]))
-			rate = int(binary.LittleEndian.Uint32(b[4:]))
-			bits = int(binary.LittleEndian.Uint16(b[14:]))
-			if format == waveFormatExtensible && size >= 26 {
-				format = int(binary.LittleEndian.Uint16(b[24:]))
-			}
-		case "data":
-			// Step 2.2: Read the data up to the length limit, then mix to mono.
-			if channels == 0 || rate == 0 {
-				return nil, 0, errors.New("piezotone: WAV data chunk before a valid fmt chunk")
-			}
-			if err := wavFormatError(format, bits); err != nil {
-				return nil, 0, err
-			}
-			bytesPastTheLimit := int64(maxSamples(rate)+1) * int64(channels) * int64(bits/8)
-			data, err := io.ReadAll(io.LimitReader(r, min(size, bytesPastTheLimit)))
-			if err != nil {
-				return nil, 0, err
-			}
-			if int64(len(data)) == bytesPastTheLimit {
-				return nil, 0, errTooLong
-			}
-			return oldMono(oldPCMSamples(data, format, bits/8), channels), rate, nil
-		default:
-			// Step 2.3: Skip the chunk and its pad byte.
-			if _, err := io.CopyN(io.Discard, r, size+size%2); err != nil {
-				return nil, 0, errors.New("piezotone: WAV file has no data chunk")
-			}
-		}
+	bytesPastTheLimit := int64(maxSamples(rate)+1) * int64(channels) * int64(bits/8)
+	data = data[:min(int64(len(data)), size, bytesPastTheLimit)]
+	if int64(len(data)) == bytesPastTheLimit {
+		return nil, 0, errTooLong
 	}
+	return oldMono(oldPCMSamples(data, format, bits/8), channels), rate, nil
 }
 
 // oldPCMSamples is the pcmSamples of [oldReadWAV].
@@ -297,12 +252,6 @@ func oldMono(s []float32, channels int) []float32 {
 	return out
 }
 
-// onlyReader hides every method of r but Read.
-type onlyReader struct{ r io.Reader }
-
-// Read reads from the hidden reader.
-func (o onlyReader) Read(p []byte) (int, error) { return o.r.Read(p) }
-
 func TestReadWAVMatchesTheOldCode(t *testing.T) {
 	t.Parallel()
 	r := rand.New(rand.NewPCG(3, 4))
@@ -330,22 +279,19 @@ func TestReadWAVMatchesTheOldCode(t *testing.T) {
 				data[i] = []byte{0x00, 0x80, 0xFF, 0x7F}[r.IntN(4)]
 			}
 		}
-		size := uint32(len(data))
+		size := int64(len(data))
 		if r.IntN(4) == 0 {
-			size = uint32(r.Int64N(1 << 32))
+			size = r.Int64N(1 << 32)
 		}
-		file := wavFile(wavFmt(f.format, channels, 1+r.IntN(96000), f.bits), binary.LittleEndian.AppendUint32([]byte("data"), size))
-		file = append(file, data...)
-		want, wantRate, wantErr := oldReadWAV(bytes.NewReader(file))
-		for _, in := range []io.Reader{bytes.NewReader(file), onlyReader{bytes.NewReader(file)}} {
-			got, rate, err := ReadWAV(in)
-			sameErr := (err == nil) == (wantErr == nil) && (err == nil || err.Error() == wantErr.Error())
-			sameBits := len(got) == len(want)
-			for i := 0; sameBits && i < len(got); i++ {
-				sameBits = math.Float32bits(got[i]) == math.Float32bits(want[i])
-			}
-			if !sameErr || !sameBits || rate != wantRate {
-				t.Fatalf("trial %d (format %d, %d bits, %d channels, %d bytes): ReadWAV = %d samples, %d Hz, %v; want %d samples, %d Hz, %v", trial, f.format, f.bits, channels, len(data), len(got), rate, err, len(want), wantRate, wantErr)
+		rate := 1 + r.IntN(96000)
+		header := wavFile(wavFmt(f.format, channels, rate, f.bits), binary.LittleEndian.AppendUint32([]byte("data"), uint32(size)))
+		file := append(header, data...)
+		want, wantRate, wantErr := oldReadWAV(data, size, f.format, f.bits, channels, rate)
+		cutsFramesAndHasNoLen := iotest.HalfReader(bytes.NewReader(file))
+		for _, in := range []io.Reader{bytes.NewReader(file), cutsFramesAndHasNoLen} {
+			got, gotRate, err := ReadWAV(in)
+			if fmt.Sprint(err) != fmt.Sprint(wantErr) || !bytes.Equal(sampleBytes(got), sampleBytes(want)) || gotRate != wantRate {
+				t.Fatalf("trial %d (format %d, %d bits, %d channels, %d bytes): ReadWAV = %d samples, %d Hz, %v; want %d samples, %d Hz, %v", trial, f.format, f.bits, channels, len(data), len(got), gotRate, err, len(want), wantRate, wantErr)
 			}
 		}
 	}
