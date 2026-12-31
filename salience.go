@@ -90,34 +90,30 @@ func logSalience(row []float64, best float64) {
 // column.
 func viterbi(values grid[float64]) []int {
 	// Step 1: Start from the values of the first row.
-	nc := values.cols
-	score, next := slices.Clone(values.row(0)), make([]float64, nc)
-	below, left := make([]float64, nc), make([]int, nc)
-	bestPrev := newGrid[uint8](values.rows, nc)
+	score, next := slices.Clone(values.row(0)), make([]float64, values.cols)
+	bestPrev := newGrid[uint8](values.rows, values.cols)
 	// Step 2: For each later row, find the best previous column of each column.
 	for t := 1; t < values.rows; t++ {
+		row, prev, p := values.row(t), bestPrev.row(t), 0
 		// Step 2.1: Sweep up for the best previous column at or below c.
-		p := 0
 		for c, stay := range score {
-			below[c] = score[p] - jumpCostPerSemitone*float64(c-p)
-			if below[c] < stay {
-				below[c], p = stay, c
+			next[c] = score[p] - jumpCostPerSemitone*float64(c-p)
+			if next[c] < stay {
+				next[c], p = stay, c
 			}
-			left[c] = p
+			prev[c] = uint8(p)
 		}
 		// Step 2.2: Sweep down for a better previous column at or above c.
-		row, prev := values.row(t), bestPrev.row(t)
-		p = nc - 1
-		for c := nc - 1; c >= 0; c-- {
+		p = len(score) - 1
+		for c, stay := range slices.Backward(score) {
 			above := score[p] - jumpCostPerSemitone*float64(p-c)
-			if above <= score[c] {
-				above, p = score[c], c
+			if above <= stay {
+				above, p = stay, c
 			}
-			best, arg := below[c], left[c]
-			if above > best {
-				best, arg = above, p
+			if above > next[c] {
+				next[c], prev[c] = above, uint8(p)
 			}
-			next[c], prev[c] = best+row[c], uint8(arg)
+			next[c] += row[c]
 		}
 		score, next = next, score
 	}
