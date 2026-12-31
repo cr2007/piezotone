@@ -197,11 +197,11 @@ func onGrid(notes []Step) ([]Step, []string) {
 // o.MaxNotes steps and o.MaxMS. The warning tells what the cut dropped.
 func splitAndCut(notes []Step, o FitOptions) ([]Step, []string) {
 	var res []Step
-	total, cutNotes, cutMS := 0, 0, 0
+	left, cutNotes, cutMS := o.MaxMS, 0, 0
 	for _, n := range notes {
 		for n.MS > 0 {
 			// Step 1: Drop the rest of the note past the limits.
-			if len(res) >= o.MaxNotes || total >= o.MaxMS {
+			if len(res) >= o.MaxNotes || left <= 0 {
 				cutNotes += (n.MS-1)/MaxNoteMS + 1
 				cutMS += n.MS
 				break
@@ -210,11 +210,11 @@ func splitAndCut(notes []Step, o FitOptions) ([]Step, []string) {
 			piece := n
 			piece.MS = min(n.MS, MaxNoteMS)
 			n.MS -= piece.MS
-			if total+piece.MS > o.MaxMS {
-				cutMS += total + piece.MS - o.MaxMS
-				piece.MS = o.MaxMS - total
+			if piece.MS > left {
+				cutMS += piece.MS - left
+				piece.MS = left
 			}
-			total += piece.MS
+			left -= piece.MS
 			res = append(res, piece)
 		}
 	}
