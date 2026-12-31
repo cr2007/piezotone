@@ -15,7 +15,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jfreymuth/oggvorbis"
 	"github.com/mewkiz/flac"
 	"github.com/mewkiz/flac/frame"
 	"github.com/mewkiz/flac/meta"
@@ -133,6 +132,10 @@ func TestDecodeErrorSaysWhatIsWrong(t *testing.T) {
 		{"FLAC of 4 bits", encodeFLAC(t, 4, 1), "FLAC: 4 bits per sample are not supported; convert the file to 16 or 24 bits"},
 		{"FLAC of 14 bits", encodeFLAC(t, 14, 1), "FLAC: 14 bits per sample are not supported; convert the file to 16 or 24 bits"},
 		{"FLAC of 32 bits", encodeFLAC(t, 32, 1), "FLAC: 32 bits per sample are not supported; convert the file to 16 or 24 bits"},
+		{"Ogg Opus is not a bad Vorbis header", patchOgg(t, firstPage, 28, []byte("OpusHead")...), "Ogg Opus is not supported"},
+		{"Ogg with 0 channels", patchOgg(t, firstPage, channelsAt, 0), "Ogg Vorbis: "},
+		{"Ogg with sample rate 0", patchOgg(t, firstPage, rateAt, 0, 0, 0, 0), "Ogg Vorbis: "},
+		{"Ogg with the last granule before the last sample", patchOgg(t, lastPage, granuleAt, make([]byte, 8)...), "Ogg Vorbis: "},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s, rate, err := Decode(c.file)
@@ -341,87 +344,49 @@ func oggCRC(page []byte) uint32 {
 	return c
 }
 
-// patchOggPage returns a copy of the Ogg file b with the first page, or the
-// last page when last is true, changed by patch and given a new CRC.
-func patchOggPage(t *testing.T, b []byte, last bool, patch func(page []byte)) []byte {
+// firstPage and lastPage select the page that [patchOgg] changes. The offsets
+// are those of the granule position in a page, and of the channel count and
+// the sample rate in the first page of a Vorbis stream.
+const (
+	firstPage, lastPage           = false, true
+	granuleAt, channelsAt, rateAt = 6, 28 + 7 + 4, 28 + 7 + 5
+)
+
+// patchOgg returns testdata/sine440-mono.ogg with data at the offset at of its
+// first page, or of its last page when last is true, and a correct page CRC.
+func patchOgg(t *testing.T, last bool, at int, data ...byte) []byte {
 	t.Helper()
-	b = slices.Clone(b)
-	at := 0
+	b := readFile(t, "testdata/sine440-mono.ogg")
+	page := b
 	if last {
-		at = bytes.LastIndex(b, []byte("OggS"))
+		page = b[bytes.LastIndex(b, []byte("OggS")):]
 	}
-	page := b[at:]
 	size := 27 + int(page[26])
 	for _, s := range page[27:size] {
 		size += int(s)
 	}
-	page = page[:size]
-	patch(page)
+	copy(page[at:], data)
 	binary.LittleEndian.PutUint32(page[22:], 0)
-	binary.LittleEndian.PutUint32(page[22:], oggCRC(page))
+	binary.LittleEndian.PutUint32(page[22:], oggCRC(page[:size]))
 	return b
 }
 
-func TestDecodeBadOggHeaderIsAnError(t *testing.T) {
-	ogg := readFile(t, "testdata/sine440-mono.ogg")
-	if _, _, err := Decode(patchOggPage(t, ogg, false, func([]byte) {})); err != nil {
-		t.Fatalf("the page patch breaks a good file: %v", err)
-	}
-	const vorbisHeader = 28 + 7
-	for name, c := range map[string]struct {
-		last  bool
-		patch func(page []byte)
-	}{
-		"0 channels":                          {false, func(p []byte) { p[vorbisHeader+4] = 0 }},
-		"sample rate 0":                       {false, func(p []byte) { binary.LittleEndian.PutUint32(p[vorbisHeader+5:], 0) }},
-		"last granule before the last sample": {true, func(p []byte) { binary.LittleEndian.PutUint64(p[6:], 0) }},
-	} {
-		s, rate, err := func() (s []float32, rate int, err error) {
-			defer func() {
-				if p := recover(); p != nil {
-					err = fmt.Errorf("panic: %v", p)
-				}
-			}()
-			return Decode(patchOggPage(t, ogg, c.last, c.patch))
-		}()
-		if err == nil || !strings.HasPrefix(err.Error(), "piezotone: Ogg Vorbis: ") || errors.Is(err, errTooLong) {
-			t.Errorf("%s: %d samples at %d Hz, %v; want a decode error that names the format", name, len(s), rate, err)
-		}
-	}
-}
-
 func TestDecodeOggWithAFalseLengthKeepsTheMemoryLimit(t *testing.T) {
-	const falseLength = 1 << 29
-	s, rate, err := Decode(patchOggPage(t, readFile(t, "testdata/sine440-mono.ogg"), true, func(p []byte) { binary.LittleEndian.PutUint64(p[6:], falseLength) }))
+	falseLength := binary.LittleEndian.AppendUint64(nil, 1<<29)
+	s, rate, err := Decode(patchOgg(t, lastPage, granuleAt, falseLength...))
 	if err != nil || len(s) == 0 || cap(s) > maxSamples(rate)+1 {
 		t.Errorf("Decode = %d samples with room for %d at %d Hz, %v; want room for %d or less", len(s), cap(s), rate, err, maxSamples(rate)+1)
 	}
 }
 
-func TestDecodeNamesOggOpus(t *testing.T) {
-	ogg := readFile(t, "testdata/sine440-mono.ogg")
-	opus := patchOggPage(t, ogg, false, func(p []byte) { copy(p[28:], "OpusHead") })
-	if _, _, err := Decode(opus); err == nil || !strings.Contains(err.Error(), "Ogg Opus") {
-		t.Errorf("Decode of an Ogg page with OpusHead: %v; want an error that names Ogg Opus, not a bad header", err)
-	}
-}
-
 func TestOggvorbisStillPanicsSoATestReachesTheDecodeRecover(t *testing.T) {
-	ogg := readFile(t, "testdata/sine440-mono.ogg")
-	const vorbisHeader = 28 + 7
 	for name, b := range map[string][]byte{
-		"0 channels":                          patchOggPage(t, ogg, false, func(p []byte) { p[vorbisHeader+4] = 0 }),
-		"last granule before the last sample": patchOggPage(t, ogg, true, func(p []byte) { binary.LittleEndian.PutUint64(p[6:], 0) }),
+		"0 channels":                          patchOgg(t, firstPage, channelsAt, 0),
+		"last granule before the last sample": patchOgg(t, lastPage, granuleAt, make([]byte, 8)...),
 	} {
 		panicked := func() (p any) {
 			defer func() { p = recover() }()
-			r, err := oggvorbis.NewReader(bytes.NewReader(b))
-			if err != nil {
-				return nil
-			}
-			buf := make([]float32, 4096*r.Channels())
-			for n := 1; n > 0 && err == nil; n, err = r.Read(buf) {
-			}
+			decodeOgg(b)
 			return nil
 		}()
 		if panicked == nil {
@@ -431,27 +396,22 @@ func TestOggvorbisStillPanicsSoATestReachesTheDecodeRecover(t *testing.T) {
 }
 
 func TestDecodeOggWith65ChannelsKeepsAllSamples(t *testing.T) {
-	ogg := readFile(t, "testdata/sine440-mono.ogg")
-	mono, _, err := Decode(ogg)
+	mono, _, err := Decode(patchOgg(t, firstPage, 0))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("the page patch breaks a good file: %v", err)
 	}
-	const vorbisHeader, channels = 28 + 7, 65
-	s, _, err := Decode(patchOggPage(t, ogg, false, func(p []byte) { p[vorbisHeader+4] = channels }))
+	const channels = 65
+	s, _, err := Decode(patchOgg(t, firstPage, channelsAt, channels))
 	if err != nil || len(s) != len(mono) {
 		t.Errorf("%d channels: %d samples, %v; want %d samples: Vorbis allows 255 channels, so one read must hold a frame of each", channels, len(s), err, len(mono))
 	}
 }
 
 func TestDecodeOggWithMoreThan8ChannelsHasAShorterLimit(t *testing.T) {
-	ogg := readFile(t, "testdata/sine440-mono.ogg")
-	const vorbisHeader, rate = 28 + 7, 100
+	const rate100Hz = "\x64\x00\x00\x00"
 	for channels, want := range map[byte]error{1: nil, 8: nil, 255: errTooManyChannels} {
-		b := patchOggPage(t, ogg, false, func(p []byte) {
-			p[vorbisHeader+4] = channels
-			binary.LittleEndian.PutUint32(p[vorbisHeader+5:], rate)
-		})
-		if s, _, err := Decode(b); !errors.Is(err, want) {
+		b := patchOgg(t, firstPage, channelsAt, append([]byte{channels}, rate100Hz...)...)
+		if s, rate, err := Decode(b); !errors.Is(err, want) {
 			t.Errorf("%d channels: %d samples at %d Hz, %v; want %v: each channel costs as much as a mono file", channels, len(s), rate, err, want)
 		}
 	}
