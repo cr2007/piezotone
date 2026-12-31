@@ -78,23 +78,6 @@ func harmonicSalience(mag []float64, top float64, sal, odd []float64, lo, rate i
 	return best, best / (sum / float64(len(sal)))
 }
 
-// voicedRuns returns the start and the end (exclusive) of each run of
-// frames with a contrast of voicing or more.
-func voicedRuns(contrast []float64, voicing float64) [][2]int {
-	var runs [][2]int
-	for i := 0; i < len(contrast); i++ {
-		j := i
-		for j < len(contrast) && contrast[j] >= voicing {
-			j++
-		}
-		if j > i {
-			runs = append(runs, [2]int{i, j})
-			i = j
-		}
-	}
-	return runs
-}
-
 // logSalience replaces each value s of the salience row with the log
 // salience log(s/best + 1e-6).
 func logSalience(row []float64, best float64) {

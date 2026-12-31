@@ -95,8 +95,7 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 
 	// Step 4: Find the silence floor from the RMS of each frame.
 	rms := frameRMS(samples, n, rate, rate*25/1000)
-	peak := slices.Max(rms)
-	floor := peak * math.Pow(10, o.SilenceDB/20)
+	floor := slices.Max(rms) * math.Pow(10, o.SilenceDB/20)
 
 	// Step 5: Find the salience of each loud frame in parallel blocks.
 	nc := hi - lo + 1
@@ -107,12 +106,10 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 		spec := plan.withBuffer()
 		return func(from, to int) {
 			for i := from; i < to; i++ {
-				silent := rms[i] <= floor || peak == 0
-				if silent {
-					continue
+				if rms[i] > floor {
+					mag, top := spec.run(samples, frameSample(i, rate)-size/2)
+					best[i], contrast[i] = harmonicSalience(mag, top, sal.row(i), odd.row(i), lo, rate)
 				}
-				mag, top := spec.run(samples, frameSample(i, rate)-size/2)
-				best[i], contrast[i] = harmonicSalience(mag, top, sal.row(i), odd.row(i), lo, rate)
 			}
 		}
 	})
@@ -134,9 +131,18 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 		}
 	})
 	midiPerFrame := slices.Repeat([]int{Rest}, n)
-	for _, run := range voicedRuns(contrast, o.Voicing) {
-		for k, c := range viterbi(grid[float64]{sal.v[run[0]*nc : run[1]*nc], run[1] - run[0], nc}) {
-			midiPerFrame[run[0]+k] = lo + c
+	voiced := 0
+	for from := 0; from < n; from++ {
+		to := from
+		for to < n && contrast[to] >= o.Voicing {
+			to++
+		}
+		if to > from {
+			for k, c := range viterbi(grid[float64]{sal.v[from*nc : to*nc], to - from, nc}) {
+				midiPerFrame[from+k] = lo + c
+				voiced++
+			}
+			from = to
 		}
 	}
 	// Step 8: Cut the frame pitches into notes and fix their starts.
@@ -151,20 +157,20 @@ func FromPCM(samples []float32, rate int, o PCMOptions) ([]Note, error) {
 	steps = dropNoiseNotes(steps, rms, L)
 	// Step 9: With no pitched note, give the loudness in the error.
 	if !slices.ContainsFunc(steps, func(s step) bool { return s.midi != Rest }) {
-		noNotes := &NoNotesError{Seconds: float64(len(samples)) / float64(rate), Frames: n, Voicing: o.Voicing, BestContrast: slices.Max(contrast)}
-		for _, c := range contrast {
-			if c >= o.Voicing {
-				noNotes.Voiced++
-			}
-		}
-		var energy, peakSample float64
+		var energy, peak float64
 		for _, v := range samples {
 			energy += float64(v) * float64(v)
-			peakSample = max(peakSample, math.Abs(float64(v)))
+			peak = max(peak, math.Abs(float64(v)))
 		}
-		noNotes.RMSDB = 20 * math.Log10(math.Sqrt(energy/float64(len(samples))))
-		noNotes.PeakDB = 20 * math.Log10(peakSample)
-		return nil, noNotes
+		return nil, &NoNotesError{
+			Seconds:      float64(len(samples)) / float64(rate),
+			PeakDB:       20 * math.Log10(peak),
+			RMSDB:        20 * math.Log10(math.Sqrt(energy/float64(len(samples)))),
+			Frames:       n,
+			Voiced:       voiced,
+			BestContrast: slices.Max(contrast),
+			Voicing:      o.Voicing,
+		}
 	}
 	// Step 10: Strike notes again and add ticks on drum hits.
 	if o.Drums {
