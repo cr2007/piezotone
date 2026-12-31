@@ -51,16 +51,15 @@ const MaxMelody = 24 * time.Hour
 // the notes after d and shortens the note that ends after d. It reports
 // whether it changed the melody. It does not change notes.
 func Cut(notes []Note, d time.Duration) ([]Note, bool) {
-	var t time.Duration
 	for i, n := range notes {
-		if n.Duration > d-t {
+		if n.Duration > d {
 			out := notes[:i:i]
-			if n.Duration = d - t; n.Duration > 0 {
+			if n.Duration = d; d > 0 {
 				out = append(out, n)
 			}
 			return out, true
 		}
-		t += max(n.Duration, 0)
+		d -= max(n.Duration, 0)
 	}
 	return notes, false
 }
