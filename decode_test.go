@@ -158,12 +158,15 @@ func FuzzDecode(f *testing.F) {
 }
 
 func TestDecodeStopsAfter30Min(t *testing.T) {
-	for _, c := range []struct{ ext, codec, layout, rate string }{
-		{"flac", "flac", "mono", "1000"}, {"ogg", "vorbis", "stereo", "1000"}, {"mp3", "libmp3lame", "mono", "8000"},
+	for _, c := range []struct {
+		ext, codec, layout, rate, seconds string
+		copies                            int
+	}{
+		{"flac", "flac", "mono", "1000", "1801", 1}, {"ogg", "vorbis", "stereo", "1000", "1801", 1}, {"mp3", "libmp3lame", "mono", "8000", "60.04", 30},
 	} {
 		t.Run(c.ext, func(t *testing.T) {
-			silence := ffmpeg(t, c.ext, "-f", "lavfi", "-i", "anullsrc=r="+c.rate+":cl="+c.layout, "-t", "1801", "-c:a", c.codec)
-			if _, _, err := Decode(silence); !errors.Is(err, errTooLong) {
+			silence := ffmpeg(t, c.ext, "-f", "lavfi", "-i", "anullsrc=r="+c.rate+":cl="+c.layout, "-t", c.seconds, "-c:a", c.codec)
+			if _, _, err := Decode(bytes.Repeat(silence, c.copies)); !errors.Is(err, errTooLong) {
 				t.Errorf("Decode of 30 min 1 s of silence: %v, want errTooLong", err)
 			}
 		})
