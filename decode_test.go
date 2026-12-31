@@ -422,6 +422,14 @@ func TestDecodeBadOggHeaderIsAnError(t *testing.T) {
 	}
 }
 
+func TestDecodeOggWithAFalseLengthKeepsTheMemoryLimit(t *testing.T) {
+	const falseLength = 1 << 29
+	s, rate, err := Decode(patchOggPage(t, readFile(t, "testdata/sine440-mono.ogg"), true, func(p []byte) { binary.LittleEndian.PutUint64(p[6:], falseLength) }))
+	if err != nil || len(s) == 0 || cap(s) > maxSamples(rate)+1 {
+		t.Errorf("Decode = %d samples with room for %d at %d Hz, %v; want room for %d or less", len(s), cap(s), rate, err, maxSamples(rate)+1)
+	}
+}
+
 func TestDecodeNamesOggOpus(t *testing.T) {
 	ogg := readFile(t, "testdata/sine440-mono.ogg")
 	opus := patchOggPage(t, ogg, false, func(p []byte) { copy(p[28:], "OpusHead") })
