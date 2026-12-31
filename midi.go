@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"math/bits"
 	"slices"
 	"strings"
 )
@@ -141,40 +140,33 @@ func skyline(sel []span, times []int64, ms []int) []step {
 }
 
 // heldKeys holds the notes that have started, as indexes into sel, by
-// key. Bit k of any is set while byKey[k] may hold a note. The notes are
-// added in the order of sel, so each byKey[k] is a stack with the note
-// that wins at key k on top. Notes that ended stay in a stack until they
-// come to its top.
+// key. No key above highest holds a note. Each byKey[k] is a stack with
+// the note that wins at key k on top, so the notes must be added in that
+// order. Notes that ended stay in a stack until they come to its top.
 type heldKeys struct {
-	any   [2]uint64
-	byKey [128][]int32
+	highest int
+	byKey   [128][]int32
 }
 
 // add holds note j at key.
 func (h *heldKeys) add(key int, j int32) {
 	h.byKey[key] = append(h.byKey[key], j)
-	h.any[key>>6] |= 1 << (key & 63)
+	h.highest = max(h.highest, key)
 }
 
 // top returns the index in sel of the highest note that sounds at tick
-// t, or -1 when no note sounds. At equal keys, the note that started
-// last wins; at equal starts, the note that is last in sel. sel must be
-// sorted by start tick, and t must not go back. top drops the notes that
-// ended at or before t from the top of each stack only, so it drops each
-// note once and does not scan the notes under the top.
+// t, or -1 when no note sounds. At equal keys, the note that was added
+// last wins. t must not go back. top drops the notes that ended at or
+// before t from the top of each stack only, so it drops each note once
+// and does not scan the notes under the top.
 func (h *heldKeys) top(sel []span, t int64) int {
-	for w := len(h.any) - 1; w >= 0; w-- {
-		for h.any[w] != 0 {
-			key := w<<6 + bits.Len64(h.any[w]) - 1
-			held := h.byKey[key]
-			for len(held) > 0 && sel[held[len(held)-1]].offTick <= t {
-				held = held[:len(held)-1]
-			}
-			h.byKey[key] = held
-			if len(held) == 0 {
-				h.any[w] &^= 1 << (key & 63)
-				continue
-			}
+	for ; h.highest >= 0; h.highest-- {
+		held := h.byKey[h.highest]
+		for len(held) > 0 && sel[held[len(held)-1]].offTick <= t {
+			held = held[:len(held)-1]
+		}
+		h.byKey[h.highest] = held
+		if len(held) > 0 {
 			return int(held[len(held)-1])
 		}
 	}
