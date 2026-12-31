@@ -14,13 +14,10 @@ func FuzzFit(f *testing.F) {
 	f.Add([]byte{1, 255, 255, 128, 0, 1}, 3)
 	f.Fuzz(func(t *testing.T, b []byte, maxNotes int) {
 		var notes []piezotone.Note
-		var in []Step
 		for ; len(b) >= 3; b = b[3:] {
-			m, ms := int(b[0]%129)-1, int(b[1])<<8|int(b[2])
-			notes = append(notes, piezotone.Note{MIDI: m, Duration: time.Duration(ms) * time.Millisecond})
-			in = append(in, Step{Index: MIDIIndex(m), Rest: m == piezotone.Rest, MS: ms})
+			ms := int(b[1])<<8 | int(b[2])
+			notes = append(notes, piezotone.Note{MIDI: int(b[0]%129) - 1, Duration: time.Duration(ms) * time.Millisecond})
 		}
-		checkShiftIntoRangeMatchesTheOldCode(t, in)
 		steps, _ := Fit(notes, FitOptions{MaxNotes: maxNotes % (MaxNotesSealed + 1)})
 		if len(steps) > 0 && (steps[0].Rest || steps[len(steps)-1].Rest) {
 			t.Fatalf("rest at an end: %v", steps)

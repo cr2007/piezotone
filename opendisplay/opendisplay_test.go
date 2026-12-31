@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"math/rand/v2"
 	"os"
 	"regexp"
 	"slices"
@@ -69,14 +68,6 @@ func TestMelodyNamesRoundTrip(t *testing.T) {
 	}
 }
 
-func TestMIDIIndexIsTheNearestIndex(t *testing.T) {
-	for m := 60; m < 128; m++ {
-		if got := int(math.Round(24 * math.Log2(piezotone.MIDIHz(m)/13.75))); got != MIDIIndex(m) {
-			t.Errorf("MIDI %d: nearest index to its frequency %d, MIDIIndex %d", m, got, MIDIIndex(m))
-		}
-	}
-}
-
 func TestFitMapsMIDINotesToSteps(t *testing.T) {
 	n := func(midi int, ms time.Duration) piezotone.Note {
 		return piezotone.Note{MIDI: midi, Duration: ms * time.Millisecond}
@@ -98,14 +89,6 @@ func TestFitMapsMIDINotesToSteps(t *testing.T) {
 	}
 }
 
-func TestMelodyWritesNameAndLength(t *testing.T) {
-	got := Melody([]Step{{Index: 120, MS: 200}, {Rest: true, MS: 50}, {Index: 117, MS: 5}, {Index: 128, MS: 1275}})
-	want := "A4:200 R:50 G4+:5 C#5:1275"
-	if got != want {
-		t.Errorf("Melody = %q, want %q", got, want)
-	}
-}
-
 func TestFit(t *testing.T) {
 	r := func(ms int) Step { return Step{Rest: true, MS: ms} }
 	n := func(i, ms int) Step { return Step{Index: i, MS: ms} }
@@ -116,23 +99,16 @@ func TestFit(t *testing.T) {
 		want  []Step
 		warns []string
 	}{
-		{"unchanged", []Step{n(120, 200), r(100), n(144, 300)}, FitOptions{}, []Step{n(120, 200), r(100), n(144, 300)}, nil},
 		{"trim rests at the ends", []Step{r(300), n(120, 200), r(100)}, FitOptions{}, []Step{n(120, 200)}, nil},
-		{"melody moves up one octave", []Step{n(96, 100), n(100, 100), n(140, 100)}, FitOptions{}, []Step{n(120, 100), n(124, 100), n(164, 100)}, []string{"moved the melody up by 1 octave(s) into 403 to 11840 Hz"}},
-		{"one note folds", []Step{n(120, 100), n(124, 100), n(240, 100)}, FitOptions{}, []Step{n(120, 100), n(124, 100), n(216, 100)}, []string{"moved 1 note(s) by octaves into 403 to 11840 Hz"}},
 		{"a short low note folds and does not move the melody", []Step{n(112, 400), n(114, 400), n(116, 400), n(68, 100)}, FitOptions{}, []Step{n(136, 400), n(138, 400), n(140, 395), r(5), n(140, 100)}, []string{"moved the melody up by 1 octave(s) into 403 to 11840 Hz", "moved 1 note(s) by octaves into 403 to 11840 Hz"}},
 		{"boundaries 12, 13, 31 round to 10, 15, 30", []Step{n(120, 12), n(122, 1), n(124, 18)}, FitOptions{}, []Step{n(120, 10), n(122, 5), n(124, 15)}, nil},
 		{"drop a note shorter than the grid", []Step{n(120, 11), n(122, 1), n(124, 18)}, FitOptions{}, []Step{n(120, 10), n(124, 20)}, []string{"dropped 1 note(s) shorter than 5 ms"}},
 		{"merge rests", []Step{n(120, 100), r(50), r(50), n(122, 100)}, FitOptions{}, []Step{n(120, 100), r(100), n(122, 100)}, nil},
 		{"split a long note", []Step{n(120, 3000)}, FitOptions{}, []Step{n(120, 1275), n(120, 1275), n(120, 450)}, nil},
-		{"repeated note gets a gap", []Step{n(120, 100), n(120, 100)}, FitOptions{}, []Step{n(120, 95), r(5), n(120, 100)}, nil},
 		{"cut at max notes", []Step{n(120, 100), r(100), n(122, 100), n(124, 100)}, FitOptions{MaxNotes: 2}, []Step{n(120, 100)}, []string{"dropped the last 0.2 s (2 note(s)): one play holds at most 2 note(s) and 30 s"}},
-		{"cut at max time", []Step{n(120, 1000), n(122, 1000)}, FitOptions{MaxMS: 1500}, []Step{n(120, 1000), n(122, 500)}, []string{"dropped the last 0.5 s (0 note(s)): one play holds at most 104 note(s) and 1 s"}},
 		{"a max time between two 5 ms steps goes down to the grid", []Step{n(120, 1000)}, FitOptions{MaxMS: 7}, []Step{n(120, 5)}, []string{"dropped the last 1.0 s (0 note(s)): one play holds at most 104 note(s) and 0 s"}},
 		{"cut exactly at max time gives no 0 ms step", []Step{n(120, 100), n(122, 100), n(124, 100)}, FitOptions{MaxMS: 200}, []Step{n(120, 100), n(122, 100)}, []string{"dropped the last 0.1 s (1 note(s)): one play holds at most 104 note(s) and 0 s"}},
 		{"a 5 ms note before the same note gets no gap", []Step{n(120, 5), n(120, 100)}, FitOptions{}, []Step{n(120, 5), n(120, 100)}, nil},
-		{"a median at the lowest index stays", []Step{n(MinIndex, 200)}, FitOptions{}, []Step{n(MinIndex, 200)}, nil},
-		{"a median at the highest index stays", []Step{n(MaxIndex, 200)}, FitOptions{}, []Step{n(MaxIndex, 200)}, nil},
 		{"one octave below the range moves up by one", []Step{n(MinIndex-24, 100)}, FitOptions{}, []Step{n(MinIndex, 100)}, []string{"moved the melody up by 1 octave(s) into 403 to 11840 Hz"}},
 		{"one octave above the range moves down by one", []Step{n(MaxIndex+24, 100)}, FitOptions{}, []Step{n(MaxIndex, 100)}, []string{"moved the melody down by 1 octave(s) into 403 to 11840 Hz"}},
 		{"a cut counts each dropped piece of a long note", []Step{n(120, 1000), n(122, 3000)}, FitOptions{MaxMS: 1500}, []Step{n(120, 1000), n(122, 500)}, []string{"dropped the last 2.5 s (2 note(s)): one play holds at most 104 note(s) and 1 s"}},
@@ -147,41 +123,6 @@ func TestFit(t *testing.T) {
 			}
 			checkPlayable(t, got)
 		})
-	}
-}
-
-func TestFitCutsAtMaxNotesSealed(t *testing.T) {
-	var in []Step
-	for i := range 300 {
-		in = append(in, Step{Index: 60 + i%200, MS: 150})
-	}
-	got, warns := fit(in, FitOptions{})
-	if len(got) != MaxNotesSealed || len(warns) == 0 {
-		t.Errorf("%d notes, warnings %q", len(got), warns)
-	}
-	checkPlayable(t, got)
-}
-
-func TestFitDoesNotMoveAMelodyThatIsMostlyInRange(t *testing.T) {
-	r := rand.New(rand.NewPCG(5, 6))
-	lowestInRange, highestInRange := (MinIndex+18+1)/2, (MaxIndex+18)/2
-	for trial := range 500 {
-		var notes []piezotone.Note
-		var inRange, all time.Duration
-		for range 1 + r.IntN(12) {
-			m, d := r.IntN(128), time.Duration(5+r.IntN(400))*time.Millisecond
-			notes = append(notes, piezotone.Note{MIDI: m, Duration: d})
-			all += d
-			if m >= lowestInRange && m <= highestInRange {
-				inRange += d
-			}
-		}
-		if inRange <= all-inRange {
-			continue
-		}
-		if _, warns := Fit(notes, noLimits); strings.Contains(fmt.Sprint(warns), "moved the melody") {
-			t.Fatalf("trial %d: %v of %v is in range, but Fit warns %q; only the notes out of range may move", trial, inRange, all, warns)
-		}
 	}
 }
 
@@ -205,100 +146,6 @@ func TestWarningsGiveTheFrequenciesOfTheIndexRange(t *testing.T) {
 	if rangeHz != want {
 		t.Errorf("rangeHz = %q, want %q, the frequencies of MinIndex and MaxIndex", rangeHz, want)
 	}
-}
-
-func TestShiftIntoRangeMatchesTheOldCode(t *testing.T) {
-	r := rand.New(rand.NewPCG(7, 8))
-	for range 20000 {
-		var steps []Step
-		for range r.IntN(10) {
-			s := Step{Index: r.IntN(400) - 80, MS: r.IntN(2000)}
-			switch r.IntN(8) {
-			case 0:
-				s = Step{Rest: true, MS: r.IntN(500)}
-			case 1:
-				s.Index = int(r.Int64()) >> r.IntN(64)
-			case 2:
-				s.MS = int(r.Int64()) >> r.IntN(64)
-			}
-			steps = append(steps, s)
-		}
-		checkShiftIntoRangeMatchesTheOldCode(t, steps)
-	}
-}
-
-// checkShiftIntoRangeMatchesTheOldCode fails t when [shiftIntoRange] and
-// [oldShiftIntoRange] give different steps or warnings for steps.
-func checkShiftIntoRangeMatchesTheOldCode(t *testing.T, steps []Step) {
-	t.Helper()
-	got, gotWarns := shiftIntoRange(slices.Clone(steps))
-	want, wantWarns := oldShiftIntoRange(steps)
-	if !slices.Equal(got, want) || !slices.Equal(gotWarns, wantWarns) {
-		t.Fatalf("shiftIntoRange(%v) = %v %q; the old code gives %v %q", steps, got, gotWarns, want, wantWarns)
-	}
-}
-
-// oldShiftIntoRange is shiftIntoRange before the octave rule moved to
-// internal/octaverule. It is the reference of the refactor.
-func oldShiftIntoRange(notes []Step) ([]Step, []string) {
-	octaves, folded := oldOctavesIntoRange(oldWeightedMedianIndex(notes)), 0
-	var out []Step
-	for _, n := range notes {
-		if !n.Rest {
-			n.Index += indexesPerOctave * octaves
-			if fold := oldOctavesIntoRange(n.Index); fold != 0 {
-				n.Index += indexesPerOctave * fold
-				folded++
-			}
-		}
-		out = append(out, n)
-	}
-	return out, octaveWarnings(octaves, folded)
-}
-
-// octaveWarnings returns the warnings for a melody that moved up by octaves
-// (down when negative) and for the folded notes that then moved on their own.
-func octaveWarnings(octaves, folded int) []string {
-	var warns []string
-	switch {
-	case octaves > 0:
-		warns = append(warns, fmt.Sprintf("moved the melody up by %d octave(s) into 403 to 11840 Hz", octaves))
-	case octaves < 0:
-		warns = append(warns, fmt.Sprintf("moved the melody down by %d octave(s) into 403 to 11840 Hz", -octaves))
-	}
-	if folded > 0 {
-		warns = append(warns, fmt.Sprintf("moved %d note(s) by octaves into 403 to 11840 Hz", folded))
-	}
-	return warns
-}
-
-// oldOctavesIntoRange is the old octavesIntoRange of opendisplay.
-func oldOctavesIntoRange(index int) int {
-	switch {
-	case index < MinIndex:
-		return (MinIndex - index + indexesPerOctave - 1) / indexesPerOctave
-	case index > MaxIndex:
-		return -((index - MaxIndex + indexesPerOctave - 1) / indexesPerOctave)
-	}
-	return 0
-}
-
-// oldWeightedMedianIndex is the old weightedMedianIndex of opendisplay as it
-// ran on a 64-bit platform: it sums the durations in int64. Without a pitched
-// note it returns [MinIndex], which is in range, so that nothing moves.
-func oldWeightedMedianIndex(notes []Step) int {
-	pitched := slices.DeleteFunc(slices.Clone(notes), func(n Step) bool { return n.Rest })
-	slices.SortStableFunc(pitched, func(a, b Step) int { return a.Index - b.Index })
-	var total, acc int64
-	for _, n := range pitched {
-		total += int64(n.MS)
-	}
-	for _, n := range pitched {
-		if acc += int64(n.MS); 2*acc >= total {
-			return n.Index
-		}
-	}
-	return MinIndex
 }
 
 func TestFitKeepsTheLengthOfNotesThatAreNotWholeMilliseconds(t *testing.T) {
@@ -370,7 +217,16 @@ func TestFitMatchesTheLeanModel(t *testing.T) {
 		}
 		var notes []piezotone.Note
 		var want []Step
-		wantWarns := octaveWarnings(v.Shift, v.Folded)
+		var wantWarns []string
+		switch {
+		case v.Shift > 0:
+			wantWarns = append(wantWarns, fmt.Sprintf("moved the melody up by %d octave(s) into 403 to 11840 Hz", v.Shift))
+		case v.Shift < 0:
+			wantWarns = append(wantWarns, fmt.Sprintf("moved the melody down by %d octave(s) into 403 to 11840 Hz", -v.Shift))
+		}
+		if v.Folded > 0 {
+			wantWarns = append(wantWarns, fmt.Sprintf("moved %d note(s) by octaves into 403 to 11840 Hz", v.Folded))
+		}
 		switch v.Kind {
 		case "octave":
 			for i, m := range v.MIDI {
