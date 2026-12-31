@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"runtime"
 	"slices"
+	"sync/atomic"
 
 	"github.com/jfreymuth/oggvorbis"
 	"github.com/mewkiz/flac"
@@ -94,10 +96,9 @@ func decodeMP3(b []byte) (out []float32, rate int, err error) {
 		b = b[:id3v1]
 	}
 	// Step 2: Decode each frame and mix it down to mono.
-	d := mp3.NewDecoder()
-	pcm := make([]float32, 1152*2)
-	skip, pad := 0, 0
-	for pos := 0; pos < len(b); {
+	out, rate, skip, pad, pos := decodePlainMP3(b)
+	d, pcm := mp3.NewDecoder(), make([]float32, 1152*2)
+	for pos < len(b) {
 		// Step 2.1: Stop at an error or after the last frame.
 		n, info, err := d.DecodeFrame(b[pos:], pcm)
 		if err != nil && !errors.Is(err, mp3.ErrUnsupported) {
@@ -135,6 +136,55 @@ func decodeMP3(b []byte) (out []float32, rate int, err error) {
 	}
 	out = out[min(skip, len(out)):]
 	return out[:len(out)-min(pad, len(out))], rate, nil
+}
+
+// decodePlainMP3 decodes the MP3 data b in blocks of frames on all CPUs. It
+// returns the mono samples, the sample rate, the samples to skip at the start
+// and to cut at the end, and the end of b. It returns zeros when b is not
+// plain: in a plain file all frames have one kind, a bit rate and no gap, each
+// gives samples, and none uses the scale factors of an old frame. docs/adr/0004
+// shows why the samples have the bits of one decoder that decodes all frames.
+func decodePlainMP3(b []byte) (out []float32, rate, skip, pad, end int) {
+	// Step 1: Find the start of each frame and the end of the last.
+	const warmUp, mpeg1, noCRC, intensityStereo, privateBits = 10, 0x08, 0x01, 0x10, 0x70
+	finder := mp3.NewDecoder()
+	samples, first, _ := finder.DecodeFrame(b, nil)
+	at := []int{first.FrameOffset}
+	for f, pos := first, 0; f.Layer != 0; _, f, _ = finder.DecodeFrame(b[pos:], nil) {
+		h, hasGap := b[pos+f.FrameOffset:], pos+f.FrameOffset != at[len(at)-1]
+		otherKind := f.Channels != first.Channels || f.SampleRate != first.SampleRate
+		needsOtherFrames := f.Bitrate == 0 || h[3]&intensityStereo != 0 || f.SampleRate == 8000 || h[1]&mpeg1 != 0 && h[7-2*(h[1]&noCRC)]&privateBits != 0
+		if hasGap || otherKind || needsOtherFrames || tooLong(len(at)*samples, f.SampleRate) || runtime.GOMAXPROCS(0) == 1 {
+			return nil, 0, 0, 0, 0
+		}
+		pos += f.FrameBytes
+		at = append(at, pos)
+	}
+	// Step 2: Decode each block after a warm-up on the frames before it.
+	var failed atomic.Bool
+	out = make([]float32, (len(at)-1)*samples)
+	inBlocks(len(at)-1, func() func(from, to int) {
+		return func(from, to int) {
+			defer func() { failed.CompareAndSwap(false, recover() != nil) }()
+			d, pcm := mp3.NewDecoder(), make([]float32, 1152*2)
+			for i := max(0, from-warmUp); i < to && !failed.Load(); i++ {
+				n, _, _ := d.DecodeFrame(b[at[i]:at[i+1]], pcm)
+				failed.CompareAndSwap(false, n == 0 && i >= from-2)
+				if i >= from {
+					appendMono(out[:i*samples], pcm[:n*first.Channels], first.Channels)
+				}
+			}
+		}
+	})
+	if len(out) == 0 || failed.Load() {
+		return nil, 0, 0, 0, 0
+	}
+	// Step 3: Read the delay and padding from the first frame.
+	skip, pad, isTagFrame := lameTag(b[at[0]:at[1]])
+	if isTagFrame {
+		skip += samples
+	}
+	return out, first.SampleRate, skip, pad, len(b)
 }
 
 // lameTag reads the Xing or Info tag of the first MP3 frame. It returns the

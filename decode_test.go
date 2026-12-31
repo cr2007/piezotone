@@ -2,6 +2,7 @@ package piezotone
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -139,9 +141,13 @@ func FuzzDecode(f *testing.F) {
 	f.Add(writeWAV(tone, 8000, 2, 24, waveFormatPCM, true))
 	f.Add(writeWAV(tone, 22050, 1, 32, waveFormatFloat, false))
 	f.Add(encodeMP3(&testing.T{}, tone, 44100, 1))
+	f.Add(smallMP3(88))
 	f.Add([]byte("fLaC"))
 	f.Add([]byte("OggS"))
 	f.Fuzz(func(t *testing.T, b []byte) {
+		if got, want := decodeOn(8, b), decodeOn(1, b); got != want {
+			t.Fatalf("8 CPUs give %s; 1 CPU gives %s", got, want)
+		}
 		s, rate, err := Decode(b)
 		if err != nil {
 			return
@@ -509,5 +515,80 @@ func TestDecodeStereoMP3AllocatesNoSlicePerFrame(t *testing.T) {
 	}
 	if allocs[2] > 3*allocs[1] {
 		t.Errorf("Decode made %v allocations for stereo and %v for mono; want at most 3 times as many: stereo frames go straight to the mono output", allocs[2], allocs[1])
+	}
+}
+
+// decodeOn returns the result of [Decode] with cpus CPUs as text. With 1 CPU,
+// one decoder decodes all frames of an MP3 file.
+func decodeOn(cpus int, b []byte) string {
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(cpus))
+	s, rate, err := Decode(b)
+	return fmt.Sprintf("%d samples, %d Hz, %v, SHA-256 %x", len(s), rate, err, sha256.Sum256(sampleBytes(s)))
+}
+
+// smallMP3 returns frames with 11 bytes of main data that starts begin bytes
+// before the frame. A decoder that starts 10 frames before a block has 88
+// bytes at the last frame but one before the block, 99 at the last, then 110.
+func smallMP3(begin int) (b []byte) {
+	for i := range 200 {
+		f := append([]byte{0xFF, 0xF3, 0x14, 0xC0, byte(min(11*i, begin))}, make([]byte, 19)...)
+		if reservoirIsFull := i > 20; reservoirIsFull {
+			copy(f[5:], "\x02\xC0\x53\x20\x00\x08\x42\xFC\x5A\x33\x99\x0F\x71\xE4\x2B\xD8\x66\x17")
+			f[23] = byte(37 * i)
+		}
+		b = append(b, f...)
+	}
+	return b
+}
+
+func TestDecodeMP3InBlocksGivesTheSamplesOfOneDecoder(t *testing.T) {
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(0))
+	s := synth(refNotes(t), 44100, true)
+	stereo, mono := encodeMP3(t, s, 44100, 2), encodeMP3(t, s, 44100, 1)
+	middle := len(stereo)/2 + bytes.Index(stereo[len(stereo)/2:], stereo[:3])
+	with := func(offset int, v byte) []byte {
+		b := slices.Clone(stereo)
+		b[middle+offset] = v
+		return b
+	}
+	quiet := func(header string, size, frames int) []byte {
+		return bytes.Repeat(append([]byte(header), make([]byte, size-len(header))...), frames)
+	}
+	for _, c := range []struct {
+		name     string
+		b        []byte
+		inBlocks bool
+	}{
+		{"stereo", stereo, true},
+		{"mono", mono, true},
+		{"junk after the frames", append(slices.Clone(stereo), make([]byte, 999)...), true},
+		{"CRC that looks like private bits", quiet("\xFF\xFA\x90\x00\x70\x70", 417, 130), true},
+		{"main data in the warm-up", smallMP3(88), true},
+		{"1 good frame before a block", smallMP3(99), false},
+		{"no good frame before a block", smallMP3(110), false},
+		{"private bits that copy old scale factors", with(5, 0x70), false},
+		{"intensity stereo", with(3, 0x50), false},
+		{"bad side information", with(8, 0xFF), false},
+		{"main data that an earlier frame used", with(4, 0xFF), false},
+		{"junk between two frames", slices.Insert(quiet("\xFF\xFB\x90\x00", 417, 130), 417*70, 0, 0, 0, 0), false},
+		{"mono after stereo", slices.Concat(stereo, mono), false},
+		{"8 kHz", quiet("\xFF\xE3\x88\xC0", 576, 130), false},
+		{"free format with frames of 5 bytes", quiet("\xFF\xFA\x00\x00", 5, 130), false},
+		{"no frames", []byte("\xFF\xFBtext"), false},
+	} {
+		if got, want := decodeOn(8, c.b), decodeOn(1, c.b); got != want {
+			t.Errorf("%s: 8 CPUs give %s; 1 CPU gives %s", c.name, got, want)
+		}
+		for cpus, want := range map[int]bool{1: false, 8: c.inBlocks} {
+			runtime.GOMAXPROCS(cpus)
+			if _, rate, _, _, _ := decodePlainMP3(c.b); (rate != 0) != want {
+				t.Errorf("%s: with %d CPUs, decoded in blocks: %v, want %v", c.name, cpus, rate != 0, want)
+			}
+		}
+	}
+	runtime.GOMAXPROCS(8)
+	const framesIn30Min = 30 * 60 * 24000 / 576
+	if _, rate, _, _, _ := decodePlainMP3(quiet("\xFF\xF3\x14\xC0", 24, framesIn30Min+1)); rate != 0 {
+		t.Error("decodePlainMP3 decodes more than 30 min; want the loop, which gives errTooLong")
 	}
 }

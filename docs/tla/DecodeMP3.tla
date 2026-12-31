@@ -1,5 +1,7 @@
 ----------------------------- MODULE DecodeMP3 -----------------------------
-(* The loop of decodeMP3 in decode.go. The environment is DecodeFrame of    *)
+(* The loop of decodeMP3 in decode.go. It does not run for a plain stream:  *)
+(* decodePlainMP3 gives the same samples (docs/adr/0004).                   *)
+(* The environment is DecodeFrame of                                        *)
 (* github.com/tphakala/go-mp3 v0.6.0. Each call returns any value in a      *)
 (* small domain. Promises limits the values to what the library promises.  *)
 (* Err "nil" stands for nil and ErrUnsupported: the loop treats them alike. *)
