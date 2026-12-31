@@ -57,10 +57,10 @@ func harmonicSalience(mag []float64, top float64, sal, odd []float64, lo, rate i
 	// Step 1: Add the partials of each peak within 40 dB of the top.
 	clear(sal)
 	clear(odd)
+	within40dB := top / 100
 	for j := 1; j < len(mag)-1; j++ {
-		isPeak := mag[j] > mag[j-1] && mag[j] >= mag[j+1]
-		within40dB := mag[j] >= top/100
-		if !isPeak || !within40dB {
+		isPeak := mag[j] >= within40dB && mag[j] > mag[j-1] && mag[j] >= mag[j+1]
+		if !isPeak {
 			continue
 		}
 		offset, logAmp := parabolicPeak(math.Log(mag[j-1]+1e-12), math.Log(mag[j]+1e-12), math.Log(mag[j+1]+1e-12))
@@ -159,34 +159,52 @@ func parabolicPeak(a, b, c float64) (offset, logAmp float64) {
 	return offset, b - 0.25*(a-c)*offset
 }
 
-// partialSemitones holds 12*log2(h) for partial h from 1 to partials:
-// the semitones from a fundamental up to its partial h.
-var partialSemitones = func() (s [partials]float64) {
-	for h := range s {
-		s[h] = 12 * math.Log2(float64(h+1))
+// partialSemitones holds 12*log2(h) for partial h from 1 to partials: the
+// semitones from a fundamental up to its partial h. partialWeights holds
+// partialDecay^(h-1), its weight in the salience.
+var partialSemitones, partialWeights = func() (semitones, weights [partials]float64) {
+	w := 1.0
+	for h := range partials {
+		semitones[h], weights[h] = 12*math.Log2(float64(h+1)), w
+		w *= partialDecay
 	}
-	return s
+	return semitones, weights
 }()
 
 // addPartial adds a partial at pitch (in MIDI, with a fraction) and of
 // amplitude amp to the salience in sal of each semitone from lo that it
 // can be partial h of, for h from 1 to partials. It adds
 // amp * partialDecay^(h-1) * cos^2(pi/2 * d) for a distance d below 1.
-// It adds the same amount to odd when h is odd.
+// It adds the same amount to odd when h is odd. Fundamentals an octave
+// apart are at the same distance d, so they share its cosine.
 func addPartial(sal, odd []float64, lo int, pitch, amp float64) {
-	w := 1.0
-	for h := 1; h <= partials; h++ {
-		f0 := pitch - partialSemitones[h-1]
-		for k := int(math.Floor(f0)); k <= int(math.Ceil(f0)); k++ {
-			inRange := k >= lo && k < lo+len(sal)
-			if dist := math.Abs(f0 - float64(k)); inRange && dist < 1 {
-				cw := math.Cos(math.Pi / 2 * dist)
-				sal[k-lo] += w * cw * cw * amp
-				if h%2 == 1 {
-					odd[k-lo] += w * cw * cw * amp
+	taper := func(dist float64) float64 {
+		if dist < 1 {
+			return math.Cos(math.Pi / 2 * dist)
+		}
+		return 0
+	}
+	for first := 1; first <= partials; first += 2 {
+		frac, below, above := -1.0, 0.0, 0.0
+		for h := first; h <= partials; h *= 2 {
+			f0, w := pitch-partialSemitones[h-1], partialWeights[h-1]
+			floor := math.Floor(f0)
+			k := int(floor) - lo
+			if inRange := k >= -1 && k < len(sal); !inRange {
+				continue
+			}
+			if d := f0 - floor; d != frac {
+				frac, below, above = d, taper(d), taper(floor+1-f0)
+			}
+			for i, cw := range [2]float64{below, above} {
+				if k+i < 0 || k+i >= len(sal) {
+					continue
+				}
+				sal[k+i] += w * cw * cw * amp
+				if h == first {
+					odd[k+i] += w * cw * cw * amp
 				}
 			}
 		}
-		w *= partialDecay
 	}
 }

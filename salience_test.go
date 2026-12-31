@@ -164,6 +164,43 @@ func TestAddPartialAddsEveryPartialUpToPartials(t *testing.T) {
 	}
 }
 
+func addPartialWithACosinePerDistance(sal, odd []float64, lo int, pitch, amp float64) {
+	w := 1.0
+	for h := 1; h <= partials; h++ {
+		f0 := pitch - partialSemitones[h-1]
+		for k := int(math.Floor(f0)); k <= int(math.Ceil(f0)); k++ {
+			inRange := k >= lo && k < lo+len(sal)
+			if dist := math.Abs(f0 - float64(k)); inRange && dist < 1 {
+				cw := math.Cos(math.Pi / 2 * dist)
+				sal[k-lo] += w * cw * cw * amp
+				if h%2 == 1 {
+					odd[k-lo] += w * cw * cw * amp
+				}
+			}
+		}
+		w *= partialDecay
+	}
+}
+
+func TestAddPartialGivesTheBitsOfACosinePerDistance(t *testing.T) {
+	rng := rand.New(rand.NewPCG(11, 12))
+	for range 200_000 {
+		lo := 1 + rng.IntN(100)
+		nc := 1 + rng.IntN(128-lo)
+		sal, odd, wantSal, wantOdd := make([]float64, nc), make([]float64, nc), make([]float64, nc), make([]float64, nc)
+		for range 1 + rng.IntN(3) {
+			anywhere, amp := 170*rng.Float64()-20, rng.ExpFloat64()
+			semitone := math.Round(anywhere)
+			pitch := []float64{anywhere, semitone, math.Nextafter(semitone, anywhere), semitone + partialSemitones[rng.IntN(partials)]}[rng.IntN(4)]
+			addPartial(sal, odd, lo, pitch, amp)
+			addPartialWithACosinePerDistance(wantSal, wantOdd, lo, pitch, amp)
+			if firstOtherBits(sal, wantSal) >= 0 || firstOtherBits(odd, wantOdd) >= 0 {
+				t.Fatalf("lo %d, pitch %v, amp %v: sal %v, odd %v; want %v, %v", lo, pitch, amp, sal, odd, wantSal, wantOdd)
+			}
+		}
+	}
+}
+
 func TestPartialSemitonesGivesTheBitsOfTheLog2Expression(t *testing.T) {
 	for h := 1; h <= partials; h++ {
 		if got, want := partialSemitones[h-1], 12*math.Log2(float64(h)); math.Float64bits(got) != math.Float64bits(want) {
