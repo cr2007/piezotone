@@ -58,22 +58,18 @@ func harmonicSalience(mag []float64, top float64, sal, odd []float64, lo, rate i
 	within40dB := top / 100
 	for j := 1; j < len(mag)-1; j++ {
 		isPeak := mag[j] >= within40dB && mag[j] > mag[j-1] && mag[j] >= mag[j+1]
-		if !isPeak {
-			continue
+		if isPeak {
+			offset, logAmp := parabolicPeak(math.Log(mag[j-1]+1e-12), math.Log(mag[j]+1e-12), math.Log(mag[j+1]+1e-12))
+			pitch := midiOf((float64(j) + offset) * float64(rate) / float64(2*len(mag)))
+			addPartial(sal, odd, lo, pitch, math.Exp(logAmp))
 		}
-		offset, logAmp := parabolicPeak(math.Log(mag[j-1]+1e-12), math.Log(mag[j]+1e-12), math.Log(mag[j+1]+1e-12))
-		pitch := midiOf((float64(j) + offset) * float64(rate) / float64(2*len(mag)))
-		addPartial(sal, odd, lo, pitch, math.Exp(logAmp))
 	}
 	// Step 2: Find the best salience and its ratio to the mean.
-	sum := 0.0
-	for _, v := range sal {
-		best, sum = max(best, v), sum+v
-	}
+	best = slices.Max(sal)
 	if best == 0 {
 		return 0, 0
 	}
-	return best, best / (sum / float64(len(sal)))
+	return best, best / mean(sal)
 }
 
 // logSalience replaces each value s of the salience row with the log
