@@ -110,34 +110,28 @@ func addDrums(steps []step, hits []bool) []step {
 	t := 0
 	for _, s := range steps {
 		// Step 1: Cut the step at each hit inside it.
-		cur := t
-		for i := (t + hopMS - 1) / hopMS; i < len(hits) && i*hopMS < t+s.ms; i++ {
-			at := i * hopMS
-			if !hits[i] {
+		cur, end := t, t+s.ms
+		for at := t; at < end; at += hopMS {
+			// Step 1.1: Put a tick in a rest, a short rest in a note.
+			const strikeAfterStartMS, strikeBeforeEndMS = 80, 60
+			from, mark, fits := at, step{TickMIDI, drumTickMS}, at+drumTickMS < end
+			if s.midi != Rest {
+				from, mark = at-drumStrikeGapMS, step{Rest, drumStrikeGapMS}
+				fits = at > t+strikeAfterStartMS && at < end-strikeBeforeEndMS && from > cur
+			}
+			if !hits[at/hopMS] || !fits {
 				continue
 			}
-			// Step 1.1: Strike a held note again after a short rest.
-			const strikeAfterStartMS, strikeBeforeEndMS = 80, 60
-			insideHeldNote := s.midi != Rest && at > t+strikeAfterStartMS && at < t+s.ms-strikeBeforeEndMS
-			if insideHeldNote && at-drumStrikeGapMS > cur {
-				out = append(out, step{s.midi, at - drumStrikeGapMS - cur}, step{Rest, drumStrikeGapMS})
-				cur = at
+			// Step 1.2: Keep the part before it.
+			if from > cur {
+				out = append(out, step{s.midi, from - cur})
 			}
-			// Step 1.2: Put a tick on a hit in a rest.
-			insideRest := s.midi == Rest && at >= cur && at+drumTickMS < t+s.ms
-			if insideRest {
-				if at > cur {
-					out = append(out, step{Rest, at - cur})
-				}
-				out = append(out, step{TickMIDI, drumTickMS})
-				cur = at + drumTickMS
-			}
+			out = append(out, mark)
+			cur = from + mark.ms
 		}
 		// Step 2: Keep the part of the step after the last cut.
-		if t+s.ms > cur {
-			out = append(out, step{s.midi, t + s.ms - cur})
-		}
-		t += s.ms
+		out = append(out, step{s.midi, end - cur})
+		t = end
 	}
 	return out
 }
