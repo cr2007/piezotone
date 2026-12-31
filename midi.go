@@ -51,11 +51,10 @@ func FromMIDI(r io.Reader, o MIDIOptions) ([]Note, error) {
 	}
 	// Step 2: Select the notes of the track and channel.
 	if o.Track < 0 && o.Channel < 0 {
-		partNames := s.names
 		if nameIsTheSongTitle := s.format == 0; nameIsTheSongTitle {
-			partNames = nil
+			s.names = nil
 		}
-		o.Track, o.Channel = pick(s.spans, partNames)
+		o.Track, o.Channel = pick(s.spans, s.names)
 	}
 	var sel []span
 	for _, sp := range s.spans {
@@ -80,11 +79,10 @@ func FromMIDI(r io.Reader, o MIDIOptions) ([]Note, error) {
 	ms := make([]int, len(times))
 	for i, tick := range times {
 		ms[i] = int(math.Round(float64(s.timeAt(tick)) / 1000))
-		outOfRange := ms[i] < 0 || ms[i] > maxMIDIMS
-		goesBack := i > 0 && ms[i] < ms[i-1]
-		if outOfRange || goesBack {
-			return nil, errors.New("piezotone: the MIDI tempo events give times that are negative, go back or pass 24 h")
-		}
+	}
+	inRange := ms[0] >= 0 && ms[len(ms)-1] <= maxMIDIMS
+	if !inRange || !slices.IsSorted(ms) {
+		return nil, errors.New("piezotone: the MIDI tempo events give times that are negative, go back or pass 24 h")
 	}
 	// Step 4: Keep the highest note at each time.
 	notes := skyline(sel, times, ms)
