@@ -81,9 +81,7 @@ func Encode(notes []piezotone.Note, o Options) (string, []string) {
 	warns = append(warns, moveWarns...)
 	var toks []token
 	for i, n := range notes {
-		for _, l := range lengths(n.Duration, bpm) {
-			toks = append(toks, token{midi[i], l.dur, l.dot})
-		}
+		toks = appendTokens(toks, midi[i], n.Duration, bpm)
 	}
 	// Step 3: Write the header and the tokens.
 	d, oct := mostCommonLengthAndOctave(toks)
@@ -111,15 +109,10 @@ func Encode(notes []piezotone.Note, o Options) (string, []string) {
 	return b.String(), warns
 }
 
-type length struct {
-	dur int
-	dot bool
-}
-
-// ns returns how long l plays, in nanoseconds, when a whole note plays whole ns.
-func (l length) ns(whole float64) float64 {
-	v := whole / float64(l.dur)
-	if l.dot {
+// ns returns how long t plays, in nanoseconds, when a whole note plays whole ns.
+func (t token) ns(whole float64) float64 {
+	v := whole / float64(t.dur)
+	if t.dot {
 		v *= 1.5
 	}
 	return v
@@ -155,25 +148,25 @@ func headerName(s string) (string, []string) {
 	return name, []string{fmt.Sprintf("cut the name to %q: the limit is %d bytes", name, maxNameBytes)}
 }
 
-// lengths returns the RTTTL lengths that play d at bpm. A note longer than a
-// dotted whole note gets more than one length, because RTTTL has no tie.
-func lengths(d time.Duration, bpm int) []length {
+// appendTokens returns toks and the tokens that play the MIDI note midi for d
+// at bpm. A note longer than a dotted whole note gets more than one token,
+// because RTTTL has no tie.
+func appendTokens(toks []token, midi int, d time.Duration, bpm int) []token {
 	whole := 4 * float64(time.Minute) / float64(bpm)
-	var out []length
 	for left := float64(d); ; {
-		best, bestErr := length{32, false}, math.Inf(1)
+		best, bestErr := token{midi, 32, false}, math.Inf(1)
 		for _, dur := range []int{1, 2, 4, 8, 16, 32} {
 			for _, dot := range []bool{false, true} {
-				l := length{dur, dot}
-				if e := math.Abs(left - l.ns(whole)); e < bestErr {
-					best, bestErr = l, e
+				t := token{midi, dur, dot}
+				if e := math.Abs(left - t.ns(whole)); e < bestErr {
+					best, bestErr = t, e
 				}
 			}
 		}
-		out = append(out, best)
+		toks = append(toks, best)
 		dottedWhole := whole * 1.5
 		if left <= dottedWhole {
-			return out
+			return toks
 		}
 		left -= dottedWhole
 	}
@@ -187,12 +180,13 @@ const costPerExtraPiece = 100 * time.Millisecond
 func tempoError(notes []piezotone.Note, bpm int) float64 {
 	whole := 4 * float64(time.Minute) / float64(bpm)
 	e := 0.0
+	var toks []token
 	for _, n := range notes {
-		ls := lengths(n.Duration, bpm)
-		e += float64(len(ls)-1) * float64(costPerExtraPiece)
+		toks = appendTokens(toks[:0], n.MIDI, n.Duration, bpm)
+		e += float64(len(toks)-1) * float64(costPerExtraPiece)
 		got := 0.0
-		for _, l := range ls {
-			got += l.ns(whole)
+		for _, t := range toks {
+			got += t.ns(whole)
 		}
 		e += math.Abs(got - float64(n.Duration))
 	}
