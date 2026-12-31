@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"encoding/binary"
 	"fmt"
+	"math"
 	"math/bits"
 	"math/rand/v2"
 	"runtime"
@@ -14,364 +15,236 @@ import (
 	"testing"
 	"time"
 
-	"gitlab.com/gomidi/midi/v2"
-	"gitlab.com/gomidi/midi/v2/smf"
+	"github.com/cr2007/piezotone/internal/vlq"
 )
 
+const endOfTrack = "\x00\xff\x2f\x00"
+
+// anyPart lets FromMIDI pick the part to play.
+var anyPart = MIDIOptions{Track: -1, Channel: -1}
+
+// smfFile returns a MIDI file of ppq ticks per quarter note with tracks as
+// its track chunks. A file of one track has format 0, any other format 1.
+func smfFile(ppq uint16, tracks ...string) []byte {
+	b := []byte("MThd\x00\x00\x00\x06\x00\x01")
+	if len(tracks) == 1 {
+		b[9] = 0
+	}
+	b = binary.BigEndian.AppendUint16(b, uint16(len(tracks)))
+	b = binary.BigEndian.AppendUint16(b, ppq)
+	for _, trk := range tracks {
+		b = append(binary.BigEndian.AppendUint32(append(b, "MTrk"...), uint32(len(trk))), trk...)
+	}
+	return b
+}
+
+// event returns the bytes of one track event: delta ticks, then data.
+func event(delta uint32, data string) string {
+	return string(vlq.Append(nil, delta)) + data
+}
+
+// noteOn returns the start of keys on channel ch, delta ticks after the
+// event before. The keys after the first have running status.
+func noteOn(delta uint32, ch uint8, keys ...uint8) string {
+	return keyEvents(delta, 0x90|ch, 100, keys)
+}
+
+// noteOff returns the end of keys, in the form of [noteOn].
+func noteOff(delta uint32, ch uint8, keys ...uint8) string {
+	return keyEvents(delta, 0x80|ch, 0, keys)
+}
+
+// keyEvents returns one event with status and velocity for each of keys.
+func keyEvents(delta uint32, status, velocity uint8, keys []uint8) string {
+	var data []string
+	for _, key := range keys {
+		data = append(data, string([]byte{key, velocity}))
+	}
+	return event(delta, string([]byte{status})+strings.Join(data, "\x00"))
+}
+
+// tempoEvent returns a change to bpm, delta ticks after the event before.
+func tempoEvent(delta uint32, bpm int) string {
+	usPerQuarter := binary.BigEndian.AppendUint32(nil, uint32(math.Round(6e7/float64(bpm))))
+	return event(delta, "\xff\x51\x03"+string(usPerQuarter[1:]))
+}
+
+// trackName returns the event that names a track.
+func trackName(name string) string {
+	return event(0, "\xff\x03"+string(rune(len(name)))+name)
+}
+
 // testSMF returns a MIDI file of 480 ticks per quarter note with 4 tracks:
-// tempo, a lead on channel 0, bass on channel 1 and drums.
-func testSMF(t *testing.T) []byte {
-	t.Helper()
-	var tempo, lead, bass, drums smf.Track
-	tempo.Add(0, smf.MetaTempo(120))
-	tempo.Close(0)
-
-	lead.Add(0, midi.NoteOn(0, 72, 100))
-	lead.Add(0, midi.NoteOn(0, 79, 100))
-	lead.Add(240, midi.NoteOff(0, 79))
-	lead.Add(240, midi.NoteOff(0, 72))
-	lead.Add(0, midi.NoteOn(0, 74, 100))
-	lead.Add(240, midi.NoteOff(0, 74))
-	lead.Add(240, midi.NoteOn(0, 76, 100))
-	lead.Add(480, midi.NoteOn(0, 76, 0))
-	lead.Add(0, midi.NoteOn(0, 76, 100))
-	lead.Add(240, midi.NoteOff(0, 76))
-	lead.Close(0)
-
-	bass.Add(0, midi.NoteOn(1, 48, 100))
-	bass.Add(480, midi.NoteOff(1, 48))
-	bass.Add(0, midi.NoteOn(1, 43, 100))
-	bass.Add(480, midi.NoteOff(1, 43))
-	bass.Close(0)
-
-	for range 10 {
-		drums.Add(0, midi.NoteOn(9, 36, 100))
-		drums.Add(120, midi.NoteOff(9, 36))
-	}
-	drums.Close(0)
-
-	return encodeSMF(t, 480, tempo, lead, bass, drums)
-}
-
-// encodeSMF returns tracks as a MIDI file of ppq ticks per quarter note.
-func encodeSMF(t testing.TB, ppq uint16, tracks ...smf.Track) []byte {
-	t.Helper()
-	s := smf.New()
-	s.TimeFormat = smf.MetricTicks(ppq)
-	for _, tr := range tracks {
-		if err := s.Add(tr); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var b bytes.Buffer
-	if _, err := s.WriteTo(&b); err != nil {
-		t.Fatal(err)
-	}
-	return b.Bytes()
-}
-
-// oneTrackSMF returns a MIDI file of format 0 with the track chunk trk, at
-// 96 ticks per quarter note.
-func oneTrackSMF(trk string) []byte {
-	return append(binary.BigEndian.AppendUint32([]byte("MThd\x00\x00\x00\x06\x00\x00\x00\x01\x00\x60MTrk"), uint32(len(trk))), trk...)
-}
-
-// c4ThenText returns a file of 2 equal tracks at 96 ticks per quarter
-// note: C4 for noteTicks, then a text event after each of textDeltas.
-func c4ThenText(t testing.TB, noteTicks uint32, textDeltas ...uint32) []byte {
-	t.Helper()
-	var tr smf.Track
-	tr.Add(0, midi.NoteOn(0, 60, 100))
-	tr.Add(noteTicks, midi.NoteOff(0, 60))
-	for _, d := range textDeltas {
-		tr.Add(d, smf.MetaText("x"))
-	}
-	tr.Close(0)
-	return encodeSMF(t, 96, tr, tr)
+// tempo, a lead on channel 0, bass on channel 1 and drums. The lead has a
+// chord, running status and a note that velocity 0 ends.
+func testSMF() []byte {
+	const c5Off, e5Off, e5On = "\x48\x00", "\x4c\x00", "\x4c\x64"
+	lead := noteOn(0, 0, 72, 79) + noteOff(240, 0, 79) + event(240, c5Off) + noteOn(0, 0, 74) + noteOff(240, 0, 74) +
+		noteOn(240, 0, 76) + event(480, e5Off) + event(0, e5On) + noteOff(240, 0, 76)
+	bass := noteOn(0, 1, 48) + noteOff(480, 1, 48) + noteOn(0, 1, 43) + noteOff(480, 1, 43)
+	drums := strings.Repeat(noteOn(0, 9, 36)+noteOff(120, 9, 36), 10)
+	return smfFile(480, tempoEvent(0, 120)+endOfTrack, lead+endOfTrack, bass+endOfTrack, drums+endOfTrack)
 }
 
 // short returns notes as text: key:ms, or R:ms for a rest.
 func short(notes []Note) string {
-	var b strings.Builder
-	for i, n := range notes {
-		if i > 0 {
-			b.WriteByte(' ')
-		}
+	var parts []string
+	for _, n := range notes {
+		key := strconv.Itoa(n.MIDI)
 		if n.MIDI == Rest {
-			b.WriteString("R")
-		} else {
-			b.WriteString(strconv.Itoa(n.MIDI))
+			key = "R"
 		}
-		fmt.Fprintf(&b, ":%d", n.Duration.Milliseconds())
+		parts = append(parts, fmt.Sprintf("%s:%d", key, n.Duration.Milliseconds()))
 	}
-	return b.String()
+	return strings.Join(parts, " ")
 }
 
-// checkNotes checks that FromMIDI gives want for file and o. A want of
-// "error: x" asks for an error that contains x.
-func checkNotes(t *testing.T, file []byte, o MIDIOptions, want string) {
+// fromMIDI returns the result of [FromMIDI]. It fails t when FromMIDI
+// allocates more than 1 MB and 256 bytes for each byte of file, or gives
+// neither an error nor a good melody.
+func fromMIDI(t *testing.T, file []byte, o MIDIOptions) ([]Note, error) {
 	t.Helper()
+	var m0, m1 runtime.MemStats
+	runtime.ReadMemStats(&m0)
 	notes, err := FromMIDI(bytes.NewReader(file), o)
-	if wantErr, ok := strings.CutPrefix(want, "error: "); ok {
-		if err == nil || !strings.Contains(err.Error(), wantErr) {
-			t.Errorf("FromMIDI = %s, %v; want an error with %q", short(notes), err, wantErr)
-		}
-		return
+	runtime.ReadMemStats(&m1)
+	if alloc, budget := m1.TotalAlloc-m0.TotalAlloc, uint64(1<<20+256*len(file)); alloc > budget {
+		t.Fatalf("%+v: a file of %d bytes allocated %d KB, more than %d KB", o, len(file), alloc>>10, budget>>10)
 	}
-	if got := short(notes); err != nil || got != want {
-		t.Errorf("FromMIDI = %s, %v; want %s", got, err, want)
+	if err == nil && len(notes) == 0 {
+		t.Fatalf("%+v: no notes and no error", o)
 	}
+	checkMelody(t, notes)
+	return notes, err
 }
 
-func TestFromMIDIOptions(t *testing.T) {
-	tests := []struct {
-		name string
-		o    MIDIOptions
-		want string
-	}{
-		{"auto picks the lead, the top note of a chord and a repeated note twice", MIDIOptions{Track: -1, Channel: -1}, "79:250 72:250 74:250 R:250 76:500 76:250"},
-		{"track 2 takes the notes of track 2 only", MIDIOptions{Track: 2, Channel: -1}, "48:500 43:500"},
-		{"channel 1 takes the notes of channel 1 in all tracks", MIDIOptions{Track: -1, Channel: 1}, "48:500 43:500"},
-	}
-	for _, tc := range tests {
+// A midiCase is a file, the part to play and what FromMIDI must give: the
+// notes as [short] writes them, or "error: " and a part of the error.
+type midiCase struct {
+	name string
+	file []byte
+	o    MIDIOptions
+	want string
+}
+
+// checkMIDICases checks each case in a subtest. It panics when FromMIDI
+// does not return in 10 s.
+func checkMIDICases(t *testing.T, cases []midiCase) {
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			notes, err := FromMIDI(bytes.NewReader(testSMF(t)), tc.o)
-			if err != nil {
-				t.Fatal(err)
+			defer time.AfterFunc(10*time.Second, func() { panic(tc.name + ": FromMIDI did not return in 10 s") }).Stop()
+			notes, err := fromMIDI(t, tc.file, tc.o)
+			got := short(notes)
+			wantErr, isErr := strings.CutPrefix(tc.want, "error: ")
+			if isErr && err != nil && strings.Contains(err.Error(), wantErr) {
+				return
 			}
-			if got := short(notes); got != tc.want {
-				t.Errorf("notes = %q, want %q", got, tc.want)
+			if err != nil || got != tc.want {
+				t.Errorf("FromMIDI = %s, %v; want %s", got, err, tc.want)
 			}
-			checkMelody(t, notes)
 		})
 	}
 }
 
 func TestFromMIDIEdgeCases(t *testing.T) {
-	const endOfTrack = "\x00\xff\x2f\x00"
-	anyPart := MIDIOptions{Track: -1, Channel: -1}
-	twoChannels := oneTrackSMF("\x00\x90\x3c\x64\x60\x80\x3c\x00" + "\x00\x91\x48\x64\x60\x81\x48\x00" + "\x00\x91\x4a\x64\x60\x81\x4a\x00" + endOfTrack)
-	for _, tc := range []struct {
-		name string
-		file []byte
-		o    MIDIOptions
-		want string
-	}{
-		{"a note that ends at 24 h plays", c4ThenText(t, 96*2*3600*24), anyPart, "60:86400000"},
-		{"a note that ends 1 tick after 24 h is an error", c4ThenText(t, 96*2*3600*24+1), anyPart, "error: 24 h"},
+	const ticksIn24h = 96 * 2 * 3600 * 24
+	c4For := func(ticks uint32) string { return noteOn(0, 0, 60) + noteOff(ticks, 0, 60) + endOfTrack }
+	twoChannels := smfFile(96, noteOn(0, 0, 60)+noteOff(96, 0, 60)+noteOn(0, 1, 72)+noteOff(96, 1, 72)+noteOn(0, 1, 74)+noteOff(96, 1, 74)+endOfTrack)
+	checkMIDICases(t, []midiCase{
+		{"auto picks the lead, the top note of a chord and a repeated note twice", testSMF(), anyPart, "79:250 72:250 74:250 R:250 76:500 76:250"},
+		{"track 2 takes the notes of track 2 only", testSMF(), MIDIOptions{Track: 2, Channel: -1}, "48:500 43:500"},
+		{"channel 1 takes the notes of channel 1 in all tracks", testSMF(), MIDIOptions{Track: -1, Channel: 1}, "48:500 43:500"},
+		{"track 0 takes the notes of track 0 only", testSMF(), MIDIOptions{Track: 0, Channel: -1}, "error: no notes in MIDI track 0"},
+		{"a track that the file does not have is an error", testSMF(), MIDIOptions{Track: 7, Channel: -1}, "error: no notes in MIDI track 7"},
+		{"a file with no notes names no track in the error", smfFile(96, endOfTrack), anyPart, "error: track -1, channel -1"},
 		{"channel 0 with any track takes the notes of channel 0, not the pick", twoChannels, MIDIOptions{Track: -1, Channel: 0}, "60:500"},
 		{"the pick counts the notes of each channel of a track apart", twoChannels, anyPart, "72:500 74:500"},
-		{"track 0 takes the notes of track 0 only", testSMF(t), MIDIOptions{Track: 0, Channel: -1}, "error: no notes in MIDI track 0"},
-		{"a file with no notes names no track in the error", oneTrackSMF(endOfTrack), anyPart, "error: track -1, channel -1"},
-		{"a note that ends at its start tick is dropped, also at tick 0", oneTrackSMF("\x00\x90\x3c\x64\x00\x80\x3c\x00\x60\x90\x3e\x64\x60\x80\x3e\x00" + endOfTrack), anyPart, "62:500"},
-		{"a track that the file does not have is an error", testSMF(t), MIDIOptions{Track: 7, Channel: -1}, "error: no notes in MIDI track 7"},
-	} {
-		t.Run(tc.name, func(t *testing.T) { checkNotes(t, tc.file, tc.o, tc.want) })
-	}
+		{"a note that ends at 24 h plays", smfFile(96, c4For(ticksIn24h), c4For(ticksIn24h)), anyPart, "60:86400000"},
+		{"a note that ends 1 tick after 24 h is an error", smfFile(96, c4For(ticksIn24h+1), c4For(ticksIn24h+1)), anyPart, "error: 24 h"},
+		{"a note that ends at its start tick is dropped, also at tick 0", smfFile(96, noteOn(0, 0, 60)+noteOff(0, 0, 60)+noteOn(96, 0, 62)+noteOff(96, 0, 62)+endOfTrack), anyPart, "62:500"},
+		{"a grace note under 1 ms does not cut the note", smfFile(960, noteOn(0, 0, 72)+noteOn(1, 0, 79)+noteOff(1, 0, 79)+noteOff(958, 0, 72)+endOfTrack), anyPart, "72:500"},
+		{"a file with all notes under 1 ms is an error", smfFile(9600, noteOn(0, 0, 72)+noteOff(1, 0, 72)+endOfTrack), anyPart, "error: shorter than 1 ms"},
+		{"the same key that starts later on another channel strikes again", smfFile(480, noteOn(0, 0, 72)+noteOn(480, 1, 72)+noteOff(480, 0, 72)+noteOff(480, 1, 72)+endOfTrack), MIDIOptions{Track: 0, Channel: -1}, "72:500 72:1000"},
+		{"a lower note that starts later does not sound", smfFile(480, noteOn(0, 0, 79)+noteOn(480, 1, 72)+noteOff(480, 1, 72)+noteOff(480, 0, 79)+endOfTrack), MIDIOptions{Track: 0, Channel: -1}, "79:1500"},
+	})
 }
 
-func TestFromMIDIGraceNoteUnder1msDoesNotCutTheNote(t *testing.T) {
-	var tr smf.Track
-	tr.Add(0, midi.NoteOn(0, 72, 100))
-	tr.Add(1, midi.NoteOn(0, 79, 100))
-	tr.Add(1, midi.NoteOff(0, 79))
-	tr.Add(958, midi.NoteOff(0, 72))
-	tr.Close(0)
-	notes, err := FromMIDI(bytes.NewReader(encodeSMF(t, 960, tr)), MIDIOptions{Track: -1, Channel: -1})
-	if got := short(notes); err != nil || got != "72:500" {
-		t.Errorf("FromMIDI = %s, %v; want 72:500", got, err)
-	}
-}
-
-func TestFromMIDIAllNotesUnder1msIsAnError(t *testing.T) {
-	var tr smf.Track
-	tr.Add(0, midi.NoteOn(0, 72, 100))
-	tr.Add(1, midi.NoteOff(0, 72))
-	tr.Close(0)
-	if notes, err := FromMIDI(bytes.NewReader(encodeSMF(t, 9600, tr)), MIDIOptions{Track: -1, Channel: -1}); err == nil {
-		t.Errorf("FromMIDI = %q, no error", short(notes))
-	}
-}
-
-// partTrack returns a track of n notes of 100 ticks on channel ch. The
-// keys go up from low in 5 steps and start again. With chord, each note
-// is a major triad. A name that is not empty becomes the track name.
-func partTrack(name string, ch uint8, n int, low uint8, chord bool) smf.Track {
-	var tr smf.Track
-	if name != "" {
-		tr.Add(0, smf.MetaTrackSequenceName(name))
-	}
+// partNotes returns n notes of 100 ticks on channel ch, one after the
+// other. Each note sounds all of keys, moved up 0 to 4 semitones in turn.
+func partNotes(ch uint8, n int, keys ...uint8) string {
+	var trk strings.Builder
 	for i := range n {
-		k := low + uint8(i%5)
-		keys := []uint8{k}
-		if chord {
-			keys = []uint8{k, k + 4, k + 7}
+		moved := slices.Clone(keys)
+		for j := range moved {
+			moved[j] += uint8(i % 5)
 		}
-		for _, key := range keys {
-			tr.Add(0, midi.NoteOn(ch, key, 100))
-		}
-		for j, key := range keys {
-			delta := uint32(0)
-			if j == 0 {
-				delta = 100
-			}
-			tr.Add(delta, midi.NoteOff(ch, key))
-		}
+		trk.WriteString(noteOn(0, ch, moved...) + noteOff(100, ch, moved...))
 	}
-	tr.Close(0)
-	return tr
+	return trk.String()
 }
 
 func BenchmarkFromMIDI(b *testing.B) {
-	var tempo smf.Track
+	tempos := ""
 	for i := range 100 {
-		tempo.Add(480, smf.MetaTempo(float64(100+i)))
+		tempos += tempoEvent(480, 100+i)
 	}
-	tempo.Close(0)
-	tracks := []smf.Track{tempo}
+	tracks := []string{tempos + endOfTrack}
 	for ch := range uint8(10) {
-		tracks = append(tracks, partTrack("", ch, 300, 40+3*ch, ch%2 == 1))
+		keys := []uint8{40 + 3*ch}
+		if isChord := ch%2 == 1; isChord {
+			keys = append(keys, 44+3*ch, 47+3*ch)
+		}
+		tracks = append(tracks, partNotes(ch, 300, keys...)+endOfTrack)
 	}
-	file := encodeSMF(b, 480, tracks...)
+	file := smfFile(480, tracks...)
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := FromMIDI(bytes.NewReader(file), MIDIOptions{Track: -1, Channel: -1}); err != nil {
+		if _, err := FromMIDI(bytes.NewReader(file), anyPart); err != nil {
 			b.Fatal(err)
 		}
 	}
 }
 
 func TestFromMIDIPicksTheTune(t *testing.T) {
-	tune := partTrack("", 0, 40, 72, false)
-	pads := partTrack("", 1, 60, 55, true)
-	bass := partTrack("", 2, 80, 36, false)
-	vocal := partTrack("Lead Vocal", 3, 30, 60, true)
+	// Step 1: Build the parts.
+	tune, bass := partNotes(0, 40, 72), partNotes(2, 80, 36)
+	pads, chords := partNotes(1, 60, 55, 59, 62), partNotes(1, 60, 40, 44, 47)
+	vocal := trackName("Lead Vocal") + partNotes(3, 30, 60, 64, 67)
+	half := partNotes(1, 30, 64)
+	twoVoicesForHalf := noteOn(0, 1, 60) + half + noteOff(0, 1, 60) + half
+	lineWith2Notes := func(togetherTicks uint32) string {
+		return strings.Repeat(noteOn(0, 0, 72)+noteOff(50, 0, 72), 18) + noteOn(0, 0, 72, 73) + noteOff(togetherTicks, 0, 72, 73)
+	}
+	// Step 2: Compare the pick with the notes of the part to pick.
+	track0, track1, track2 := MIDIOptions{Track: 0, Channel: -1}, MIDIOptions{Track: 1, Channel: -1}, MIDIOptions{Track: 2, Channel: -1}
 	for _, tc := range []struct {
 		name   string
-		tracks []smf.Track
-		first  int
+		tracks []string
+		want   MIDIOptions
 	}{
-		{"one note at a time above middle C beats busier chords and bass", []smf.Track{pads, bass, tune}, 72},
-		{"a track named like a lead wins, also with chords", []smf.Track{pads, tune, vocal}, 67},
+		{"one note at a time above middle C beats busier chords and bass", []string{pads, bass, tune}, track2},
+		{"a track named like a lead wins, also with chords", []string{pads, tune, vocal}, track2},
+		{"the track name of a format 0 file is the title of the song, not the name of a part", []string{trackName("Leader of the Band") + pads + tune}, MIDIOptions{Track: -1, Channel: 0}},
+		{"at equal note counts the lower track wins", []string{partNotes(0, 10, 72), partNotes(1, 10, 60)}, track0},
+		{"61 notes with one voice for half the time are not a single line", []string{twoVoicesForHalf, tune}, track1},
+		{"a named lead of 20 notes beats 60 chords", []string{chords, trackName("Melody") + partNotes(0, 20, 30)}, track1},
+		{"a named lead of 19 notes does not beat 60 chords", []string{chords, trackName("Melody") + partNotes(0, 19, 30)}, track0},
+		{"a line of 20 notes beats 60 chords", []string{chords, partNotes(0, 20, 72)}, track1},
+		{"a line of 19 notes does not beat 60 chords", []string{chords, partNotes(0, 19, 72)}, track0},
+		{"a line with one voice for 90% of its time beats 60 chords", []string{chords, lineWith2Notes(100)}, track1},
+		{"a line with one voice for less than 90% of its time does not beat 60 chords", []string{chords, lineWith2Notes(101)}, track0},
+		{"a line with a mean key of 60 beats 60 chords", []string{chords, strings.Repeat(noteOn(0, 0, 60)+noteOff(50, 0, 60), 20)}, track1},
+		{"a line with a mean key of 59 does not beat 60 chords", []string{chords, partNotes(0, 20, 57)}, track0},
 	} {
-		notes, err := FromMIDI(bytes.NewReader(encodeSMF(t, 480, tc.tracks...)), MIDIOptions{Track: -1, Channel: -1})
-		if err != nil || notes[0].MIDI != tc.first {
-			t.Errorf("%s: FromMIDI = %s, %v; want %d first", tc.name, short(notes[:min(3, len(notes))]), err, tc.first)
+		for i := range tc.tracks {
+			tc.tracks[i] += endOfTrack
 		}
-	}
-}
-
-func TestFromMIDIIgnoresTheTitleOfAFormat0File(t *testing.T) {
-	const endOfTrack = 1
-	chords := partTrack("Leader of the Band", 1, 60, 55, true)
-	oneTrack := append(chords[:len(chords)-endOfTrack], partTrack("", 0, 40, 72, false)...)
-	file := encodeSMF(t, 480, oneTrack)
-	if format := binary.BigEndian.Uint16(file[8:]); format != 0 {
-		t.Fatalf("the test file has format %d, want 0", format)
-	}
-	got, err := FromMIDI(bytes.NewReader(file), MIDIOptions{Track: -1, Channel: -1})
-	want, wantErr := FromMIDI(bytes.NewReader(file), MIDIOptions{Track: -1, Channel: 0})
-	if err != nil || wantErr != nil || !slices.Equal(got, want) {
-		t.Errorf("FromMIDI = %s, %v; want the tune on channel 0: the track name of a format 0 file is the title of the song, not the name of a part", short(got[:min(3, len(got))]), err)
-	}
-}
-
-func TestFromMIDIPickRulesIncludeTheirLimits(t *testing.T) {
-	// Step 1: Build a line of 18 notes, then 2 notes that sound together.
-	line := func(key uint8, togetherTicks uint32) smf.Track {
-		var tr smf.Track
-		for range 18 {
-			tr.Add(0, midi.NoteOn(0, key, 100))
-			tr.Add(50, midi.NoteOff(0, key))
+		file := smfFile(480, tc.tracks...)
+		got, err := fromMIDI(t, file, anyPart)
+		want, wantErr := fromMIDI(t, file, tc.want)
+		if err != nil || wantErr != nil || !slices.Equal(got, want) {
+			t.Errorf("%s: FromMIDI = %s, %v; want %s (docs/adr/0001)", tc.name, short(got[:min(3, len(got))]), err, short(want[:min(3, len(want))]))
 		}
-		tr.Add(0, midi.NoteOn(0, key, 100))
-		tr.Add(0, midi.NoteOn(0, key+1, 100))
-		tr.Add(togetherTicks, midi.NoteOff(0, key))
-		tr.Add(0, midi.NoteOff(0, key+1))
-		tr.Close(0)
-		return tr
-	}
-	var middleC smf.Track
-	for range 20 {
-		middleC.Add(0, midi.NoteOn(0, 60, 100))
-		middleC.Add(50, midi.NoteOff(0, 60))
-	}
-	middleC.Close(0)
-	// Step 2: Check that each limit itself still meets its rule.
-	busyChords := partTrack("", 1, 60, 40, true)
-	for _, tc := range []struct {
-		name  string
-		track smf.Track
-		picks bool
-	}{
-		{"a named lead of 20 notes", partTrack("Melody", 0, 20, 30, false), true},
-		{"a named lead of 19 notes", partTrack("Melody", 0, 19, 30, false), false},
-		{"a line of 20 notes", partTrack("", 0, 20, 72, false), true},
-		{"a line of 19 notes", partTrack("", 0, 19, 72, false), false},
-		{"a line with one voice for 90% of its time", line(72, 100), true},
-		{"a line with one voice for less than 90% of its time", line(72, 101), false},
-		{"a line with a mean key of 60", middleC, true},
-		{"a line with a mean key of 59", partTrack("", 0, 20, 57, false), false},
-	} {
-		file := encodeSMF(t, 480, busyChords, tc.track)
-		got, err := FromMIDI(bytes.NewReader(file), MIDIOptions{Track: -1, Channel: -1})
-		want, wantErr := FromMIDI(bytes.NewReader(file), MIDIOptions{Track: 1, Channel: -1})
-		if err != nil || wantErr != nil || slices.Equal(got, want) != tc.picks {
-			t.Errorf("%s, next to 60 chords: FromMIDI = %s, %v; want the line: %v (docs/adr/0001)", tc.name, short(got[:min(3, len(got))]), err, tc.picks)
-		}
-	}
-}
-
-func TestFromMIDIPickTieGoesToTheLowerTrack(t *testing.T) {
-	first := partTrack("", 0, 10, 72, false)
-	second := partTrack("", 1, 10, 60, false)
-	notes, err := FromMIDI(bytes.NewReader(encodeSMF(t, 480, first, second)), MIDIOptions{Track: -1, Channel: -1})
-	if err != nil || notes[0].MIDI != 72 {
-		t.Errorf("FromMIDI = %s, %v; want track 0 (72 first) at equal note counts", short(notes[:min(3, len(notes))]), err)
-	}
-}
-
-func TestFromMIDIPartWithTwoVoicesHalfTheTimeIsNotASingleLine(t *testing.T) {
-	var twoVoices smf.Track
-	twoVoices.Add(0, midi.NoteOn(1, 60, 100))
-	for i := range 60 {
-		twoVoices.Add(0, midi.NoteOn(1, uint8(64+i%5), 100))
-		twoVoices.Add(100, midi.NoteOff(1, uint8(64+i%5)))
-		if i == 29 {
-			twoVoices.Add(0, midi.NoteOff(1, 60))
-		}
-	}
-	twoVoices.Close(0)
-	tune := partTrack("", 0, 40, 72, false)
-	notes, err := FromMIDI(bytes.NewReader(encodeSMF(t, 480, twoVoices, tune)), MIDIOptions{Track: -1, Channel: -1})
-	if err != nil || len(notes) == 0 || notes[0].MIDI != 72 {
-		t.Errorf("FromMIDI = %s, %v; want the tune (72 first): 61 notes with one voice for half the time are not a single line", short(notes[:min(3, len(notes))]), err)
-	}
-}
-
-func TestFromMIDISameKeyStartingLaterOnAnotherChannelStrikesAgain(t *testing.T) {
-	var tr smf.Track
-	tr.Add(0, midi.NoteOn(0, 72, 100))
-	tr.Add(480, midi.NoteOn(1, 72, 100))
-	tr.Add(480, midi.NoteOff(0, 72))
-	tr.Add(480, midi.NoteOff(1, 72))
-	tr.Close(0)
-	notes, err := FromMIDI(bytes.NewReader(encodeSMF(t, 480, tr)), MIDIOptions{Track: 0, Channel: -1})
-	if got := short(notes); err != nil || got != "72:500 72:1000" {
-		t.Errorf("FromMIDI = %s, %v; want 72:500 72:1000", got, err)
-	}
-}
-
-func TestFromMIDILowerNoteStartingLaterDoesNotSound(t *testing.T) {
-	var tr smf.Track
-	tr.Add(0, midi.NoteOn(0, 79, 100))
-	tr.Add(480, midi.NoteOn(1, 72, 100))
-	tr.Add(480, midi.NoteOff(1, 72))
-	tr.Add(480, midi.NoteOff(0, 79))
-	tr.Close(0)
-	notes, err := FromMIDI(bytes.NewReader(encodeSMF(t, 480, tr)), MIDIOptions{Track: 0, Channel: -1})
-	if got := short(notes); err != nil || got != "79:1500" {
-		t.Errorf("FromMIDI = %s, %v; want 79:1500", got, err)
 	}
 }
 
@@ -434,45 +307,35 @@ func TestSkylineMatchesScan(t *testing.T) {
 	}
 }
 
-func TestFromMIDIManyHeldNotesTakeUnder300ms(t *testing.T) {
-	var tracks []smf.Track
-	for i := range 160 {
-		var tr smf.Track
-		tr.Add(uint32(i*128), midi.NoteOn(0, 0, 100))
-		for k := 1; k < 128; k++ {
-			tr.Add(1, midi.NoteOn(0, uint8(k), 100))
-		}
-		tr.Close(uint32(100000 - i*128 - 127))
-		tracks = append(tracks, tr)
-	}
-	b := encodeSMF(t, 480, tracks...)
-	start := time.Now()
-	notes, err := FromMIDI(bytes.NewReader(b), MIDIOptions{Track: -1, Channel: 0})
-	if took := time.Since(start); err != nil || took > 300*time.Millisecond {
-		t.Errorf("20480 held notes in a %d KB file: %d notes, %v, in %v; want under 300 ms: the skyline must not scan all held notes at each event", len(b)>>10, len(notes), err, took)
-	}
-}
-
-func TestFromMIDIManyHeldNotesOfOneKeyTakeUnder2s(t *testing.T) {
+func TestFromMIDIManyHeldNotesAreFast(t *testing.T) {
+	// Step 1: Build a file with all keys and a file with one key.
 	const holders, ticks = 8000, 100000
-	var tracks []smf.Track
-	for range holders {
-		var tr smf.Track
-		tr.Add(0, midi.NoteOn(0, 127, 100))
-		tr.Close(ticks)
-		tracks = append(tracks, tr)
+	const longEnd = "\xff\x2f\x00"
+	var allKeys []string
+	for delay := uint32(0); delay < 160*128; delay += 128 {
+		trk := noteOn(delay, 0, 0)
+		for key := uint8(1); key < 128; key++ {
+			trk += event(1, string([]byte{key, 100}))
+		}
+		allKeys = append(allKeys, trk+event(ticks-delay-127, longEnd))
 	}
-	var tune smf.Track
-	for range ticks / 2 {
-		tune.Add(1, midi.NoteOn(0, 60, 100))
-		tune.Add(1, midi.NoteOff(0, 60))
-	}
-	tune.Close(0)
-	b := encodeSMF(t, 480, append(tracks, tune)...)
-	start := time.Now()
-	notes, err := FromMIDI(bytes.NewReader(b), MIDIOptions{Track: -1, Channel: 0})
-	if took := time.Since(start); err != nil || took > 2*time.Second {
-		t.Errorf("%d notes held at key 127 over %d ticks in a %d KB file: %d notes, %v, in %v; want under 2 s: the top note must not scan all held notes of its key at each tick", holders, ticks, len(b)>>10, len(notes), err, took)
+	oneKey := slices.Repeat([]string{noteOn(0, 0, 127) + event(ticks, longEnd)}, holders)
+	tune := strings.Repeat(noteOn(1, 0, 60)+noteOff(1, 0, 60), ticks/2) + endOfTrack
+	// Step 2: Check the time of each file.
+	for _, tc := range []struct {
+		name   string
+		tracks []string
+		limit  time.Duration
+	}{
+		{"20480 held notes: the skyline must not scan all held notes at each event", allKeys, 300 * time.Millisecond},
+		{"8000 notes held at key 127 over 100000 ticks: the top note must not scan all held notes of its key at each tick", append(oneKey, tune), 2 * time.Second},
+	} {
+		file := smfFile(480, tc.tracks...)
+		start := time.Now()
+		notes, err := FromMIDI(bytes.NewReader(file), MIDIOptions{Track: -1, Channel: 0})
+		if took := time.Since(start); err != nil || took > tc.limit {
+			t.Errorf("%s: a %d KB file gives %d notes, %v, in %v; want under %v", tc.name, len(file)>>10, len(notes), err, took, tc.limit)
+		}
 	}
 }
 
@@ -567,44 +430,30 @@ func TestHeldKeysTopMatchesDelete(t *testing.T) {
 }
 
 func FuzzFromMIDI(f *testing.F) {
-	s := testSMF(&testing.T{})
+	// Step 1: Add the test file, a cut copy and files with odd events.
+	const c4OffRunning, c5OffRunning, g5OnRunning = "\x3c\x00", "\x48\x00", "\x4f\x64"
+	c5, d5 := noteOn(0, 0, 72)+noteOff(10, 0, 72), noteOn(0, 0, 74)+noteOff(10, 0, 74)
+	s := testSMF()
 	f.Add(s)
 	f.Add(s[:len(s)/2])
-	f.Add([]byte("MThd\x00\x00\x00\x06\x00\x00\x00\x01\x00\x60MTrk\x00\x00\x00\x04\x00\xff\x2f\x00"))
-	oneTrack := func(division, trk string) []byte {
-		return append(binary.BigEndian.AppendUint32([]byte("MThd\x00\x00\x00\x06\x00\x00\x00\x01"+division+"MTrk"), uint32(len(trk))), trk...)
-	}
-	const ppq960, c4On, c4Off, d4On, d4Off, end = "\x03\xc0", "\x00\x90\x48\x64", "\x0a\x80\x48\x00", "\x00\x90\x4a\x64", "\x0a\x80\x4a\x00", "\x00\xff\x2f\x00"
-	f.Add(oneTrack("\x00\x60", "\x00\x90\x3c\x64\x60\x3c\x00\x00\xff\x01\xff\xff\xff\x7f"))
-	f.Add(oneTrack(ppq960, "\x00\x90\x48\x64\x01\x4f\x64\x01\x80\x4f\x00\x87\x3e\x48\x00"+end))
-	f.Add(oneTrack(ppq960, c4On+c4Off+strings.Repeat("\xff\xff\xff\x7f\xff\x01\x01x", 17)+d4On+d4Off+end))
-	f.Add(oneTrack(ppq960, c4On+"\x0a\xff\x51\x00"+c4Off+d4On+d4Off+end))
+	f.Add(smfFile(96, endOfTrack))
+	f.Add(smfFile(96, noteOn(0, 0, 60)+event(96, c4OffRunning)+"\x00\xff\x01\xff\xff\xff\x7f"))
+	f.Add(smfFile(960, noteOn(0, 0, 72)+event(1, g5OnRunning)+noteOff(1, 0, 79)+event(958, c5OffRunning)+endOfTrack))
+	f.Add(smfFile(960, c5+strings.Repeat("\xff\xff\xff\x7f\xff\x01\x01x", 17)+d5+endOfTrack))
+	f.Add(smfFile(960, noteOn(0, 0, 72)+event(10, "\xff\x51\x00")+noteOff(10, 0, 72)+d5+endOfTrack))
 	f.Add([]byte("MThd\x00\x00\x00\x06\x00\x0000\xe00"))
 	f.Fuzz(func(t *testing.T, b []byte) {
-		// Step 1: Add a channel with any track and a track with any channel.
-		opts := []MIDIOptions{{Track: -1, Channel: -1}}
+		// Step 2: Add a channel with any track and a track with any channel.
+		opts := []MIDIOptions{anyPart}
 		s, err := readSMF(b)
 		if err == nil && len(s.spans) > 0 {
 			sp := s.spans[len(b)%len(s.spans)]
 			opts = append(opts, MIDIOptions{Track: -1, Channel: sp.ch}, MIDIOptions{Track: sp.track, Channel: -1})
 		}
+		// Step 3: Check the melody and the top notes of each selection.
 		for _, o := range opts {
-			// Step 2: Check the allocations and the melody.
-			var m0, m1 runtime.MemStats
-			runtime.ReadMemStats(&m0)
-			notes, err := FromMIDI(bytes.NewReader(b), o)
-			runtime.ReadMemStats(&m1)
-			if alloc, budget := m1.TotalAlloc-m0.TotalAlloc, uint64(1<<20+256*len(b)); alloc > budget {
-				t.Fatalf("%+v: a file of %d bytes allocated %d KB, more than %d KB", o, len(b), alloc>>10, budget>>10)
-			}
+			fromMIDI(t, b, o)
 			if err == nil {
-				if len(notes) == 0 {
-					t.Fatalf("%+v: no notes and no error", o)
-				}
-				checkMelody(t, notes)
-			}
-			// Step 3: Compare the top note with the reference on the selection.
-			if s != nil {
 				checkTopMatchesDelete(t, slices.DeleteFunc(slices.Clone(s.spans), func(sp span) bool {
 					return o.Track >= 0 && sp.track != o.Track || o.Channel >= 0 && sp.ch != o.Channel || sp.offTick <= sp.onTick
 				}))
