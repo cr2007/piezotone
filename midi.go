@@ -172,12 +172,6 @@ func (h *heldKeys) top(sel []span, t int64) int {
 // leadWords are the parts of a track name that mark a lead part.
 var leadWords = []string{"vocal", "voice", "melody", "lead", "sing", "vox"}
 
-// A part is the notes of one track and channel of a MIDI file.
-type part struct {
-	track, ch int
-	notes     []span
-}
-
 // pick returns the track and channel of the tune by the first rule
 // that a part meets: a lead name, a high single line, not drums, any part.
 // The part with the most notes wins; at a tie, the lower track and
@@ -185,39 +179,37 @@ type part struct {
 // gives the rules.
 func pick(spans []span, names map[int]string) (track, ch int) {
 	// Step 1: Group the notes by track and channel, in that order.
+	comparePart := func(a, b span) int { return cmp.Or(cmp.Compare(a.track, b.track), cmp.Compare(a.ch, b.ch)) }
 	byPart := slices.Clone(spans)
-	slices.SortFunc(byPart, func(a, b span) int { return cmp.Or(cmp.Compare(a.track, b.track), cmp.Compare(a.ch, b.ch)) })
-	var parts []part
-	for rest := byPart; len(rest) > 0; {
-		first := rest[0]
-		end := slices.IndexFunc(rest, func(sp span) bool { return sp.track != first.track || sp.ch != first.ch })
-		if end < 0 {
-			end = len(rest)
+	slices.SortFunc(byPart, comparePart)
+	var parts [][]span
+	for start, i := 0, 1; i <= len(byPart); i++ {
+		if i == len(byPart) || comparePart(byPart[start], byPart[i]) != 0 {
+			parts = append(parts, byPart[start:i])
+			start = i
 		}
-		parts = append(parts, part{first.track, first.ch, rest[:end]})
-		rest = rest[end:]
 	}
 	// Step 2: Define the rules, from strongest to weakest.
-	notDrums := func(p part) bool { return p.ch != drumChannel }
-	namedLead := func(p part) bool {
-		name := strings.ToLower(names[p.track])
+	notDrums := func(p []span) bool { return p[0].ch != drumChannel }
+	namedLead := func(p []span) bool {
+		name := strings.ToLower(names[p[0].track])
 		hasLeadWord := slices.ContainsFunc(leadWords, func(w string) bool { return strings.Contains(name, w) })
-		return notDrums(p) && len(p.notes) >= 20 && hasLeadWord
+		return notDrums(p) && len(p) >= 20 && hasLeadWord
 	}
-	highSingleLine := func(p part) bool {
-		return notDrums(p) && len(p.notes) >= 20 && monophony(p.notes) >= 0.9 && meanKey(p.notes) >= 60
+	highSingleLine := func(p []span) bool {
+		return notDrums(p) && len(p) >= 20 && monophony(p) >= 0.9 && meanKey(p) >= 60
 	}
-	anyPart := func(part) bool { return true }
+	anyPart := func([]span) bool { return true }
 	// Step 3: Return the largest part that meets the first rule met.
-	for _, rule := range []func(part) bool{namedLead, highSingleLine, notDrums, anyPart} {
-		var best part
+	for _, rule := range []func([]span) bool{namedLead, highSingleLine, notDrums, anyPart} {
+		var best []span
 		for _, p := range parts {
-			if len(p.notes) > len(best.notes) && rule(p) {
+			if len(p) > len(best) && rule(p) {
 				best = p
 			}
 		}
-		if len(best.notes) > 0 {
-			return best.track, best.ch
+		if len(best) > 0 {
+			return best[0].track, best[0].ch
 		}
 	}
 	return -1, -1
