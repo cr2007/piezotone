@@ -178,14 +178,13 @@ func tune() []byte {
 	// Step 3: Write the WAV header and the samples.
 	var b bytes.Buffer
 	le := binary.LittleEndian
-	b.WriteString("RIFF")
-	binary.Write(&b, le, uint32(36+2*len(s)))
-	b.WriteString("WAVEfmt ")
-	for _, v := range []any{uint32(16), uint16(1), uint16(1), uint32(rate), uint32(2 * rate), uint16(2), uint16(16)} {
+	for _, v := range []any{
+		[]byte("RIFF"), uint32(36 + 2*len(s)),
+		[]byte("WAVEfmt "), uint32(16), uint16(1), uint16(1), uint32(rate), uint32(2 * rate), uint16(2), uint16(16),
+		[]byte("data"), uint32(2 * len(s)),
+	} {
 		binary.Write(&b, le, v)
 	}
-	b.WriteString("data")
-	binary.Write(&b, le, uint32(2*len(s)))
 	for _, v := range s {
 		binary.Write(&b, le, int16(math.Round(max(-1, min(1, v))*32767)))
 	}
