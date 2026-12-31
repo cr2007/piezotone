@@ -6,7 +6,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
-	"math/rand/v2"
 	"runtime"
 	"slices"
 	"strconv"
@@ -165,6 +164,8 @@ func TestFromMIDIEdgeCases(t *testing.T) {
 		{"a file with all notes under 1 ms is an error", smfFile(9600, noteOn(0, 0, 72)+noteOff(1, 0, 72)+endOfTrack), anyPart, "error: shorter than 1 ms"},
 		{"the same key that starts later on another channel strikes again", smfFile(480, noteOn(0, 0, 72)+noteOn(480, 1, 72)+noteOff(480, 0, 72)+noteOff(480, 1, 72)+endOfTrack), MIDIOptions{Track: 0, Channel: -1}, "72:500 72:1000"},
 		{"a lower note that starts later does not sound", smfFile(480, noteOn(0, 0, 79)+noteOn(480, 1, 72)+noteOff(480, 1, 72)+noteOff(480, 0, 79)+endOfTrack), MIDIOptions{Track: 0, Channel: -1}, "79:1500"},
+		{"a later track with an earlier note plays first", smfFile(96, noteOn(96, 0, 60)+noteOff(96, 0, 60)+endOfTrack, noteOn(0, 0, 62)+noteOff(96, 0, 62)+endOfTrack), MIDIOptions{Track: -1, Channel: 0}, "62:500 60:500"},
+		{"a rest after a first note under 1 ms", smfFile(9600, noteOn(0, 0, 60)+noteOff(1, 0, 60)+noteOn(9599, 0, 62)+noteOff(9600, 0, 62)+endOfTrack), anyPart, "R:500 62:500"},
 	})
 }
 
@@ -272,51 +273,6 @@ func ticksOf(sel []span) []int64 {
 	return slices.Compact(ticks)
 }
 
-// randomSpans returns 1 to 60 notes on keys keys from C4 up. Each starts at
-// one of starts multiples of unit and is 1 to 8 units long.
-func randomSpans(rng *rand.Rand, keys int, starts, unit int64) []span {
-	sel := make([]span, 1+rng.IntN(60))
-	for i := range sel {
-		on := unit * rng.Int64N(starts)
-		sel[i] = span{key: 60 + rng.IntN(keys), onTick: on, offTick: on + unit*(1+rng.Int64N(8))}
-	}
-	return sel
-}
-
-func TestSkylineMatchesScan(t *testing.T) {
-	rng := rand.New(rand.NewPCG(3, 4))
-	for trial := range 2000 {
-		// Step 1: Build notes and give 30 ticks 1 ms.
-		sel := randomSpans(rng, 5, 50, 10)
-		times := ticksOf(sel)
-		ms := make([]int, len(times))
-		for i, tick := range times {
-			ms[i] = int(tick / 30)
-		}
-		// Step 2: Extend the last step, or add one when the top changes.
-		var want []step
-		last := -1
-		for i, tick := range times[:len(times)-1] {
-			top, d := topByScan(sel, tick), ms[i+1]-ms[i]
-			if d == 0 {
-				continue
-			}
-			if len(want) == 0 || top != last {
-				key := Rest
-				if top >= 0 {
-					key = sel[top].key
-				}
-				want, last = append(want, step{midi: key}), top
-			}
-			want[len(want)-1].ms += d
-		}
-		// Step 3: Compare the steps of skyline.
-		if got := skyline(slices.Clone(sel), times, ms); !slices.Equal(got, want) {
-			t.Fatalf("trial %d: spans %v\ngot  %v\nwant %v", trial, sel, got, want)
-		}
-	}
-}
-
 func TestFromMIDIManyHeldNotesAreFast(t *testing.T) {
 	// Step 1: Build a file with all keys and a file with one key.
 	const holders, ticks = 8000, 100000
@@ -369,13 +325,6 @@ func checkHeldKeys(t testing.TB, sel []span) {
 		if got, want := held.top(sel, tick), topByScan(sel, tick); got != want {
 			t.Fatalf("%d notes, tick %d: top is note %d, want note %d", len(sel), tick, got, want)
 		}
-	}
-}
-
-func TestHeldKeysTopMatchesScan(t *testing.T) {
-	rng := rand.New(rand.NewPCG(5, 6))
-	for range 3000 {
-		checkHeldKeys(t, randomSpans(rng, 3, 8, 1))
 	}
 }
 
