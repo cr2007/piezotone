@@ -35,8 +35,7 @@ func maskSubharmonics(sal, odd grid[float64]) {
 	keep := func(c pitchContour) bool { return oddShare(sal, odd, c) >= maxSubOddShare }
 	for _, c := range slices.DeleteFunc(trackContours(sal), keep) {
 		for k, p := range c.pitch {
-			row := sal.row(c.start + k)
-			clear(row[max(0, int(math.Floor(p))):min(len(row), int(math.Ceil(p))+1)])
+			clear(sal.row(c.start + k)[int(math.Floor(p)) : int(math.Ceil(p))+1])
 		}
 	}
 }
@@ -184,9 +183,9 @@ func nearestPeak(row []float64, flags []uint8, pitch float64, strength uint8) (b
 func oddShare(sal, odd grid[float64], c pitchContour) float64 {
 	var a, b float64
 	for k, p := range c.pitch {
-		col := min(sal.cols-1, max(0, int(math.Round(p))))
-		a += odd.row(c.start + k)[col]
-		b += sal.row(c.start + k)[col]
+		i := (c.start+k)*sal.cols + int(math.Round(p))
+		a += odd.v[i]
+		b += sal.v[i]
 	}
 	return a / b
 }
