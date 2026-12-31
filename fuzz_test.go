@@ -33,7 +33,8 @@ func FuzzFromPCM(f *testing.F) {
 	add(synth([]tone{{69 + 12*math.Log2(4000.0/440), 300}}, 44100, false), 44100, PCMOptions{MaxHz: 200})
 	add(synth([]tone{{Rest, 200}, {69, 20}, {Rest, 200}}, 44100, false), 44100, PCMOptions{})
 	f.Fuzz(func(t *testing.T, b []byte, rate int, minHz, maxHz, voicing, silenceDB float64, minNoteMS int, drums bool) {
-		s := oldPCMSamples(b, waveFormatFloat, 4)
+		s := make([]float32, len(b)/4)
+		pcmSamples(s, b, waveFormatFloat, 4)
 		const maxFramesForAFastRun = 2000
 		if rate >= 100 && len(s)/(rate/100) > maxFramesForAFastRun {
 			return

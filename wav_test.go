@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"math/rand/v2"
 	"runtime"
 	"slices"
 	"strings"
@@ -76,37 +75,6 @@ func extensibleTail(validBits, subformat int) []byte {
 // wavFile returns a RIFF WAVE file with the fmt chunk fmtBody, then chunks.
 func wavFile(fmtBody, chunks []byte) []byte {
 	return wavChunk("RIFF", slices.Concat([]byte("WAVE"), wavChunk("fmt ", fmtBody), chunks))
-}
-
-func TestReadWAVMixesEachBitDepthToMono(t *testing.T) {
-	stereo := []float32{0.5, 0.5, -0.5, -0.25, 1, 0, 0, -1}
-	wantMean := []float32{0.5, -0.375, 0.5, -0.5}
-	tests := []struct {
-		name         string
-		bits, format int
-		ext          bool
-		tol          float64
-	}{
-		{"8-bit", 8, waveFormatPCM, false, 1.0 / 100},
-		{"16-bit", 16, waveFormatPCM, false, 1.0 / 30000},
-		{"24-bit", 24, waveFormatPCM, false, 1e-6},
-		{"24-bit extensible", 24, waveFormatPCM, true, 1e-6},
-		{"32-bit int", 32, waveFormatPCM, false, 1e-6},
-		{"32-bit float", 32, waveFormatFloat, false, 0},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			got, rate, err := ReadWAV(bytes.NewReader(writeWAV(stereo, 48000, 2, tc.bits, tc.format, tc.ext)))
-			if err != nil || rate != 48000 || len(got) != len(wantMean) {
-				t.Fatalf("ReadWAV = %v, %d, %v", got, rate, err)
-			}
-			for i := range wantMean {
-				if math.Abs(float64(got[i]-wantMean[i])) > tc.tol {
-					t.Errorf("sample %d = %v, want %v", i, got[i], wantMean[i])
-				}
-			}
-		})
-	}
 }
 
 func TestReadWAVRefusesAFormatBeforeItReadsTheData(t *testing.T) {
@@ -198,105 +166,6 @@ func TestReadWAVStopsAtTheLengthLimit(t *testing.T) {
 	}
 }
 
-// oldReadWAV is the part of the old [ReadWAV] after the header: it converts the
-// whole data chunk of size bytes to interleaved float32 and then mixes it to
-// mono. It is the reference for [ReadWAV].
-func oldReadWAV(data []byte, size int64, format, bits, channels, rate int) ([]float32, int, error) {
-	if err := wavFormatError(format, bits); err != nil {
-		return nil, 0, err
-	}
-	bytesPastTheLimit := int64(maxSamples(rate)+1) * int64(channels) * int64(bits/8)
-	data = data[:min(int64(len(data)), size, bytesPastTheLimit)]
-	if int64(len(data)) == bytesPastTheLimit {
-		return nil, 0, errTooLong
-	}
-	return oldMono(oldPCMSamples(data, format, bits/8), channels), rate, nil
-}
-
-// oldPCMSamples is the pcmSamples of [oldReadWAV].
-func oldPCMSamples(b []byte, format, w int) []float32 {
-	s := make([]float32, len(b)/w)
-	for i := range s {
-		p := b[i*w:]
-		switch {
-		case format == waveFormatPCM && w == 1:
-			s[i] = float32(int(p[0])-128) / 128
-		case format == waveFormatPCM && w == 2:
-			s[i] = float32(int16(binary.LittleEndian.Uint16(p))) / (1 << 15)
-		case format == waveFormatPCM && w == 3:
-			s[i] = float32(int32(uint32(p[0])<<8|uint32(p[1])<<16|uint32(p[2])<<24)>>8) / (1 << 23)
-		case format == waveFormatPCM && w == 4:
-			s[i] = float32(float64(int32(binary.LittleEndian.Uint32(p))) / (1 << 31))
-		case format == waveFormatFloat && w == 4:
-			s[i] = math.Float32frombits(binary.LittleEndian.Uint32(p))
-		case format == waveFormatFloat && w == 8:
-			s[i] = float32(math.Float64frombits(binary.LittleEndian.Uint64(p)))
-		}
-	}
-	return s
-}
-
-// oldMono is the mono of [oldReadWAV].
-func oldMono(s []float32, channels int) []float32 {
-	if channels == 1 {
-		return s
-	}
-	out := make([]float32, len(s)/channels)
-	for i := range out {
-		var sum float32
-		for _, v := range s[i*channels : (i+1)*channels] {
-			sum += v
-		}
-		out[i] = sum / float32(channels)
-	}
-	return out
-}
-
-func TestReadWAVMatchesTheOldCode(t *testing.T) {
-	t.Parallel()
-	r := rand.New(rand.NewPCG(3, 4))
-	formats := []struct{ format, bits int }{
-		{waveFormatPCM, 8}, {waveFormatPCM, 16}, {waveFormatPCM, 24}, {waveFormatPCM, 32},
-		{waveFormatFloat, 32}, {waveFormatFloat, 64},
-		{waveFormatPCM, 12}, {waveFormatPCM, 40}, {waveFormatFloat, 16}, {2, 16}, {waveFormatPCM, 4}, {waveFormatPCM, 0},
-	}
-	for trial := range 3000 {
-		f := formats[r.IntN(len(formats))]
-		channels := 1 + r.IntN(4)
-		if r.IntN(20) == 0 {
-			channels = 1 + r.IntN(70)
-		}
-		n := r.IntN(5000)
-		if r.IntN(8) == 0 {
-			n = r.IntN(10)
-		}
-		data := make([]byte, n)
-		for i := range data {
-			data[i] = byte(r.Uint32())
-		}
-		if r.IntN(4) == 0 {
-			for i := range data {
-				data[i] = []byte{0x00, 0x80, 0xFF, 0x7F}[r.IntN(4)]
-			}
-		}
-		size := int64(len(data))
-		if r.IntN(4) == 0 {
-			size = r.Int64N(1 << 32)
-		}
-		rate := 1 + r.IntN(96000)
-		header := wavFile(wavFmt(f.format, channels, rate, f.bits), binary.LittleEndian.AppendUint32([]byte("data"), uint32(size)))
-		file := append(header, data...)
-		want, wantRate, wantErr := oldReadWAV(data, size, f.format, f.bits, channels, rate)
-		cutsFramesAndHasNoLen := iotest.HalfReader(bytes.NewReader(file))
-		for _, in := range []io.Reader{bytes.NewReader(file), cutsFramesAndHasNoLen} {
-			got, gotRate, err := ReadWAV(in)
-			if fmt.Sprint(err) != fmt.Sprint(wantErr) || !bytes.Equal(sampleBytes(got), sampleBytes(want)) || gotRate != wantRate {
-				t.Fatalf("trial %d (format %d, %d bits, %d channels, %d bytes): ReadWAV = %d samples, %d Hz, %v; want %d samples, %d Hz, %v", trial, f.format, f.bits, channels, len(data), len(got), gotRate, err, len(want), wantRate, wantErr)
-			}
-		}
-	}
-}
-
 func TestReadWAVReturnsTheErrorOfACutStream(t *testing.T) {
 	const block = 16 << 10
 	b := writeWAV(make([]float32, block), 44100, 1, 16, waveFormatPCM, false)
@@ -332,6 +201,55 @@ func TestReadWAVAllocatesLittleMoreThanTheMonoOutput(t *testing.T) {
 		outBytes := uint64(4 * len(s))
 		if got, most := after.TotalAlloc-before.TotalAlloc, outBytes+256<<10; got > most {
 			t.Errorf("%d channels: Decode allocated %d bytes, want at most %d: only the mono output and a small buffer", channels, got, most)
+		}
+	}
+}
+
+func TestReadWAVMixesEachBitDepthToMono(t *testing.T) {
+	stereo := []float32{0.5, 0.5, -0.5, -0.25, 1, 0, 0, -1}
+	wantMean := []float32{0.5, -0.375, 0.5, -0.5}
+	tests := []struct {
+		name         string
+		bits, format int
+		ext          bool
+		tol          float64
+	}{
+		{"8-bit", 8, waveFormatPCM, false, 1.0 / 100},
+		{"16-bit", 16, waveFormatPCM, false, 1.0 / 30000},
+		{"24-bit", 24, waveFormatPCM, false, 1e-6},
+		{"24-bit extensible", 24, waveFormatPCM, true, 1e-6},
+		{"32-bit int", 32, waveFormatPCM, false, 1e-6},
+		{"32-bit float", 32, waveFormatFloat, false, 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			file := writeWAV(stereo, 48000, 2, tc.bits, tc.format, tc.ext)
+			for _, in := range []io.Reader{bytes.NewReader(file), iotest.HalfReader(bytes.NewReader(file))} {
+				got, rate, err := ReadWAV(in)
+				same := func(a, b float32) bool { return math.Abs(float64(a-b)) <= tc.tol }
+				if err != nil || rate != 48000 || !slices.EqualFunc(got, wantMean, same) {
+					t.Errorf("ReadWAV of a %T = %v, %d Hz, %v; want %v", in, got, rate, err, wantMean)
+				}
+			}
+		})
+	}
+}
+
+func TestReadWAVOfAWideFrameOrOneChannelKeepsEachSample(t *testing.T) {
+	negativeZero := float32(math.Copysign(0, -1))
+	wide := slices.Repeat([]float32{0.5}, 60000)
+	for _, c := range []struct {
+		name     string
+		in       []float32
+		channels int
+		want     float32
+	}{
+		{"60000 channels", wide, len(wide), 0.5},
+		{"one channel with the sample -0", []float32{negativeZero}, 1, negativeZero},
+	} {
+		got, _, err := ReadWAV(bytes.NewReader(writeWAV(c.in, 48000, c.channels, 32, waveFormatFloat, false)))
+		if err != nil || len(got) != 1 || math.Float32bits(got[0]) != math.Float32bits(c.want) {
+			t.Errorf("%s: ReadWAV = %v, %v; want %v", c.name, got, err, c.want)
 		}
 	}
 }

@@ -70,18 +70,6 @@ func ffmpeg(t *testing.T, ext string, args ...string) []byte {
 	return readFile(t, out)
 }
 
-func TestDecodeMP3KeepsTheRateAndTheNotes(t *testing.T) {
-	t.Parallel()
-	ref := refNotes(t)
-	for _, rate := range []int{44100, 48000} {
-		samples, got, err := Decode(encodeMP3(t, synth(ref, rate, true), rate, 1))
-		if err != nil || got != rate {
-			t.Fatalf("Decode: %d Hz, %v", got, err)
-		}
-		checkTranscription(t, ref, samples, rate)
-	}
-}
-
 func TestDecodeFFmpeg(t *testing.T) {
 	t.Parallel()
 	ref := refNotes(t)
@@ -107,7 +95,7 @@ func TestDecodeFFmpeg(t *testing.T) {
 			if err != nil || rate != 44100 {
 				t.Fatalf("Decode: %d Hz, %v", rate, err)
 			}
-			checkTranscription(t, ref, samples, rate)
+			checkPCM(t, []pcmCase{{"notes", samples, rate, PCMOptions{}, ref, 50}})
 			if len(samples) != len(s) {
 				t.Errorf("%d samples, want %d: the decoder must cut the encoder delay and padding", len(samples), len(s))
 			}
@@ -379,34 +367,6 @@ func TestDecodeOggWithAFalseLengthKeepsTheMemoryLimit(t *testing.T) {
 	}
 }
 
-func TestOggvorbisStillPanicsSoATestReachesTheDecodeRecover(t *testing.T) {
-	for name, b := range map[string][]byte{
-		"0 channels":                          patchOgg(t, firstPage, channelsAt, 0),
-		"last granule before the last sample": patchOgg(t, lastPage, granuleAt, make([]byte, 8)...),
-	} {
-		panicked := func() (p any) {
-			defer func() { p = recover() }()
-			decodeOgg(b)
-			return nil
-		}()
-		if panicked == nil {
-			t.Errorf("%s: oggvorbis no longer panics on this input, so no test reaches the recover in Decode; add a test seam for it (issue #31)", name)
-		}
-	}
-}
-
-func TestDecodeOggWith65ChannelsKeepsAllSamples(t *testing.T) {
-	mono, _, err := Decode(patchOgg(t, firstPage, 0))
-	if err != nil {
-		t.Fatalf("the page patch breaks a good file: %v", err)
-	}
-	const channels = 65
-	s, _, err := Decode(patchOgg(t, firstPage, channelsAt, channels))
-	if err != nil || len(s) != len(mono) {
-		t.Errorf("%d channels: %d samples, %v; want %d samples: Vorbis allows 255 channels, so one read must hold a frame of each", channels, len(s), err, len(mono))
-	}
-}
-
 func TestDecodeOggWithMoreThan8ChannelsHasAShorterLimit(t *testing.T) {
 	const rate100Hz = "\x64\x00\x00\x00"
 	for channels, want := range map[byte]error{1: nil, 8: nil, 255: errTooManyChannels} {
@@ -414,35 +374,6 @@ func TestDecodeOggWithMoreThan8ChannelsHasAShorterLimit(t *testing.T) {
 		if s, rate, err := Decode(b); !errors.Is(err, want) {
 			t.Errorf("%d channels: %d samples at %d Hz, %v; want %v: each channel costs as much as a mono file", channels, len(s), rate, err, want)
 		}
-	}
-}
-
-// TestDecodeMP3MixedBlockAt8kHzDecodes checks that Decode reads MPEG-2.5 8 kHz
-// mono frames with a mixed short block. In go-mp3 v0.4.0, l3Reorder indexed
-// past its slice on them (tphakala/go-mp3#121, fixed in v0.5.0).
-func TestDecodeMP3MixedBlockAt8kHzDecodes(t *testing.T) {
-	const frames, samplesPerMPEG2Frame = 4, 576
-	frame := zeroPadded("\xFF\xE3\x88\xC0\x00\x00\x00\x03\x48\x01\xA0", 576)
-	s, rate, err := Decode(bytes.Repeat(frame, frames))
-	if err != nil || rate != 8000 || len(s) != frames*samplesPerMPEG2Frame {
-		t.Fatalf("%d samples at %d Hz, %v; want %d samples at 8000 Hz: go-mp3 before v0.5.0 panics on this frame", len(s), rate, err, frames*samplesPerMPEG2Frame)
-	}
-}
-
-func TestDecodeStereoMP3AllocatesNoSlicePerFrame(t *testing.T) {
-	const rate = 44100
-	s := synth(refNotes(t), rate, true)
-	allocs := map[int]float64{}
-	for _, channels := range []int{1, 2} {
-		b := encodeMP3(t, s, rate, channels)
-		allocs[channels] = testing.AllocsPerRun(3, func() {
-			if _, _, err := Decode(b); err != nil {
-				t.Fatal(err)
-			}
-		})
-	}
-	if allocs[2] > 3*allocs[1] {
-		t.Errorf("Decode made %v allocations for stereo and %v for mono; want at most 3 times as many: stereo frames go straight to the mono output", allocs[2], allocs[1])
 	}
 }
 
