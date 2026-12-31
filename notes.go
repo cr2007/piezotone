@@ -114,30 +114,23 @@ func snapStarts(steps []step, onsets, attacks []bool, minF int) []step {
 		if k == 0 || steps[k].midi == Rest {
 			continue
 		}
-		// Step 1: Find the nearest peak up to snapBackMS before the start.
-		peaks := attacks
-		if steps[k-1].midi == steps[k].midi {
+		// Step 1: Find the way back to the nearest peak in reach.
+		before, peaks, back := &steps[k-1], attacks, 0
+		if before.midi == steps[k].midi {
 			peaks = onsets
 		}
-		best := -1
-		for d := -snapBackMS / hopMS; d <= 0; d++ {
-			i := start + d
-			isPeak := i >= 0 && i < len(peaks) && peaks[i]
-			if isPeak {
-				best = i
+		for i := max(0, start-snapBackMS/hopMS); i <= start; i++ {
+			if peaks[i] {
+				back = (start - i) * hopMS
 			}
 		}
-		if best < 0 || best == start {
-			continue
-		}
 		// Step 2: Move the start when the step before stays long enough.
-		shift := best - start
-		prev := steps[k-1].ms/hopMS + shift
-		prevKeepsMinNote := prev >= minF
-		prevRestKeepsAFrame := steps[k-1].midi == Rest && prev >= 1
-		if prevKeepsMinNote || prevRestKeepsAFrame {
-			steps[k-1].ms += shift * hopMS
-			steps[k].ms -= shift * hopMS
+		left := before.ms - back
+		keepsMinNote := left >= minF*hopMS
+		restKeepsAFrame := before.midi == Rest && left >= hopMS
+		if keepsMinNote || restKeepsAFrame {
+			before.ms = left
+			steps[k].ms += back
 		}
 	}
 	return steps
