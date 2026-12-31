@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -196,165 +195,90 @@ func TestCLIExitCodesAndMessages(t *testing.T) {
 	}
 }
 
-// cliModelState is one state of docs/tla/CLI.tla.
-type cliModelState struct {
-	stage, format, err, output string
-	stderr                     []string
-	exit                       int
+// cliState is one state of docs/tla/CLI.tla, with the steps out of it.
+type cliState struct {
+	err, stderr, exit, format, output, stage string
+	steps                                    []cliStep
 }
 
-// cliModelStep is one step of docs/tla/CLI.tla: its action and the state after it.
-type cliModelStep struct {
-	action string
-	to     *cliModelState
+// cliStep is one step of docs/tla/CLI.tla: the name of its outcome and the
+// state after it.
+type cliStep struct {
+	key string
+	to  *cliState
 }
 
-// readCLIModel returns the initial state and the steps out of each state
-// of testdata/CLI.dot, the state graph that TLC dumps for docs/tla/CLI.tla.
-func readCLIModel(t *testing.T) (*cliModelState, map[*cliModelState][]cliModelStep) {
+// readCLIModel returns the initial state of testdata/CLI.dot, the state
+// graph that TLC dumps for docs/tla/CLI.tla.
+func readCLIModel(t *testing.T) (init *cliState) {
 	t.Helper()
 	b, err := os.ReadFile("testdata/CLI.dot")
 	if err != nil {
 		t.Fatal(err)
 	}
-	nodeLine := regexp.MustCompile(`^(-?\d+) \[label="((?:[^"\\]|\\.)*)"`)
-	edgeLine := regexp.MustCompile(`^(-?\d+) -> (-?\d+) \[label="(\w+)"`)
-	states := map[string]*cliModelState{}
-	var init *cliModelState
-	for line := range strings.Lines(string(b)) {
-		if m := nodeLine.FindStringSubmatch(line); m != nil {
-			s, err := parseCLIModelState(m[2])
-			if err != nil {
-				t.Fatalf("state %s: %v", m[1], err)
-			}
-			states[m[1]] = s
-			if s.stage == "parse" {
-				init = s
-			}
+	graph := strings.NewReplacer(`\"`, "", `/\\ `, "", `\n`, " ").Replace(string(b))
+	node := regexp.MustCompile(`(?m)^(-?\d+) \[label="err = (\w+) stderr = <<(.*?)>> exit = (-?\d+) format = (\w+) output = (\w+) stage = (\w+)"`)
+	states := map[string]*cliState{}
+	for _, m := range node.FindAllStringSubmatch(graph, -1) {
+		states[m[1]] = &cliState{err: m[2], stderr: m[3], exit: m[4], format: m[5], output: m[6], stage: m[7]}
+		if m[7] == "parse" {
+			init = states[m[1]]
 		}
 	}
-	steps := map[*cliModelState][]cliModelStep{}
-	for line := range strings.Lines(string(b)) {
-		if m := edgeLine.FindStringSubmatch(line); m != nil && m[1] != m[2] {
-			from, to := states[m[1]], states[m[2]]
-			if from == nil || to == nil {
-				t.Fatalf("step %q names a state that the graph does not list", line)
-			}
-			steps[from] = append(steps[from], cliModelStep{m[3], to})
+	edge := regexp.MustCompile(`(?m)^(-?\d+) -> (-?\d+) \[label="(\w+)"`)
+	for _, m := range edge.FindAllStringSubmatch(graph, -1) {
+		from, to := states[m[1]], states[m[2]]
+		if from == nil || to == nil {
+			t.Fatalf("step %q names a state that the graph does not list", m[0])
+		}
+		if from != to {
+			from.steps = append(from.steps, cliStep{cliStepKey(m[3], from, to), to})
 		}
 	}
-	if init == nil || len(steps) == 0 {
-		t.Fatalf("testdata/CLI.dot has no initial state or no step")
+	if init == nil || len(init.steps) == 0 {
+		t.Fatal("testdata/CLI.dot has no initial state or no step")
 	}
-	return init, steps
+	return init
 }
 
-// parseCLIModelState returns the state in the TLC node label: lines
-// "/\ name = value" in DOT escapes.
-func parseCLIModelState(label string) (*cliModelState, error) {
-	text, err := strconv.Unquote(`"` + label + `"`)
-	if err != nil {
-		return nil, err
-	}
-	s := &cliModelState{}
-	strs := map[string]*string{"stage": &s.stage, "format": &s.format, "err": &s.err, "output": &s.output}
-	for line := range strings.Lines(text) {
-		name, value, ok := strings.Cut(strings.TrimSpace(strings.TrimPrefix(line, `/\ `)), " = ")
-		switch {
-		case !ok:
-			return nil, fmt.Errorf("line %q is not name = value", line)
-		case strs[name] != nil:
-			*strs[name], err = strconv.Unquote(value)
-		case name == "exit":
-			s.exit, err = strconv.Atoi(value)
-		case name == "stderr":
-			for _, kind := range strings.Split(strings.TrimSuffix(strings.TrimPrefix(value, "<<"), ">>"), ", ") {
-				if kind == "" {
-					continue
-				}
-				k, err := strconv.Unquote(kind)
-				if err != nil {
-					return nil, fmt.Errorf("stderr %s: %w", value, err)
-				}
-				s.stderr = append(s.stderr, k)
-			}
-		default:
-			return nil, fmt.Errorf("unknown variable %q", name)
-		}
-		if err != nil {
-			return nil, fmt.Errorf("%s = %s: %w", name, value, err)
-		}
-	}
-	return s, nil
-}
-
-// cliModelPaths returns every path of steps from s to a state with stage
-// "done".
-func cliModelPaths(s *cliModelState, steps map[*cliModelState][]cliModelStep) [][]cliModelStep {
-	if s.stage == "done" {
-		return [][]cliModelStep{nil}
-	}
-	var paths [][]cliModelStep
-	for _, st := range steps[s] {
-		for _, rest := range cliModelPaths(st.to, steps) {
-			paths = append(paths, append([]cliModelStep{st}, rest...))
-		}
-	}
-	return paths
-}
-
-// cliRun is a CLI call that a path of the model drives.
-type cliRun struct {
-	flags                          []string
-	input                          []byte
-	noFile, sameFile, missingInput bool
-	dirInput, tooLarge, writeFails bool
-}
-
-// cliStepKey returns the name of the outcome of the step from s: the
-// action, then the format, the error or "ok", then "+warn" when it prints
-// a warning and "+partial" when it cuts the output.
-func cliStepKey(s *cliModelState, st cliModelStep) string {
-	key := st.action + ":ok"
+// cliStepKey returns the name of the outcome of a step: the action, then
+// the format, the error or "ok", then "+warn" when it prints a warning and
+// "+partial" when it cuts the output.
+func cliStepKey(action string, from, to *cliState) string {
+	key := action + ":ok"
 	switch {
-	case st.to.stage == "cli":
-		key = st.action + ":" + st.to.err
-	case st.action == "Parse":
-		key = st.action + ":" + st.to.format
+	case to.stage == "cli":
+		key = action + ":" + to.err
+	case action == "Parse":
+		key = action + ":" + to.format
 	}
-	if len(st.to.stderr) > len(s.stderr) && st.to.stderr[len(st.to.stderr)-1] == "warn" {
+	if to.stderr != from.stderr && strings.HasSuffix(to.stderr, "warn") {
 		key += "+warn"
 	}
-	if st.action == "Write" && st.to.output == "partial" {
+	if action == "Write" && to.output == "partial" {
 		key += "+partial"
 	}
 	return key
 }
 
-// cliStderrKinds returns the kind of each part of the stderr text of the
-// CLI, as docs/tla/CLI.tla names it: "usage" for the usage text, "flagMsg"
-// for the error of the flag package, "line" for a warning or an error and
-// "hint" for the hint.
-func cliStderrKinds(stderr, usage string) []string {
-	var kinds []string
-	for i, part := range strings.Split(stderr, usage) {
-		if i > 0 {
-			kinds = append(kinds, "usage")
-		}
-		for line := range strings.Lines(part) {
-			kind := "hint"
-			switch {
-			case strings.HasPrefix(line, "flag provided but not defined: "):
-				kind = "flagMsg"
-			case strings.HasPrefix(line, "piezotone: "):
-				kind = "line"
-			case len(kinds) > 0 && kinds[len(kinds)-1] == "hint":
-				continue
-			}
-			kinds = append(kinds, kind)
-		}
+// eachPath calls visit for each path of steps from s to a state with stage
+// "done": with keys and the keys of its steps, and with its end state.
+func (s *cliState) eachPath(keys []string, visit func(keys []string, end *cliState)) {
+	if s.stage == "done" {
+		visit(keys, s)
 	}
-	return kinds
+	for _, st := range s.steps {
+		st.to.eachPath(append(keys, st.key), visit)
+	}
+}
+
+// cliCall is a CLI call that a path of the model drives. unreachable tells
+// why no call can take the path.
+type cliCall struct {
+	flags, files     []string
+	out, unreachable string
+	input            []byte
+	limit            int64
 }
 
 // pcm16WAV returns a mono 16-bit PCM WAV file of n silent samples at rate.
@@ -375,129 +299,92 @@ func pcm16WAV(rate, n int) []byte {
 // the end state of the model: the exit code, the output file and the kinds
 // of the stderr lines. It runs each path with an old -o file.
 func TestCLIFollowsEveryPathOfTheModel(t *testing.T) {
-	read := func(b []byte) func(*cliRun) { return func(r *cliRun) { r.input = b } }
-	a4, a2, tooShort := midiSong(t, 480, 69), midiSong(t, 480, 45), midiSong(t, 1, 69)
-	drivers := map[string]func(*cliRun){
-		"Parse:opendisplay":   func(r *cliRun) { r.flags = append(r.flags, "-format", "opendisplay") },
-		"Parse:rtttl":         func(r *cliRun) { r.flags = append(r.flags, "-format", "rtttl") },
-		"Parse:midi":          func(r *cliRun) { r.flags = append(r.flags, "-format", "midi") },
-		"Parse:other":         func(r *cliRun) { r.flags = append(r.flags, "-format", "wav") },
-		"Parse:help":          func(r *cliRun) { r.flags = append(r.flags, "-h") },
-		"Parse:flag":          func(r *cliRun) { r.flags = append(r.flags, "-nosuch") },
-		"Args:ok":             func(*cliRun) {},
-		"Args:args":           func(r *cliRun) { r.noFile = true },
-		"Args:maxNotes":       func(r *cliRun) { r.flags = append(r.flags, "-max-notes", "-1") },
-		"Format:ok":           func(*cliRun) {},
-		"Format:format":       func(*cliRun) {},
-		"Format:sameFile":     func(r *cliRun) { r.sameFile = true },
-		"Read:ok":             func(*cliRun) {},
-		"Read:read":           func(r *cliRun) { r.missingInput = true },
-		"Read:notRegular":     func(r *cliRun) { r.dirInput = true },
-		"Read:tooLarge":       func(r *cliRun) { r.tooLarge = true },
-		"Convert:ok":          func(*cliRun) {},
-		"Convert:fromMIDI":    read([]byte("MThd\x00\x00\x00\x06\x00")),
-		"Convert:decode":      read([]byte("not audio")),
-		"Convert:noNotes":     read(pcm16WAV(8000, 800)),
-		"Convert:fromPCM":     read(pcm16WAV(50, 10)),
-		"Encode:ok":           read(a4),
-		"Encode:ok+warn":      read(a2),
-		"Encode:noSteps+warn": read(tooShort),
-		"Write:ok":            func(*cliRun) {},
-		"Write:write":         func(r *cliRun) { r.writeFails = true },
-		"Cli:ok":              func(*cliRun) {},
+	init, a4 := readCLIModel(t), midiSong(t, 480, 69)
+	t.Chdir(t.TempDir())
+	noChange := func(*cliCall) {}
+	flags := func(args ...string) func(*cliCall) {
+		return func(c *cliCall) { c.flags = append(c.flags, args...) }
 	}
-	unreachable := map[string]string{
-		"Encode:noSteps":      "Fit drops a pitched note only with a warning, and FromMIDI and FromPCM give a pitched note or an error",
-		"Write:write+partial": "a write fails after some bytes only on a full disk or a like fault, which a test cannot make on each system",
-		"Encode:midiWrite":    "midi.Write fails only past 74.5 h, and FromMIDI and FromPCM give at most 24 h",
+	files := func(names ...string) func(*cliCall) { return func(c *cliCall) { c.files = names } }
+	input := func(b []byte) func(*cliCall) { return func(c *cliCall) { c.input = b } }
+	out := func(name string) func(*cliCall) { return func(c *cliCall) { c.out = name } }
+	unreachable := func(why string) func(*cliCall) { return func(c *cliCall) { c.unreachable = why } }
+	drivers := map[string]func(*cliCall){
+		"Parse:opendisplay":   flags("-format", "opendisplay"),
+		"Parse:rtttl":         flags("-format", "rtttl"),
+		"Parse:midi":          flags("-format", "midi"),
+		"Parse:other":         flags("-format", "wav"),
+		"Parse:help":          flags("-h"),
+		"Parse:flag":          flags("-nosuch"),
+		"Args:ok":             noChange,
+		"Args:args":           files(),
+		"Args:maxNotes":       flags("-max-notes", "-1"),
+		"Format:ok":           noChange,
+		"Format:format":       noChange,
+		"Format:sameFile":     out("song.mid"),
+		"Read:ok":             noChange,
+		"Read:read":           files("missing.mid"),
+		"Read:notRegular":     files("."),
+		"Read:tooLarge":       func(c *cliCall) { c.limit = 1 },
+		"Convert:ok":          noChange,
+		"Convert:fromMIDI":    input([]byte("MThd\x00\x00\x00\x06\x00")),
+		"Convert:decode":      input([]byte("not audio")),
+		"Convert:noNotes":     input(pcm16WAV(8000, 800)),
+		"Convert:fromPCM":     input(pcm16WAV(50, 10)),
+		"Encode:ok":           input(a4),
+		"Encode:ok+warn":      input(midiSong(t, 480, 45)),
+		"Encode:noSteps+warn": input(midiSong(t, 1, 69)),
+		"Encode:noSteps":      unreachable("Fit drops a pitched note only with a warning, and FromMIDI and FromPCM give a pitched note or an error"),
+		"Encode:midiWrite":    unreachable("midi.Write fails only past 74.5 h, and FromMIDI and FromPCM give at most 24 h"),
+		"Write:ok":            noChange,
+		"Write:write":         out("missing/out.txt"),
+		"Write:write+partial": unreachable("a write fails after some bytes only on a full disk or a like fault, which a test cannot make on each system"),
+		"Cli:ok":              noChange,
 	}
 	defaultLimit := maxInputBytes
 	t.Cleanup(func() { maxInputBytes = defaultLimit })
 	var usage bytes.Buffer
-	cli([]string{"-h"}, new(bytes.Buffer), &usage)
-	init, steps := readCLIModel(t)
+	cli([]string{"-h"}, io.Discard, &usage)
+	const line = `piezotone: .*\n`
+	stderrPattern := strings.NewReplacer(", ", "", "usage", regexp.QuoteMeta(usage.String()), "warn", line, "error", line,
+		"flagMsg", `flag provided but not defined: .*\n`, "hint", regexp.QuoteMeta(silentHint)+`\n`)
 	used := map[string]bool{}
-	paths := cliModelPaths(init, steps)
-	for _, path := range paths {
+	init.eachPath(nil, func(keys []string, end *cliState) {
 		// Step 1: Map each step of the path to a part of the call.
-		r := cliRun{input: a4}
-		var keys []string
-		skip := ""
-		for i, st := range path {
-			from := init
-			if i > 0 {
-				from = path[i-1].to
-			}
-			key := cliStepKey(from, st)
-			keys, used[key] = append(keys, key), true
-			if why, ok := unreachable[key]; ok {
-				skip = why
-			} else if drive := drivers[key]; drive != nil {
-				drive(&r)
-			} else {
+		c := cliCall{files: []string{"song.mid"}, out: "out.txt", input: a4, limit: defaultLimit}
+		for _, key := range keys {
+			drive := drivers[key]
+			if drive == nil {
 				t.Fatalf("path %v: no driver for the step %s", keys, key)
 			}
+			drive(&c)
+			used[key] = true
 		}
-		if skip != "" {
-			continue
+		if c.unreachable != "" {
+			return
 		}
 		// Step 2: Make the files and run the CLI.
-		dir := t.TempDir()
-		in, out := filepath.Join(dir, "song.mid"), filepath.Join(dir, "out.txt")
-		for name, b := range map[string][]byte{in: r.input, out: []byte("old\n")} {
-			if err := os.WriteFile(name, b, 0o600); err != nil {
-				t.Fatal(err)
-			}
+		if err := errors.Join(os.WriteFile("song.mid", c.input, 0o600), os.WriteFile("out.txt", []byte("old\n"), 0o600)); err != nil {
+			t.Fatal(err)
 		}
-		args := append([]string{"-o", out}, r.flags...)
-		switch {
-		case r.sameFile:
-			args[1] = in
-		case r.writeFails:
-			args[1] = filepath.Join(dir, "missing", "out.txt")
-		}
-		switch {
-		case r.noFile:
-		case r.missingInput:
-			args = append(args, filepath.Join(dir, "missing.mid"))
-		case r.dirInput:
-			args = append(args, dir)
-		default:
-			args = append(args, in)
-		}
-		maxInputBytes = defaultLimit
-		if r.tooLarge {
-			maxInputBytes = 1
-		}
+		maxInputBytes = c.limit
+		args := slices.Concat([]string{"-o", c.out}, c.flags, c.files)
 		var stdout, stderr bytes.Buffer
 		code := cli(args, &stdout, &stderr)
 		// Step 3: Compare the end state with the model.
-		end := path[len(path)-1].to
-		var wantKinds []string
-		for _, k := range end.stderr {
-			if k == "warn" || k == "error" {
-				k = "line"
-			}
-			wantKinds = append(wantKinds, k)
-		}
-		got, _ := os.ReadFile(out)
+		wantStderr := regexp.MustCompile("^" + stderrPattern.Replace(end.stderr) + "$")
+		got, _ := os.ReadFile("out.txt")
 		wroteOutput := string(got) != "old\n"
-		gotInput, _ := os.ReadFile(in)
-		if code != end.exit || wroteOutput != (end.output == "full") || len(got) == 0 || !bytes.Equal(gotInput, r.input) || stdout.Len() > 0 ||
-			!slices.Equal(cliStderrKinds(stderr.String(), usage.String()), wantKinds) {
-			t.Errorf("path %v, args %q: exit %d, output written %t, stdout %q, stderr %q; the model ends with %+v",
-				keys, args, code, wroteOutput, stdout.String(), stderr.String(), *end)
+		gotInput, _ := os.ReadFile("song.mid")
+		if strconv.Itoa(code) != end.exit || wroteOutput != (end.output == "full") || len(got) == 0 || !bytes.Equal(gotInput, c.input) || stdout.Len() > 0 ||
+			!wantStderr.MatchString(stderr.String()) {
+			t.Errorf("path %v, args %q: exit %d, output written %t, stdout %q, stderr %q; the model ends with exit %s, output %s, stderr %s",
+				keys, args, code, wroteOutput, stdout.String(), stderr.String(), end.exit, end.output, end.stderr)
 		}
-	}
+	})
 	for key := range drivers {
 		if !used[key] {
 			t.Errorf("the driver of %s is for no step of the model", key)
 		}
 	}
-	for key := range unreachable {
-		if !used[key] {
-			t.Errorf("the step %s marked unreachable is not in the model", key)
-		}
-	}
-	t.Logf("%d paths, %d unreachable in Go", len(paths), len(unreachable))
 }
