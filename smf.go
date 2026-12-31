@@ -8,7 +8,6 @@ import (
 	"math"
 	"slices"
 	"sort"
-	"time"
 
 	"github.com/cr2007/piezotone/internal/vlq"
 )
@@ -266,7 +265,7 @@ func (s *song) ticksUS(bpm float64, ticks int64) int64 {
 	if fitsInt64 := ns < 1<<63; !fitsInt64 {
 		ns = math.MinInt64
 	}
-	return time.Duration(int64(ns)).Microseconds()
+	return int64(ns) / 1000
 }
 
 // tempoBPM returns the tempo in BPM of a tempo event with data. As gomidi
