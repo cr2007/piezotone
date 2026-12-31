@@ -21,28 +21,23 @@ import (
 // subformat.
 func writeWAV(samples []float32, rate, channels, bits, format int, extensible bool) []byte {
 	var data []byte
+	fullScale := float64(int64(1)<<(bits-1) - 1)
 	for _, s := range samples {
-		v := float64(s)
-		switch {
-		case format == waveFormatFloat:
-			data = binary.LittleEndian.AppendUint32(data, math.Float32bits(s))
-		case bits == 8:
-			data = append(data, byte(int(math.Round(v*127))+128))
-		case bits == 16:
-			data = binary.LittleEndian.AppendUint16(data, uint16(int16(math.Round(v*32767))))
-		case bits == 24:
-			x := int32(math.Round(v * 8388607))
-			data = append(data, byte(x), byte(x>>8), byte(x>>16))
-		case bits == 32:
-			data = binary.LittleEndian.AppendUint32(data, uint32(int32(math.Round(v*2147483647))))
+		v := uint32(int32(math.Round(float64(s) * fullScale)))
+		if format == waveFormatFloat {
+			v = math.Float32bits(s)
+		} else if bits == 8 {
+			v += 128
 		}
+		lowBytes := binary.LittleEndian.AppendUint32(nil, v)[:bits/8]
+		data = append(data, lowBytes...)
 	}
 	fmtBody := wavFmt(format, channels, rate, bits)
 	if extensible {
 		fmtBody = wavFmt(waveFormatExtensible, channels, rate, bits, extensibleTail(bits, format)...)
 	}
 	oddChunkWithPadByte := wavChunk("JUNK", []byte{1, 2, 3})
-	return riffFile("RIFF", "WAVE", fmtBody, slices.Concat(oddChunkWithPadByte, wavChunk("data", data)))
+	return wavFile(fmtBody, slices.Concat(oddChunkWithPadByte, wavChunk("data", data)))
 }
 
 // wavChunk returns a RIFF chunk of id with body, and a pad byte after an odd
@@ -78,11 +73,9 @@ func extensibleTail(validBits, subformat int) []byte {
 	return append(b, restOfSubformatGUID...)
 }
 
-// riffFile returns a RIFF file of form with the fmt chunk fmtBody, then data.
-func riffFile(magic, form string, fmtBody, data []byte) []byte {
-	fmtChunk := wavChunk("fmt ", fmtBody)
-	size := binary.LittleEndian.AppendUint32(nil, uint32(len(form)+len(fmtChunk)+len(data)))
-	return slices.Concat([]byte(magic), size, []byte(form), fmtChunk, data)
+// wavFile returns a RIFF WAVE file with the fmt chunk fmtBody, then chunks.
+func wavFile(fmtBody, chunks []byte) []byte {
+	return wavChunk("RIFF", slices.Concat([]byte("WAVE"), wavChunk("fmt ", fmtBody), chunks))
 }
 
 func TestReadWAVMixesEachBitDepthToMono(t *testing.T) {
@@ -117,15 +110,14 @@ func TestReadWAVMixesEachBitDepthToMono(t *testing.T) {
 }
 
 func TestReadWAVRefusesAFormatBeforeItReadsTheData(t *testing.T) {
-	const formatTagOffset, bitsOffset, minutes = 20, 34, 16
-	for _, c := range []struct{ format, bits byte }{{waveFormatPCM, 12}, {waveFormatPCM, 64}, {waveFormatFloat, 16}, {2, 16}} {
-		b := writeWAV(nil, 8000, 1, 16, waveFormatPCM, false)
-		b[formatTagOffset], b[bitsOffset] = c.format, c.bits
-		data := &zeroReader{left: minutes * 60 * 8000 * 2}
-		binary.LittleEndian.PutUint32(b[len(b)-4:], minutes*60*8000*2)
-		_, _, err := ReadWAV(io.MultiReader(bytes.NewReader(b), data))
-		if want := fmt.Sprintf("WAV format %d with %d bits is not supported", c.format, c.bits); err == nil || !strings.Contains(err.Error(), want) || data.read > 0 {
-			t.Errorf("%d min of format %d with %d bits: error %v after %d data bytes, want %q before the data", minutes, c.format, c.bits, err, data.read, want)
+	const dataSize = 16 * 60 * 8000 * 2
+	for _, c := range []struct{ format, bits int }{{waveFormatPCM, 12}, {waveFormatPCM, 64}, {waveFormatFloat, 16}, {2, 16}} {
+		header := writeWAV(nil, 8000, 1, c.bits, c.format, false)
+		binary.LittleEndian.PutUint32(header[len(header)-4:], dataSize)
+		data := &io.LimitedReader{R: zeros{}, N: dataSize}
+		_, _, err := ReadWAV(io.MultiReader(bytes.NewReader(header), data))
+		if want := fmt.Sprintf("WAV format %d with %d bits is not supported", c.format, c.bits); !strings.Contains(fmt.Sprint(err), want) || data.N < dataSize {
+			t.Errorf("16 min of format %d with %d bits: error %v after %d data bytes, want %q before the data", c.format, c.bits, err, dataSize-data.N, want)
 		}
 	}
 }
@@ -133,9 +125,16 @@ func TestReadWAVRefusesAFormatBeforeItReadsTheData(t *testing.T) {
 func TestReadWAVAcceptsOnlyValidHeaders(t *testing.T) {
 	pcm16 := wavChunk("data", []byte{0x00, 0x40, 0x00, 0x80})
 	halfAndMinusOne := []float32{0.5, -1}
-	good := riffFile("RIFF", "WAVE", wavFmt(waveFormatPCM, 1, 8000, 16), pcm16)
-	float64Data := wavChunk("data", binary.LittleEndian.AppendUint64(binary.LittleEndian.AppendUint64(nil, math.Float64bits(0.25)), math.Float64bits(-0.5)))
+	mono16 := wavFmt(waveFormatPCM, 1, 8000, 16)
+	good := wavFile(mono16, pcm16)
+	float64Data, _ := binary.Append(nil, binary.LittleEndian, []float64{0.25, -0.5})
 	const waveFormatADPCM, subformatTagEnd = 2, 10
+	withSizes := func(riff, data uint32) []byte {
+		b := slices.Clone(good)
+		binary.LittleEndian.PutUint32(b[4:], riff)
+		binary.LittleEndian.PutUint32(b[40:], data)
+		return b
+	}
 	for _, c := range []struct {
 		name string
 		file []byte
@@ -144,19 +143,22 @@ func TestReadWAVAcceptsOnlyValidHeaders(t *testing.T) {
 		{"16-bit PCM", good, halfAndMinusOne},
 		{"file cut inside the RIFF header", good[:10], nil},
 		{"file cut after the fmt chunk has no data chunk", good[:36], nil},
-		{"RIFX is not RIFF", riffFile("RIFX", "WAVE", wavFmt(waveFormatPCM, 1, 8000, 16), pcm16), nil},
-		{"AVI is not WAVE", riffFile("RIFF", "AVI ", wavFmt(waveFormatPCM, 1, 8000, 16), pcm16), nil},
+		{"RIFX is not RIFF", bytes.Replace(good, []byte("RIFF"), []byte("RIFX"), 1), nil},
+		{"AVI is not WAVE", bytes.Replace(good, []byte("WAVE"), []byte("AVI "), 1), nil},
 		{"data chunk before the fmt chunk", slices.Concat(good[:12], pcm16, good[12:]), nil},
-		{"fmt chunk of 8 bytes", riffFile("RIFF", "WAVE", wavFmt(waveFormatPCM, 1, 8000, 16)[:8], pcm16), nil},
-		{"fmt chunk of 17 bytes has a pad byte", riffFile("RIFF", "WAVE", wavFmt(waveFormatPCM, 1, 8000, 16, 0), pcm16), halfAndMinusOne},
-		{"extensible fmt chunk with no subformat", riffFile("RIFF", "WAVE", wavFmt(waveFormatExtensible, 1, 8000, 16, 0, 0), pcm16), nil},
-		{"extensible fmt chunk that ends after the subformat tag", riffFile("RIFF", "WAVE", wavFmt(waveFormatExtensible, 1, 8000, 16, extensibleTail(16, waveFormatPCM)[:subformatTagEnd]...), pcm16), halfAndMinusOne},
-		{"sample rate 0", riffFile("RIFF", "WAVE", wavFmt(waveFormatPCM, 1, 0, 16), pcm16), nil},
-		{"sample rate 0x80000000 is negative as a 32-bit int", riffFile("RIFF", "WAVE", wavFmt(waveFormatPCM, 1, math.MinInt32, 16), pcm16), nil},
-		{"sample rate 0xFFFFFFFF is -1 as a 32-bit int", riffFile("RIFF", "WAVE", wavFmt(waveFormatPCM, 1, -1, 16), pcm16), nil},
-		{"ADPCM", riffFile("RIFF", "WAVE", wavFmt(waveFormatADPCM, 1, 8000, 16), pcm16), nil},
-		{"12-bit PCM", riffFile("RIFF", "WAVE", wavFmt(waveFormatPCM, 1, 8000, 12), pcm16), nil},
-		{"64-bit float", riffFile("RIFF", "WAVE", wavFmt(waveFormatFloat, 1, 8000, 64), float64Data), []float32{0.25, -0.5}},
+		{"fmt chunk of 8 bytes", wavFile(mono16[:8], pcm16), nil},
+		{"fmt chunk of 17 bytes has a pad byte", wavFile(wavFmt(waveFormatPCM, 1, 8000, 16, 0), pcm16), halfAndMinusOne},
+		{"extensible fmt chunk with no subformat", wavFile(wavFmt(waveFormatExtensible, 1, 8000, 16, 0, 0), pcm16), nil},
+		{"extensible fmt chunk that ends after the subformat tag", wavFile(wavFmt(waveFormatExtensible, 1, 8000, 16, extensibleTail(16, waveFormatPCM)[:subformatTagEnd]...), pcm16), halfAndMinusOne},
+		{"sample rate 0", wavFile(wavFmt(waveFormatPCM, 1, 0, 16), pcm16), nil},
+		{"sample rate 0x80000000 is negative as a 32-bit int", wavFile(wavFmt(waveFormatPCM, 1, math.MinInt32, 16), pcm16), nil},
+		{"sample rate 0xFFFFFFFF is -1 as a 32-bit int", wavFile(wavFmt(waveFormatPCM, 1, -1, 16), pcm16), nil},
+		{"ADPCM", wavFile(wavFmt(waveFormatADPCM, 1, 8000, 16), pcm16), nil},
+		{"12-bit PCM", wavFile(wavFmt(waveFormatPCM, 1, 8000, 12), pcm16), nil},
+		{"64-bit float", wavFile(wavFmt(waveFormatFloat, 1, 8000, 64), wavChunk("data", float64Data)), []float32{0.25, -0.5}},
+		{"a recorder that stopped before it wrote the sizes", withSizes(0, 0), halfAndMinusOne},
+		{"a recorder that wrote only the size of the header", withSizes(36, 0), halfAndMinusOne},
+		{"an empty data chunk before a LIST chunk", wavFile(mono16, slices.Concat(wavChunk("data", nil), wavChunk("LIST", make([]byte, 26)))), []float32{}},
 	} {
 		got, _, err := ReadWAV(bytes.NewReader(c.file))
 		if c.want == nil && err == nil || c.want != nil && (err != nil || !slices.Equal(got, c.want)) {
@@ -165,71 +167,33 @@ func TestReadWAVAcceptsOnlyValidHeaders(t *testing.T) {
 	}
 }
 
-// zeroReader gives left zero bytes and counts the bytes that it gave.
-type zeroReader struct{ left, read int64 }
+// zeros gives zero bytes with no end.
+type zeros struct{}
 
-// Read fills p with zeros up to the bytes that are left.
-func (z *zeroReader) Read(p []byte) (int, error) {
-	if z.left == 0 {
-		return 0, io.EOF
-	}
-	n := int(min(int64(len(p)), z.left))
-	clear(p[:n])
-	z.left -= int64(n)
-	z.read += int64(n)
-	return n, nil
-}
-
-func TestReadWAVWithDataSize0(t *testing.T) {
-	const riffSizeAt, dataSizeAt, headerLen = 4, 40, 44
-	full := riffFile("RIFF", "WAVE", wavFmt(waveFormatPCM, 1, 8000, 16), wavChunk("data", []byte{0x00, 0x40, 0x00, 0x80}))
-	stopped := func(riffSize uint32) []byte {
-		b := slices.Clone(full)
-		binary.LittleEndian.PutUint32(b[riffSizeAt:], riffSize)
-		binary.LittleEndian.PutUint32(b[dataSizeAt:], 0)
-		return b
-	}
-	emptyWithList := riffFile("RIFF", "WAVE", wavFmt(waveFormatPCM, 1, 8000, 16), slices.Concat(wavChunk("data", nil), wavChunk("LIST", make([]byte, 26))))
-	for _, c := range []struct {
-		name string
-		file []byte
-		want []float32
-	}{
-		{"a recorder that stopped before it wrote the sizes", stopped(0), []float32{0.5, -1}},
-		{"a recorder that wrote only the size of the header", stopped(headerLen - 8), []float32{0.5, -1}},
-		{"an empty data chunk before a LIST chunk", emptyWithList, []float32{}},
-	} {
-		if got, _, err := ReadWAV(bytes.NewReader(c.file)); err != nil || !slices.Equal(got, c.want) {
-			t.Errorf("%s: %v, %v; want %v", c.name, got, err, c.want)
-		}
-	}
+// Read fills p with zeros.
+func (zeros) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
 }
 
 func TestReadWAVStopsAtTheLengthLimit(t *testing.T) {
-	const rate, channels, bits, block = 1000, 2, 16, 32 << 10
-	frameBytes := int64(channels * bits / 8)
-	limitFrames := int64(30 * 60 * rate)
-	hdr := riffFile("RIFF", "WAVE", wavFmt(waveFormatPCM, channels, rate, bits), []byte("data\xff\xff\xff\xff"))
+	const rate, frameBytes, limitFrames, block = 1000, 4, 30 * 60 * 1000, 32 << 10
+	header := wavFile(wavFmt(waveFormatPCM, 2, rate, 16), []byte("data\xff\xff\xff\xff"))
 	for _, c := range []struct {
-		name   string
-		frames int64
+		name         string
+		frames, want int
+		err          error
 	}{
-		{"exactly 30 min", limitFrames},
-		{"31 min", 31 * 60 * rate},
+		{"exactly 30 min", limitFrames, limitFrames, nil},
+		{"31 min", 31 * 60 * rate, 0, errTooLong},
 	} {
-		z := &zeroReader{left: c.frames * frameBytes}
-		s, _, err := ReadWAV(io.MultiReader(bytes.NewReader(hdr), z))
-		if c.frames <= limitFrames {
-			if err != nil || int64(len(s)) != c.frames {
-				t.Errorf("%s: %d samples, %v; want %d samples", c.name, len(s), err, c.frames)
-			}
-			continue
+		data := &io.LimitedReader{R: zeros{}, N: int64(c.frames * frameBytes)}
+		s, _, err := ReadWAV(io.MultiReader(bytes.NewReader(header), data))
+		if !errors.Is(err, c.err) || len(s) != c.want {
+			t.Errorf("%s: %d samples, %v; want %d samples, %v", c.name, len(s), err, c.want, c.err)
 		}
-		if !errors.Is(err, errTooLong) {
-			t.Errorf("%s: %v, want errTooLong", c.name, err)
-		}
-		if most := (limitFrames+1)*frameBytes + block; z.read > most {
-			t.Errorf("%s: read %d data bytes, want at most %d: a 2 h WAV must not fill the memory before the limit", c.name, z.read, most)
+		if read, most := c.frames*frameBytes-int(data.N), (limitFrames+1)*frameBytes+block; read > most {
+			t.Errorf("%s: read %d data bytes, want at most %d: a 2 h WAV must not fill the memory before the limit", c.name, read, most)
 		}
 	}
 }
@@ -370,7 +334,7 @@ func TestReadWAVMatchesTheOldCode(t *testing.T) {
 		if r.IntN(4) == 0 {
 			size = uint32(r.Int64N(1 << 32))
 		}
-		file := riffFile("RIFF", "WAVE", wavFmt(f.format, channels, 1+r.IntN(96000), f.bits), binary.LittleEndian.AppendUint32([]byte("data"), size))
+		file := wavFile(wavFmt(f.format, channels, 1+r.IntN(96000), f.bits), binary.LittleEndian.AppendUint32([]byte("data"), size))
 		file = append(file, data...)
 		want, wantRate, wantErr := oldReadWAV(bytes.NewReader(file))
 		for _, in := range []io.Reader{bytes.NewReader(file), onlyReader{bytes.NewReader(file)}} {
