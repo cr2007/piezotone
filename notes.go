@@ -142,56 +142,41 @@ func snapStarts(steps []step, onsets, attacks []bool, minF int) []step {
 // is the short log spectrum of audio at rate.
 func splitRepeats(steps []step, L grid[float32], rate, minF int) []step {
 	// Step 1: Define a pitch band in bins and its rise in 20 ms.
-	ss := 2 * L.cols
-	band := func(hz float64) [2]int {
-		return [2]int{int(hz * math.Pow(2, -0.5/12) * float64(ss) / float64(rate)), int(math.Ceil(hz * math.Pow(2, 0.5/12) * float64(ss) / float64(rate)))}
+	low, high, ss := math.Pow(2, -0.5/12), math.Pow(2, 0.5/12), float64(2*L.cols)
+	band := func(hz float64) (from, to int) {
+		return int(hz * low * ss / float64(rate)), int(math.Ceil(hz*high*ss/float64(rate))) + 1
 	}
-	rise := func(b [2]int, i int) float64 {
-		x, y := 0.0, 0.0
-		for j := b[0]; j <= b[1]; j++ {
-			x, y = max(x, float64(L.v[i*L.cols+j])), max(y, float64(L.v[(i-2)*L.cols+j]))
+	rise := func(i, from, to int) float64 {
+		return max(0, float64(slices.Max(L.row(i)[from:to]))-float64(slices.Max(L.row(i - 2)[from:to])))
+	}
+	// Step 2: Define the rise at the partials, less the rise between them.
+	partialRise := func(i int, hz float64) float64 {
+		const repeatPartials = 6
+		sum := 0.0
+		for h := 1.0; h <= repeatPartials; h++ {
+			midFrom, midTo := band(hz * (h + 0.5))
+			if midTo > L.cols {
+				break
+			}
+			from, to := band(hz * h)
+			sum += max(0, rise(i, from, to)-rise(i, midFrom, midTo))
 		}
-		return max(0, x-y)
+		return sum
 	}
+	// Step 3: Split each long note at each top of the partial rise.
 	var out []step
 	f := 0
 	for _, s := range steps {
-		// Step 2: Keep a rest and a short note as they are.
-		k := s.ms / hopMS
-		if s.midi == Rest || k < 2*minF {
-			out = append(out, s)
-			f += k
-			continue
-		}
-		// Step 3: Find the bands at the partials and between them.
-		const repeatPartials = 6
-		var parts, mids [repeatPartials][2]int
-		n := 0
-		for h := 1; h <= repeatPartials; h++ {
-			p, m := band(MIDIHz(s.midi)*float64(h)), band(MIDIHz(s.midi)*(float64(h)+0.5))
-			if m[1] >= ss/2 {
-				break
-			}
-			parts[n], mids[n] = p, m
-			n++
-		}
-		// Step 4: Split the note at each top of the partial rise.
-		pf := func(i int) float64 {
-			v := 0.0
-			for h := range n {
-				v += max(0, rise(parts[h], i)-rise(mids[h], i))
-			}
-			return v
-		}
-		last := f
-		for i := max(f+minF, 3); i <= f+k-minF && i+1 < L.rows; i++ {
-			if i-last >= minF && pf(i) > splitRise && pf(i) >= pf(i-1) && pf(i) >= pf(i+1) {
+		last, end, hz := f, f+s.ms/hopMS, MIDIHz(s.midi)
+		for i := max(f+minF, 3); s.midi != Rest && i <= end-minF && i+1 < L.rows; i++ {
+			top := partialRise(i, hz)
+			if i-last >= minF && top > splitRise && top >= partialRise(i-1, hz) && top >= partialRise(i+1, hz) {
 				out = append(out, step{s.midi, (i - last) * hopMS})
 				last = i
 			}
 		}
-		out = append(out, step{s.midi, s.ms - (last-f)*hopMS})
-		f += k
+		out = append(out, step{s.midi, (end - last) * hopMS})
+		f = end
 	}
 	return out
 }
