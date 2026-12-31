@@ -100,15 +100,14 @@ func readMono(r io.Reader, format, w, channels int, room int64) ([]float32, erro
 	buf := make([]byte, max(1, 16<<10/frame)*frame)
 	block := make([]float32, len(buf)/w)
 	out := make([]float32, 0, room)
-	// Step 2: Read, convert and mix one block at a time.
-	for {
-		k, err := 0, error(nil)
-		for n := 0; k < len(buf) && err == nil; k += n {
-			n, err = r.Read(buf[k:])
-		}
-		k -= k % frame
-		pcmSamples(block, buf[:k], format, w)
-		out = appendMono(out, block[:k/w], channels)
+	// Step 2: Read, convert and mix whole frames; keep a cut frame.
+	for k := 0; ; {
+		n, err := r.Read(buf[k:])
+		k += n
+		whole := k - k%frame
+		pcmSamples(block, buf[:whole], format, w)
+		out = appendMono(out, block[:whole/w], channels)
+		k = copy(buf, buf[whole:k])
 		if err == io.EOF {
 			return out, nil
 		}
