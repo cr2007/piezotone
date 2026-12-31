@@ -96,27 +96,25 @@ func FromMIDI(r io.Reader, o MIDIOptions) ([]Note, error) {
 
 // skyline returns the melody of sel: from each tick of times to the next,
 // the highest sounding key, or a rest. ms gives the time of each tick.
-// The same note or rest over several ticks gives one step, and a step of
-// 0 ms is dropped. skyline sorts sel by start tick, and the notes with
-// the same start tick from last to first, as [heldKeys.top] needs.
+// times has the start and end tick of each note. The same note or rest
+// over several ticks gives one step, and a step of 0 ms is dropped. At
+// equal keys, the note that started last sounds; at equal starts, the note
+// that is first in sel. skyline sorts sel by start tick.
 func skyline(sel []span, times []int64, ms []int) []step {
-	// Step 1: Sort by start tick; equal starts go last to first.
+	// Step 1: Sort by start tick.
 	slices.SortStableFunc(sel, func(a, b span) int { return cmp.Compare(a.onTick, b.onTick) })
-	for i, n := 0, 0; i < len(sel); i += n {
-		n = 1
-		for i+n < len(sel) && sel[i+n].onTick == sel[i].onTick {
-			n++
-		}
-		slices.Reverse(sel[i : i+n])
-	}
 	var notes []step
 	var held heldKeys
 	next, last := 0, -1
 	// Step 2: Walk the ticks in time order.
 	for i, t := range times[:len(times)-1] {
-		// Step 2.1: Hold the notes that start at this tick.
-		for ; next < len(sel) && sel[next].onTick <= t; next++ {
-			held.add(sel[next].key, int32(next))
+		// Step 2.1: Hold the notes that start here, from last to first.
+		first := next
+		for next < len(sel) && sel[next].onTick == t {
+			next++
+		}
+		for j := next - 1; j >= first; j-- {
+			held.add(sel[j].key, int32(j))
 		}
 		// Step 2.2: Find the highest note; skip a step of 0 ms.
 		top := held.top(sel, t)
