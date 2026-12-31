@@ -1,6 +1,6 @@
 ----------------------------- MODULE DecodeMP3 -----------------------------
-(* The loop of decodeMP3 in decode.go. It does not run for a plain stream:  *)
-(* decodePlainMP3 gives the same samples (docs/adr/0004).                   *)
+(* The loop of decodeMP3 in decode.go. For a plain stream it stops at the   *)
+(* first samples: decodePlainMP3 gives the same samples (docs/adr/0004).    *)
 (* The environment is DecodeFrame of                                        *)
 (* github.com/tphakala/go-mp3 v0.6.0. Each call returns any value in a      *)
 (* small domain. Promises limits the values to what the library promises.  *)
@@ -83,8 +83,8 @@ Body(f) ==
        ELSE IF f.fb = 0 THEN Exit(pos, rate, skip, pad, out)
        ELSE IF ~FrameSliceOK(f, left) THEN Panic("frameSlice", f)
        ELSE IF f.n = 0 THEN Continue(p2, rate, skip, pad, out)
-       ELSE IF rate # 0 /\ f.rate # rate THEN Stop("rateChange", rate, out)
        ELSE IF first /\ f.tag THEN Continue(p2, f.rate, s2, d2, out)
+       ELSE IF rate # 0 /\ f.rate # rate THEN Stop("rateChange", rate, out)
        ELSE IF ~PcmSliceOK(f) THEN Panic("pcmSlice", f)
        ELSE IF ~MonoOK(f) THEN Panic("monoDivide", f)
        ELSE IF Len(o2) > Cap(f.rate) THEN Stop("tooLong", f.rate, o2)

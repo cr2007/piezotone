@@ -581,14 +581,14 @@ func TestDecodeMP3InBlocksGivesTheSamplesOfOneDecoder(t *testing.T) {
 		}
 		for cpus, want := range map[int]bool{1: false, 8: c.inBlocks} {
 			runtime.GOMAXPROCS(cpus)
-			if _, rate, _, _, _ := decodePlainMP3(c.b); (rate != 0) != want {
-				t.Errorf("%s: with %d CPUs, decoded in blocks: %v, want %v", c.name, cpus, rate != 0, want)
+			if got := len(decodePlainMP3(c.b)) > 0; got != want {
+				t.Errorf("%s: with %d CPUs, decoded in blocks: %v, want %v", c.name, cpus, got, want)
 			}
 		}
 	}
 	runtime.GOMAXPROCS(8)
 	const framesIn30Min = 30 * 60 * 24000 / 576
-	if _, rate, _, _, _ := decodePlainMP3(quiet("\xFF\xF3\x14\xC0", 24, framesIn30Min+1)); rate != 0 {
+	if len(decodePlainMP3(quiet("\xFF\xF3\x14\xC0", 24, framesIn30Min+1))) > 0 {
 		t.Error("decodePlainMP3 decodes more than 30 min; want the loop, which gives errTooLong")
 	}
 }

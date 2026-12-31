@@ -96,9 +96,9 @@ func decodeMP3(b []byte) (out []float32, rate int, err error) {
 		b = b[:id3v1]
 	}
 	// Step 2: Decode each frame and mix it down to mono.
-	out, rate, skip, pad, pos := decodePlainMP3(b)
 	d, pcm := mp3.NewDecoder(), make([]float32, 1152*2)
-	for pos < len(b) {
+	skip, pad := 0, 0
+	for pos := 0; pos < len(b); {
 		// Step 2.1: Stop at an error or after the last frame.
 		n, info, err := d.DecodeFrame(b[pos:], pcm)
 		if err != nil && !errors.Is(err, mp3.ErrUnsupported) {
@@ -112,19 +112,27 @@ func decodeMP3(b []byte) (out []float32, rate int, err error) {
 		if n == 0 {
 			continue
 		}
-		// Step 2.2: Refuse a change of the sample rate.
-		if rate != 0 && info.SampleRate != rate {
-			return nil, 0, fmt.Errorf("piezotone: MP3: the sample rate changes from %d Hz to %d Hz", rate, info.SampleRate)
-		}
-		// Step 2.3: Take the rate, delay and padding from the first frame.
+		// Step 2.2: Take the rate, delay and padding from the first frame.
 		if rate == 0 {
 			rate = info.SampleRate
 			var isTagFrame bool
-			if skip, pad, isTagFrame = lameTag(frame); isTagFrame {
+			skip, pad, isTagFrame = lameTag(frame)
+			// Step 2.3: Decode a plain file in blocks.
+			if out = decodePlainMP3(b); len(out) > 0 {
+				if isTagFrame {
+					skip += n
+				}
+				break
+			}
+			if isTagFrame {
 				continue
 			}
 		}
-		// Step 2.4: Add the samples and check the length limit.
+		// Step 2.4: Refuse a change of the sample rate.
+		if info.SampleRate != rate {
+			return nil, 0, fmt.Errorf("piezotone: MP3: the sample rate changes from %d Hz to %d Hz", rate, info.SampleRate)
+		}
+		// Step 2.5: Add the samples and check the length limit.
 		out = appendMono(out, pcm[:n*info.Channels], info.Channels)
 		if tooLong(len(out), rate) {
 			return nil, 0, errTooLong
@@ -139,12 +147,11 @@ func decodeMP3(b []byte) (out []float32, rate int, err error) {
 }
 
 // decodePlainMP3 decodes the MP3 data b in blocks of frames on all CPUs. It
-// returns the mono samples, the sample rate, the samples to skip at the start
-// and to cut at the end, and the end of b. It returns zeros when b is not
-// plain: in a plain file all frames have one kind, a bit rate and no gap, each
-// gives samples, and none uses the scale factors of an old frame. docs/adr/0004
+// returns the mono samples of all frames, or nil when b is not plain: in a
+// plain file all frames have one kind, a bit rate and no gap, each gives
+// samples, and none uses the scale factors of an old frame. docs/adr/0004
 // shows why the samples have the bits of one decoder that decodes all frames.
-func decodePlainMP3(b []byte) (out []float32, rate, skip, pad, end int) {
+func decodePlainMP3(b []byte) []float32 {
 	// Step 1: Find the start of each frame and the end of the last.
 	const warmUp, mpeg1, noCRC, intensityStereo, privateBits = 10, 0x08, 0x01, 0x10, 0x70
 	finder := mp3.NewDecoder()
@@ -155,14 +162,14 @@ func decodePlainMP3(b []byte) (out []float32, rate, skip, pad, end int) {
 		otherKind := f.Channels != first.Channels || f.SampleRate != first.SampleRate
 		needsOtherFrames := f.Bitrate == 0 || h[3]&intensityStereo != 0 || f.SampleRate == 8000 || h[1]&mpeg1 != 0 && h[7-2*(h[1]&noCRC)]&privateBits != 0
 		if hasGap || otherKind || needsOtherFrames || tooLong(len(at)*samples, f.SampleRate) || runtime.GOMAXPROCS(0) == 1 {
-			return nil, 0, 0, 0, 0
+			return nil
 		}
 		pos += f.FrameBytes
 		at = append(at, pos)
 	}
 	// Step 2: Decode each block after a warm-up on the frames before it.
 	var failed atomic.Bool
-	out = make([]float32, (len(at)-1)*samples)
+	out := make([]float32, (len(at)-1)*samples)
 	inBlocks(len(at)-1, func() func(from, to int) {
 		return func(from, to int) {
 			defer func() { failed.CompareAndSwap(false, recover() != nil) }()
@@ -176,15 +183,10 @@ func decodePlainMP3(b []byte) (out []float32, rate, skip, pad, end int) {
 			}
 		}
 	})
-	if len(out) == 0 || failed.Load() {
-		return nil, 0, 0, 0, 0
+	if failed.Load() {
+		return nil
 	}
-	// Step 3: Read the delay and padding from the first frame.
-	skip, pad, isTagFrame := lameTag(b[at[0]:at[1]])
-	if isTagFrame {
-		skip += samples
-	}
-	return out, first.SampleRate, skip, pad, len(b)
+	return out
 }
 
 // lameTag reads the Xing or Info tag of the first MP3 frame. It returns the
