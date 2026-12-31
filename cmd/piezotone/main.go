@@ -130,11 +130,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if !knownFormat {
 		return fmt.Errorf("unknown format %q; use opendisplay, rtttl or midi", *format)
 	}
-	if sameFile(*outFile, fs.Arg(0)) {
-		return fmt.Errorf("-o %q is the input file; give another output FILE", *outFile)
-	}
 	// Step 2: Read the file and find its notes.
-	data, err := readInput(fs.Arg(0))
+	data, err := readInput(fs.Arg(0), *outFile)
 	if err != nil {
 		return err
 	}
@@ -190,15 +187,18 @@ func run(args []string, stdout, stderr io.Writer) error {
 	return err
 }
 
-// readInput returns the bytes of the file name. It refuses a file that is
-// not regular, such as a FIFO or a device, and a file larger than
-// [maxInputBytes], before it reads.
-func readInput(name string) ([]byte, error) {
-	// Step 1: Check the kind and the size of the file.
+// readInput returns the bytes of the file name. It refuses the output file, a
+// file that is not regular, such as a FIFO or a device, and a file larger
+// than [maxInputBytes], before it reads.
+func readInput(name, outFile string) ([]byte, error) {
+	// Step 1: Check the identity, the kind and the size of the file.
 	info, err := os.Stat(name)
+	outInfo, outErr := os.Stat(outFile)
 	switch {
 	case err != nil:
 		return nil, err
+	case outErr == nil && os.SameFile(info, outInfo):
+		return nil, fmt.Errorf("-o %q is the input file; give another output FILE", outFile)
 	case !info.Mode().IsRegular():
 		return nil, fmt.Errorf("%q is not a regular file", name)
 	case info.Size() > maxInputBytes:
@@ -213,11 +213,4 @@ func readInput(name string) ([]byte, error) {
 	data := make([]byte, info.Size())
 	_, err = io.ReadFull(f, data)
 	return data, err
-}
-
-// sameFile reports whether the paths a and b name the same existing file.
-func sameFile(a, b string) bool {
-	fa, errA := os.Stat(a)
-	fb, errB := os.Stat(b)
-	return errA == nil && errB == nil && os.SameFile(fa, fb)
 }
