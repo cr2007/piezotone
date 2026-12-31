@@ -323,11 +323,8 @@ func flatnessDB(row []float32) float64 {
 	return max(-60, 10*(logSum/n-math.Log(sum/n))/math.Ln10)
 }
 
-// mean returns the mean of v, or 0 for no values.
+// mean returns the mean of v, or NaN for no values.
 func mean(v []float64) float64 {
-	if len(v) == 0 {
-		return 0
-	}
 	s := 0.0
 	for _, x := range v {
 		s += x
