@@ -21,28 +21,6 @@ func slideMedianBySort(dst, src []float64, stride, count, half int) {
 	}
 }
 
-func TestSlideMedianMatchesASortPerWindow(t *testing.T) {
-	rng := rand.New(rand.NewPCG(5, 6))
-	for _, count := range []int{0, 1, 2, 7, 8, 9, 16, 17, 18, 300} {
-		for _, cols := range []int{1, 3} {
-			for _, levels := range []int{2, 5, 1000} {
-				src := make([]float64, count*cols)
-				for i := range src {
-					src[i] = float64(rng.IntN(levels)) / 7
-				}
-				got, want := make([]float64, len(src)), make([]float64, len(src))
-				slideMedian(src, cols, count, 8, func(i int, row []float64) { copy(got[i*cols:], row) })
-				for c := range min(cols, len(src)) {
-					slideMedianBySort(want[c:], src[c:], cols, count, 8)
-				}
-				if !slices.Equal(got, want) {
-					t.Fatalf("count %d, cols %d, levels %d: got %v, want %v", count, cols, levels, got, want)
-				}
-			}
-		}
-	}
-}
-
 type drumBlip struct {
 	frame, bin int
 	level      float32

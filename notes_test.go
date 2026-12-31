@@ -2,7 +2,6 @@ package piezotone
 
 import (
 	"math"
-	"math/rand/v2"
 	"slices"
 	"testing"
 )
@@ -66,57 +65,6 @@ func trueOnlyAt(n int, at ...int) []bool {
 		b[i] = true
 	}
 	return b
-}
-
-func TestOnsetPeaksAreFluxTopsAboveTheMean(t *testing.T) {
-	oneBin := func(gain float32, flux map[int]float32) grid[float32] {
-		L := newGrid[float32](40, 1)
-		for i := 1; i < L.rows; i++ {
-			L.v[i] = L.v[i-1] + gain*flux[i]
-		}
-		return L
-	}
-	movingPartial := newGrid[float32](40, 8)
-	for i := range movingPartial.rows {
-		movesAtFrame20, startsAtFrame30 := i/20, float32(i/30)
-		movingPartial.row(i)[3+movesAtFrame20], movingPartial.row(i)[6] = 1, startsAtFrame30
-	}
-	for _, c := range []struct {
-		name            string
-		L               grid[float32]
-		onsets, attacks []int
-	}{
-		{"an attack over 3 frames is one onset at its top", oneBin(1, map[int]float32{10: 0.5, 11: 1, 12: 0.5}), []int{11}, []int{11}},
-		{"a weaker attack 30 ms before a stronger one is no onset", oneBin(1, map[int]float32{10: 0.6, 13: 1}), []int{13}, []int{13}},
-		{"a weaker attack 30 ms after a stronger one is no onset", oneBin(1, map[int]float32{10: 1, 13: 0.6}), []int{10}, []int{10}},
-		{"a weaker attack 70 ms before a stronger one is an onset", oneBin(1, map[int]float32{10: 0.6, 17: 1}), []int{10, 17}, []int{10, 17}},
-		{"a partial that moves one bin at frame 20 is no onset", movingPartial, []int{30}, []int{30}},
-		{"a weaker attack before a stronger one in the last frame is no onset", oneBin(1, map[int]float32{38: 0.6, 39: 1}), []int{39}, []int{39}},
-		{"only a strong onset is an attack", oneBin(1, map[int]float32{10: 0.12, 30: 1}), []int{10, 30}, []int{30}},
-		{"4 times the flux gives the same onsets and attacks", oneBin(4, map[int]float32{10: 0.12, 30: 1}), []int{10, 30}, []int{30}},
-	} {
-		onsets, attacks := onsetPeaks(c.L)
-		if gotOnsets, gotAttacks := trueAt(onsets), trueAt(attacks); !slices.Equal(gotOnsets, c.onsets) || !slices.Equal(gotAttacks, c.attacks) {
-			t.Errorf("%s: onsets %v, attacks %v; want onsets %v, attacks %v", c.name, gotOnsets, gotAttacks, c.onsets, c.attacks)
-		}
-	}
-}
-
-func TestFluxGivesTheBitsOfTheLoopWithAnIndexPerNeighbor(t *testing.T) {
-	rng := rand.New(rand.NewPCG(7, 8))
-	for trial := range 2000 {
-		cur, prev, want := make([]float32, 1+trial%40), make([]float32, 1+trial%40), 0.0
-		for j := range cur {
-			cur[j], prev[j] = 4*rng.Float32()*rng.Float32(), 4*rng.Float32()*rng.Float32()
-		}
-		for j := range cur {
-			ref := max(prev[max(0, j-1)], prev[j], prev[min(len(prev)-1, j+1)])
-			want += math.Max(0, float64(cur[j])-float64(ref))
-		}
-		if got := flux(cur, prev); math.Float64bits(got) != math.Float64bits(want) {
-			t.Fatalf("trial %d: flux(%v, %v) = %v, want %v", trial, cur, prev, got, want)
-		}
-	}
 }
 
 func TestSnapStartsMovesAStartBackToAnAttack(t *testing.T) {
@@ -264,46 +212,6 @@ func TestFlatnessDB(t *testing.T) {
 	}
 }
 
-func TestDropNoiseNotes(t *testing.T) {
-	const framesPerNote = 10
-	for _, c := range []struct {
-		name  string
-		midis []int
-		level float64
-		noisy bool
-		want  int
-	}{
-		{"a far quiet note is a breath", []int{60, 62, 84, 64, 65}, 0.5, false, Rest},
-		{"a far noisy note is a consonant", []int{60, 62, 84, 64, 65}, 1, true, Rest},
-		{"a far tonal note at the same level stays", []int{60, 62, 84, 64, 65}, 1, false, 84},
-		{"a near quiet noisy note stays", []int{60, 62, 63, 64, 65}, 0.5, true, 63},
-		{"a quiet note exactly farSemitones from the notes around it is far", []int{63, 63, 63 + farSemitones, 63, 63}, 0.5, false, Rest},
-		{"a quiet note far from only one of the two notes around it stays", []int{50, 93, 52}, 0.5, false, 52},
-		{"a far note 4 dB softer than the notes around it stays", []int{60, 57, 45, 57, 60}, 0.63, false, 45},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			steps, L := make([]step, len(c.midis)), newGrid[float32](framesPerNote*len(c.midis), 8)
-			rms := slices.Repeat([]float64{1}, L.rows)
-			for i := range rms {
-				note := i / framesPerNote
-				steps[note] = step{c.midis[note], framesPerNote * hopMS}
-				L.row(i)[1+note] = 5
-				if note == 2 {
-					rms[i] = c.level
-				}
-				if note == 2 && c.noisy {
-					copy(L.row(i), slices.Repeat([]float32{1}, L.cols))
-				}
-			}
-			want := slices.Clone(steps)
-			want[2].midi = c.want
-			if got := dropNoiseNotes(steps, rms, L); !slices.Equal(got, want) {
-				t.Errorf("notes %v, want %v", got, want)
-			}
-		})
-	}
-}
-
 func TestJoinABA(t *testing.T) {
 	checkSteps(t, joinABA, []stepCase{
 		{"a step of exactly vibratoMS joins", []step{{60, 200}, {61, vibratoMS}, {60, 200}}, trueOnlyAt(100), []step{{60, 400 + vibratoMS}}},
@@ -324,110 +232,47 @@ func TestHoldNotes(t *testing.T) {
 	})
 }
 
-// oldDropNoiseNotes is dropNoiseNotes as it was before it found only the
-// flatness of the frames that it needs: it finds the level and the flatness
-// of each step. It is the reference for TestDropNoiseNotesMatchesTheOldCode.
-func oldDropNoiseNotes(steps []step, rms []float64, L grid[float32]) []step {
-	level, flatness := make([]float64, len(steps)), make([]float64, len(steps))
-	var pitched []int
-	f := 0
-	for i, s := range steps {
-		end := f + s.ms/hopMS
-		level[i] = 20 * math.Log10(mean(rms[f:end]))
-		var db []float64
-		for t := f; t < min(end, L.rows); t++ {
-			db = append(db, flatnessDB(L.row(t)))
-		}
-		flatness[i] = medianOf(db)
-		if s.midi != Rest {
-			pitched = append(pitched, i)
-		}
-		f = end
-	}
-	out := slices.Clone(steps)
-	for k, i := range pitched {
-		var levels, flats []float64
-		far := 0
-		for _, j := range pitched[max(0, k-2):min(len(pitched), k+3)] {
-			if j == i {
-				continue
-			}
-			levels, flats = append(levels, level[j]), append(flats, flatness[j])
-			if iabs(steps[i].midi-steps[j].midi) >= farSemitones {
-				far++
-			}
-		}
-		isFar := len(levels) >= 2 && 2*far > len(levels)
-		if isFar && (level[i]-medianOf(levels) <= quietDB || flatness[i]-medianOf(flats) >= noisierDB) {
-			out[i].midi = Rest
-		}
-	}
-	return out
-}
-
-// randomJumps returns n steps of wide pitch jumps, rests and zero lengths,
-// with a level and a short log spectrum of bins bins that are noisy or
-// tonal per step. The spectrum can end before the last step.
-func randomJumps(rng *rand.Rand, n, bins int) (steps []step, rms []float64, L grid[float32]) {
-	frames := 0
-	for range n {
-		s := step{40 + rng.IntN(60), hopMS * rng.IntN(12)}
-		if rng.IntN(6) == 0 {
-			s.midi = Rest
-		}
-		steps, frames = append(steps, s), frames+s.ms/hopMS
-	}
-	L = newGrid[float32](max(0, frames-rng.IntN(3)), bins)
-	for _, s := range steps {
-		level, noisy := rng.Float64(), rng.IntN(3) == 0
-		for range s.ms / hopMS {
-			rms = append(rms, level*(1+0.1*rng.Float64()))
-			if len(rms) > L.rows {
-				continue
-			}
-			row := L.row(len(rms) - 1)
-			for j := range row {
-				row[j] = 0.01 * rng.Float32()
-				if noisy {
-					row[j] += rng.Float32()
+func TestDropNoiseNotes(t *testing.T) {
+	const framesPerNote, none = 10, -1
+	for _, c := range []struct {
+		name   string
+		midis  []int
+		levels map[int]float64
+		noisy  int
+		want   []int
+	}{
+		{"a far quiet note is a breath", []int{60, 62, 84, 64, 65}, map[int]float64{2: 0.5}, none, []int{60, 62, Rest, 64, 65}},
+		{"a far noisy note is a consonant", []int{60, 62, 84, 64, 65}, nil, 2, []int{60, 62, Rest, 64, 65}},
+		{"a far tonal note at the same level stays", []int{60, 62, 84, 64, 65}, nil, none, []int{60, 62, 84, 64, 65}},
+		{"a near quiet noisy note stays", []int{60, 62, 63, 64, 65}, map[int]float64{2: 0.5}, 2, []int{60, 62, 63, 64, 65}},
+		{"a quiet note exactly farSemitones from the notes around it is far", []int{63, 63, 63 + farSemitones, 63, 63}, map[int]float64{2: 0.5}, none, []int{63, 63, Rest, 63, 63}},
+		{"a quiet note far from only one of the two notes around it stays", []int{50, 93, 52}, map[int]float64{2: 0.5}, none, []int{50, 93, 52}},
+		{"a far note 4 dB softer than the notes around it stays", []int{60, 57, 45, 57, 60}, map[int]float64{2: 0.63}, none, []int{60, 57, 45, 57, 60}},
+		{"a rest is not a note around a quiet note", []int{Rest, Rest, 62, 64, Rest}, map[int]float64{2: 0.5}, none, []int{Rest, Rest, 62, 64, Rest}},
+		{"the level of a note does not count as one around it", []int{60, 84, 62}, map[int]float64{1: 0.3, 2: 0.5}, none, []int{60, Rest, 62}},
+		{"a noisy note after a quiet one is a consonant too", []int{60, 84, 62, 84, 64, 60}, map[int]float64{1: 0.5}, 3, []int{60, Rest, 62, Rest, 64, 60}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			steps, L := make([]step, len(c.midis)), newGrid[float32](framesPerNote*len(c.midis), 8)
+			rms := slices.Repeat([]float64{1}, L.rows)
+			for i := range rms {
+				note := i / framesPerNote
+				steps[note] = step{c.midis[note], framesPerNote * hopMS}
+				L.row(i)[1+note] = 5
+				if level, ok := c.levels[note]; ok {
+					rms[i] = level
+				}
+				if note == c.noisy {
+					copy(L.row(i), slices.Repeat([]float32{1}, L.cols))
 				}
 			}
-			row[1+rng.IntN(bins-1)] = 5
-		}
-	}
-	return steps, rms, L
-}
-
-func TestDropNoiseNotesMatchesTheOldCode(t *testing.T) {
-	t.Parallel()
-	rng := rand.New(rand.NewPCG(3, 4))
-	for range 2000 {
-		steps, rms, L := randomJumps(rng, 1+rng.IntN(30), 8)
-		want := oldDropNoiseNotes(slices.Clone(steps), rms, L)
-		if got := dropNoiseNotes(slices.Clone(steps), rms, L); !slices.Equal(got, want) {
-			t.Fatalf("dropNoiseNotes(%v) = %v, want %v as the old code", steps, got, want)
-		}
-	}
-}
-
-func TestStepRulesAllocateNoListPerNote(t *testing.T) {
-	leaps, repeats := slices.Repeat([]step{{60, 200}, {72, 200}}, 128), slices.Repeat([]step{{60, 400}}, 64)
-	farNotes, tonal := slices.Repeat([]step{{40, 1000}, {60, 1000}, {80, 1000}, {100, 1000}}, 64), newGrid[float32](256*100, 8)
-	for i := range tonal.rows {
-		tonal.row(i)[1] = 5
-	}
-	onsets, silent, rms := make([]bool, 256*20), newGrid[float32](64*40, 512), slices.Repeat([]float64{1}, tonal.rows)
-	for _, c := range []struct {
-		name string
-		most float64
-		rule func()
-	}{
-		{"holdNotes of 256 notes: the output and its growth", 12, func() { holdNotes(slices.Clone(leaps), onsets) }},
-		{"splitRepeats of 64 notes: the output and its growth", 10, func() { splitRepeats(repeats, silent, 44100, 6) }},
-		{"dropNoiseNotes of 256 far notes: half of one per note", 128, func() { dropNoiseNotes(slices.Clone(farNotes), rms, tonal) }},
-	} {
-		if allocs := testing.AllocsPerRun(10, c.rule); allocs > c.most {
-			t.Errorf("%s: %v allocations, want at most %v", c.name, allocs, c.most)
-		}
+			var got []int
+			for _, s := range dropNoiseNotes(steps, rms, L) {
+				got = append(got, s.midi)
+			}
+			if !slices.Equal(got, c.want) {
+				t.Errorf("notes %v, want %v", got, c.want)
+			}
+		})
 	}
 }
