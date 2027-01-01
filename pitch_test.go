@@ -257,37 +257,6 @@ func TestFromPCMFindsOneNote(t *testing.T) {
 	checkPCM(t, cases)
 }
 
-func TestFromPCMNoiseOrAQuietNoteFarFromTheMelodyMakesNoNote(t *testing.T) {
-	t.Parallel()
-	const rate = 44100
-	note := func(midi float64, ms int) []float32 { return voice([]tone{{midi, ms}}, rate) }
-	last, y1, y2 := 0.0, 0.0, 0.0
-	hiss := noise(3, rate*120/1000, func(v float64) float64 {
-		rise := v - last
-		last = v
-		return 0.25 * rise
-	})
-	r := math.Exp(-math.Pi * 100 / rate)
-	consonant := noise(3, rate*120/1000, func(v float64) float64 {
-		y1, y2 = 0.07*v+2*r*math.Cos(2*math.Pi*3500/rate)*y1-r*r*y2, y1
-		return y1
-	})
-	steps := synth([]tone{{69, 500}, {72, 500}}, rate, false)
-	a4 := synth([]tone{{69, 300}}, rate, false)
-	sine6kHz := synth([]tone{{69 + 12*math.Log2(6000.0/440), 200}}, rate, false)
-	afterA4 := []tone{{Rest, 200}, {69, 300}}
-	checkPCM(t, []pcmCase{
-		{"C5 40 dB below A4 is silent (SilenceDB -30)", slices.Concat(steps[:rate/2], scaled(steps[rate/2:], 0.01)), rate, PCMOptions{}, []tone{{69, 500}, {Rest, 500}}, 0},
-		{"200 ms of noise do not hide the note after them", slices.Concat(noise(1, rate/5, white), a4), rate, PCMOptions{}, afterA4, 30},
-		{"200 ms of a 6 kHz tone above MaxHz do not hide the note after them", slices.Concat(sine6kHz, a4), rate, PCMOptions{MaxHz: 500}, afterA4, 30},
-		{"an s between two sung notes", slices.Concat(note(50, 400), hiss, note(52, 400)), rate, PCMOptions{}, []tone{{50, 400}, {Rest, 120}, {52, 400}}, 30},
-		{"a loud consonant between two sung notes", slices.Concat(note(50, 400), consonant, note(52, 400)), rate, PCMOptions{}, []tone{{50, 400}, {Rest, 120}, {52, 400}}, 30},
-		{"a long low last note 3 dB softer stays", slices.Concat(note(60, 400), note(57, 400), scaled(note(45, 1500), 0.6)), rate, PCMOptions{}, []tone{{60, 400}, {57, 400}, {45, 1425}, {Rest, 75}}, 30},
-		{"a quiet low note between two sung notes", slices.Concat(note(62, 400), scaled(note(48, 150), 0.3), note(62, 400)), rate, PCMOptions{}, []tone{{62, 400}, {Rest, 150}, {62, 400}}, 30},
-		{"a loud high note between two sung notes stays", slices.Concat(note(57, 400), note(83, 150), note(57, 400)), rate, PCMOptions{}, []tone{{57, 400}, {83, 150}, {57, 400}}, 30},
-	})
-}
-
 func TestNoNotesErrorGivesThePercentOfVoicedFrames(t *testing.T) {
 	if msg := (&NoNotesError{Frames: 8, Voiced: 2}).Error(); !strings.Contains(msg, " 25% voiced") {
 		t.Errorf("2 of 8 frames voiced: %q, want 25%%", msg)

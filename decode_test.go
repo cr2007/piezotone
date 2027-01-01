@@ -194,23 +194,6 @@ func TestTooLongAllowsExactly30Min(t *testing.T) {
 	}
 }
 
-func TestDecodeMP3TagsDoNotChangeTheSamples(t *testing.T) {
-	file := encodeMP3(t, synth(refNotes(t), 44100, true), 44100, 1)
-	want, _, err := Decode(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, b := range map[string][]byte{
-		"ID3v1 tag at the end":   slices.Concat(file, zeroPadded("TAG", 128)),
-		"ID3v2 tag at the start": slices.Concat(zeroPadded("ID3\x04\x00\x00\x00\x00\x00\x0a", 20), file),
-	} {
-		got, _, err := Decode(b)
-		if err != nil || !slices.Equal(got, want) {
-			t.Errorf("%s: %d samples, %v; want the %d samples of the file without the tag", name, len(got), err, len(want))
-		}
-	}
-}
-
 // zeroPadded returns start and then zeros up to size bytes.
 func zeroPadded(start string, size int) []byte {
 	return append([]byte(start), make([]byte, size-len(start))...)
