@@ -1,6 +1,8 @@
 package piezotone
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"math"
 	"math/rand/v2"
 	"os"
@@ -58,14 +60,28 @@ func TestLargestPow2UpTo(t *testing.T) {
 }
 
 func TestSpectrumBitsAreTheSameWithoutTheFastInstructions(t *testing.T) {
-	if os.Getenv("SIMD_DISABLE") != "" {
-		t.Skip("this is the test process of one instruction set")
+	// Step 1: Get a hash of the FFT and the spectrum of random samples.
+	const n = 8192
+	rng, samples := rand.New(rand.NewPCG(7, 8)), make([]float32, n)
+	for i := range samples {
+		samples[i] = float32(rng.NormFloat64())
 	}
+	f := newMagFFT(ones(n), ones(n/2))
+	mag, _ := f.run(samples, 0)
+	bits := fmt.Sprintf("%x", sha256.Sum256(fmt.Append(nil, f.re, f.im, mag)))
+	// Step 2: In a child process, compare the hash with that of the parent.
+	if want := os.Getenv("SPECTRUM_BITS"); want != "" {
+		if bits != want {
+			t.Error("the FFT gives other bits with these instructions off")
+		}
+		return
+	}
+	// Step 3: Start a child process for each set of instructions.
 	for _, off := range []string{"avx512", "avx", "all"} {
 		t.Run(off, func(t *testing.T) {
 			t.Parallel()
-			cmd := exec.Command(os.Args[0], "-test.run", "^(TestSpectrumBitsOf|TestFromPCMFinds)")
-			cmd.Env = append(os.Environ(), "SIMD_DISABLE="+off)
+			cmd := exec.Command(os.Args[0], "-test.run", "^(TestSpectrumBits|TestFromPCMFinds)")
+			cmd.Env = append(os.Environ(), "SIMD_DISABLE="+off, "SPECTRUM_BITS="+bits)
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Errorf("SIMD_DISABLE=%s: %v\n%s", off, err, out)
 			}
