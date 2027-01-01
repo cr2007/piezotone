@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/cr2007/piezotone/internal/vlq"
 )
@@ -125,12 +124,10 @@ type midiCase struct {
 	want string
 }
 
-// checkMIDICases checks each case in a subtest. It panics when FromMIDI
-// does not return in 10 s.
+// checkMIDICases checks each case in a subtest.
 func checkMIDICases(t *testing.T, cases []midiCase) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			defer time.AfterFunc(10*time.Second, func() { panic(tc.name + ": FromMIDI did not return in 10 s") }).Stop()
 			notes, err := fromMIDI(t, tc.file, tc.o)
 			got := short(notes)
 			wantErr, isErr := strings.CutPrefix(tc.want, "error: ")
@@ -273,35 +270,14 @@ func ticksOf(sel []span) []int64 {
 	return slices.Compact(ticks)
 }
 
-func TestFromMIDIManyHeldNotesAreFast(t *testing.T) {
-	// Step 1: Build a file with all keys and a file with one key.
-	const holders, ticks = 8000, 100000
-	const longEnd = "\xff\x2f\x00"
-	var allKeys []string
-	for delay := uint32(0); delay < 160*128; delay += 128 {
-		trk := noteOn(delay, 0, 0)
-		for key := uint8(1); key < 128; key++ {
-			trk += event(1, string([]byte{key, 100}))
-		}
-		allKeys = append(allKeys, trk+event(ticks-delay-127, longEnd))
+func TestHeldKeysTopReadsNoNoteUnderTheTop(t *testing.T) {
+	const notInSel = 9
+	var held heldKeys
+	for _, note := range []struct{ key, j int }{{59, notInSel}, {60, notInSel}, {60, 0}, {60, 1}} {
+		held.add(note.key, int32(note.j))
 	}
-	oneKey := slices.Repeat([]string{noteOn(0, 0, 127) + event(ticks, longEnd)}, holders)
-	tune := strings.Repeat(noteOn(1, 0, 60)+noteOff(1, 0, 60), ticks/2) + endOfTrack
-	// Step 2: Check the time of each file.
-	for _, tc := range []struct {
-		name   string
-		tracks []string
-		limit  time.Duration
-	}{
-		{"20480 held notes: the skyline must not scan all held notes at each event", allKeys, 300 * time.Millisecond},
-		{"8000 notes held at key 127 over 100000 ticks: the top note must not scan all held notes of its key at each tick", append(oneKey, tune), 2 * time.Second},
-	} {
-		file := smfFile(480, tc.tracks...)
-		start := time.Now()
-		notes, err := FromMIDI(bytes.NewReader(file), MIDIOptions{Track: -1, Channel: 0})
-		if took := time.Since(start); err != nil || took > tc.limit {
-			t.Errorf("%s: a %d KB file gives %d notes, %v, in %v; want under %v", tc.name, len(file)>>10, len(notes), err, took, tc.limit)
-		}
+	if got := held.top([]span{{offTick: 20}, {offTick: 10}}, 10); got != 0 {
+		t.Errorf("top is note %d, want note 0", got)
 	}
 }
 

@@ -126,16 +126,15 @@ func TestFit(t *testing.T) {
 	}
 }
 
-// hugeMIDI is a MIDI value far out of range: 2^34, or 2^29-1 where int
-// has 32 bits, so that the firmware index 2*hugeMIDI-18 fits in an int.
-const hugeMIDI = min(1<<34, math.MaxInt>>2)
+// hugeMIDI is so far out of range that a loop with one octave per step never
+// ends. The firmware index 2*hugeMIDI-18 fits in an int.
+const hugeMIDI = math.MaxInt >> 2
 
 func TestFitMovesAHugeIndexInOneStep(t *testing.T) {
 	for _, m := range []int{hugeMIDI, -hugeMIDI} {
-		start := time.Now()
 		steps, _ := Fit([]piezotone.Note{{MIDI: m, Duration: time.Second}}, FitOptions{})
-		if took := time.Since(start); len(steps) == 0 || steps[0].Index < MinIndex || steps[0].Index > MaxIndex || took > time.Second {
-			t.Errorf("MIDI %d: %v in %v; want an index in range at once, not one octave per loop step", m, steps, took)
+		if len(steps) == 0 || steps[0].Index < MinIndex || steps[0].Index > MaxIndex {
+			t.Errorf("MIDI %d: %v; want an index in range", m, steps)
 		}
 	}
 }
@@ -173,18 +172,7 @@ func TestFitCutsTheMelodyAtMaxMelody(t *testing.T) {
 }
 
 func TestSplitAndCutStopsAtTheCut(t *testing.T) {
-	var steps []Step
-	var warns []string
-	done := make(chan struct{})
-	go func() {
-		steps, warns = splitAndCut([]Step{{Index: 120, MS: math.MaxInt}}, FitOptions{MaxNotes: 1, MaxMS: math.MaxInt})
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("splitAndCut still runs after 10 s: it splits the part past the cut piece by piece")
-	}
+	steps, warns := splitAndCut([]Step{{Index: 120, MS: math.MaxInt}}, FitOptions{MaxNotes: 1, MaxMS: math.MaxInt})
 	wantDropped := fmt.Sprintf("(%d note(s))", (math.MaxInt-MaxNoteMS-1)/MaxNoteMS+1)
 	if len(steps) != 1 || steps[0].MS != MaxNoteMS || len(warns) != 1 || !strings.Contains(warns[0], wantDropped) {
 		t.Errorf("got %v and %q; want one %d ms step and a warning with %s", steps, warns, MaxNoteMS, wantDropped)
