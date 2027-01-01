@@ -71,4 +71,12 @@ mutant cliNoStepsDropsWarnings CLI "$dir/CLIWitness.cfg" \
   's|(Go("write") \\/ Fail("noSteps")) /\\ Warnings|((Go("write") /\\ Warnings) \\/ (Fail("noSteps") /\\ Print(<<>>)))|' \
   "No error has been found"
 
+# No past bug is in these two specs, so the faults are invented.
+mutant workersTakeTheSameFrame Workers docs/tla/Workers.cfg \
+  "s|next' = next + b|next' = next + 1|" \
+  "Invariant NoFrameTwice is violated"
+mutant streamHoldsOneFrameLess Stream docs/tla/Stream.cfg \
+  's|^K(s) == Window\[s\]\[1\] + Window\[s\]\[2\] + 1$|K(s) == Window[s][1] + Window[s][2]|' \
+  "Invariant WindowStagesWithinK is violated"
+
 exit $failed
