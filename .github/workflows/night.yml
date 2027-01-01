@@ -1,0 +1,123 @@
+name: night
+
+# The slow checks, when main changed since the last night that passed.
+# docs/adr/0008-ci.md has the reason for each one.
+on:
+  schedule:
+    - cron: "41 20 * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CGO_ENABLED: 0
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  changed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      green: ${{ steps.before.outputs.green }}
+      marker: ${{ steps.before.outputs.marker }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: before
+        run: |
+          key=$(git ls-files -s | sha256sum | cut -c1-64)
+          .github/green.sh night "$key"
+
+  each-push:
+    needs: changed
+    if: '!needs.changed.outputs.green'
+    uses: ./.github/workflows/test.yml
+    with:
+      fresh: true
+
+  systems:
+    needs: changed
+    if: '!needs.changed.outputs.green'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: .github/test.sh all -shuffle=on
+      - name: no data race
+        if: runner.os == 'Linux'
+        run: CGO_ENABLED=1 go test -race -run Golden ./cmd/piezotone
+
+  fuzz:
+    needs: changed
+    if: '!needs.changed.outputs.green'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/go-build/fuzz
+          key: fuzz-${{ github.run_id }}
+          restore-keys: fuzz-
+      - run: bash .github/fuzz.sh 2m
+
+  mutation:
+    needs: changed
+    if: '!needs.changed.outputs.green'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: |
+          base=$(gh run list -w night.yml -b main -s success -L 1 --json headSha -q '.[0].headSha')
+          go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.10.2
+          gremlins unleash --diff "${base:-HEAD~20}" --threshold-efficacy 80 --fail-on errored --output-statuses lct || [ $? = 20 ] # 20: no changed file has mutants
+
+  gate:
+    needs: [changed, each-push, systems, fuzz, mutation]
+    if: always() && !needs.changed.outputs.green
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash .github/report.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !contains(join(needs.*.result), 'cancelled') }}
+        with:
+          name: ${{ needs.changed.outputs.marker }}
+          path: go.mod
+          overwrite: true

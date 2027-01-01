@@ -1,0 +1,32 @@
+name: rerun
+
+# GitHub cancels a job that gets no computer in 15 minutes, and then the run
+# ends as a failure. The script starts such a job again, at most twice, and
+# does nothing when a job failed by itself.
+on:
+  workflow_run:
+    workflows: [test, night]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  rerun:
+    if: contains(fromJSON('["cancelled", "failure"]'), github.event.workflow_run.conclusion) && github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: cr2007/go-opendisplay
+          ref: 55bc667c2b4b1a0f9cf99ad93489acc1ab2e180f
+          persist-credentials: false
+      - run: scripts/ci-rerun.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
