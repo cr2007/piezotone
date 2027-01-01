@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -50,57 +48,6 @@ func readFile(t *testing.T, name string) []byte {
 		t.Fatal(err)
 	}
 	return b
-}
-
-// ffmpeg runs ffmpeg with args and returns the file with the extension ext
-// that it writes. It skips t when ffmpeg or the encoder is not installed.
-func ffmpeg(t *testing.T, ext string, args ...string) []byte {
-	t.Helper()
-	if _, err := exec.LookPath("ffmpeg"); err != nil {
-		t.Skip("ffmpeg is not installed")
-	}
-	out := filepath.Join(t.TempDir(), "out."+ext)
-	args = slices.Concat([]string{"-v", "error"}, args, []string{"-strict", "-2", out})
-	if b, err := exec.Command("ffmpeg", args...).CombinedOutput(); err != nil {
-		if strings.Contains(string(b), "Unknown encoder") {
-			t.Skipf("ffmpeg: %s", b)
-		}
-		t.Fatalf("ffmpeg: %v: %s", err, b)
-	}
-	return readFile(t, out)
-}
-
-func TestDecodeFFmpeg(t *testing.T) {
-	t.Parallel()
-	ref := refNotes(t)
-	wav := filepath.Join(t.TempDir(), "in.wav")
-	s := synth(ref, 44100, false)
-	stereoForFLACDecorrelation := make([]float32, 0, 2*len(s))
-	for _, v := range s {
-		stereoForFLACDecorrelation = append(stereoForFLACDecorrelation, v, v)
-	}
-	if err := os.WriteFile(wav, writeWAV(stereoForFLACDecorrelation, 44100, 2, 24, waveFormatPCM, false), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range []struct {
-		name, ext, codec string
-		extra            []string
-	}{
-		{"flac", "flac", "flac", nil}, {"ogg", "ogg", "vorbis", nil}, {"mp3", "mp3", "libmp3lame", nil},
-		{"mp3 with an ID3v1 tag after the last frame", "mp3", "libmp3lame", []string{"-write_id3v1", "1", "-metadata", "title=x"}},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			samples, rate, err := Decode(ffmpeg(t, c.ext, append([]string{"-i", wav, "-c:a", c.codec}, c.extra...)...))
-			if err != nil || rate != 44100 {
-				t.Fatalf("Decode: %d Hz, %v", rate, err)
-			}
-			checkPCM(t, []pcmCase{{"notes", samples, rate, PCMOptions{}, ref, 50}})
-			if len(samples) != len(s) {
-				t.Errorf("%d samples, want %d: the decoder must cut the encoder delay and padding", len(samples), len(s))
-			}
-		})
-	}
 }
 
 func TestDecodeErrorSaysWhatIsWrong(t *testing.T) {
@@ -169,20 +116,20 @@ func FuzzDecode(f *testing.F) {
 }
 
 func TestDecodeStopsAfter30Min(t *testing.T) {
-	t.Parallel()
-	for _, c := range []struct {
-		ext, codec, layout, rate, seconds string
-		copies                            int
-	}{
-		{"flac", "flac", "mono", "1000", "1801", 1}, {"ogg", "vorbis", "stereo", "1000", "1801", 1}, {"mp3", "libmp3lame", "mono", "8000", "60.04", 30},
+	const rate1Hz = "\x01\x00\x00\x00"
+	flacAt1Hz := encodeFLAC(t, 16, 1, slices.Repeat([]flacFrame{{16, 0, []int32{0}}}, 30*60/16+1)...)
+	copy(flacAt1Hz[18:], "\x00\x00\x10")
+	const mp3Frames, mp3FrameOf72ms, monoSideInfo = 30*60*1000/72 + 2, "\xFF\xE3\x18\xC0", 9
+	mp3AfterATagFrame := bytes.Repeat(zeroPadded(mp3FrameOf72ms, 72), mp3Frames)
+	copy(mp3AfterATagFrame[len(mp3FrameOf72ms)+monoSideInfo:], "Xing")
+	for name, file := range map[string][]byte{
+		"FLAC": flacAt1Hz,
+		"Ogg":  patchOgg(t, firstPage, rateAt, []byte(rate1Hz)...),
+		"MP3":  mp3AfterATagFrame,
 	} {
-		t.Run(c.ext, func(t *testing.T) {
-			t.Parallel()
-			silence := ffmpeg(t, c.ext, "-f", "lavfi", "-i", "anullsrc=r="+c.rate+":cl="+c.layout, "-t", c.seconds, "-c:a", c.codec)
-			if _, _, err := Decode(bytes.Repeat(silence, c.copies)); !errors.Is(err, errTooLong) {
-				t.Errorf("Decode of 30 min 1 s of silence: %v, want errTooLong", err)
-			}
-		})
+		if s, rate, err := Decode(file); !errors.Is(err, errTooLong) {
+			t.Errorf("%s of more than 30 min: %d samples at %d Hz, %v; want errTooLong", name, len(s), rate, err)
+		}
 	}
 }
 

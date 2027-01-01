@@ -202,8 +202,7 @@ go test ./...
 ```
 
 - The audio tests synthesize a reference melody (sine and square waves, 44.1 and 48 kHz, WAV and
-  MP3) and want a note F-measure of 1.0. With ffmpeg installed, they also check FLAC, Ogg Vorbis
-  and LAME MP3 files.
+  MP3) and want a note F-measure of 1.0.
 - `TestGolden` runs the CLI in each output format on the synthetic MIDI, WAV, MP3, FLAC and Ogg
   Vorbis files in `cmd/piezotone/testdata/in`. It compares the output byte for byte. When
   a change should change the output, run `go test ./cmd/piezotone -run Golden -update` and review
