@@ -109,6 +109,8 @@ func TestReadWAVAcceptsOnlyValidHeaders(t *testing.T) {
 		want []float32
 	}{
 		{"16-bit PCM", good, halfAndMinusOne},
+		{"8-bit PCM is unsigned", wavFile(wavFmt(waveFormatPCM, 1, 8000, 8), wavChunk("data", []byte{0, 128, 192})), []float32{-1, 0, 0.5}},
+		{"24-bit PCM keeps its lowest bit", wavFile(wavFmt(waveFormatPCM, 1, 8000, 24), wavChunk("data", []byte{1, 0, 0, 0, 0, 0x80})), []float32{0x1p-23, -1}},
 		{"file cut inside the RIFF header", good[:10], nil},
 		{"file cut after the fmt chunk has no data chunk", good[:36], nil},
 		{"RIFX is not RIFF", bytes.Replace(good, []byte("RIFF"), []byte("RIFX"), 1), nil},
@@ -126,11 +128,12 @@ func TestReadWAVAcceptsOnlyValidHeaders(t *testing.T) {
 		{"64-bit float", wavFile(wavFmt(waveFormatFloat, 1, 8000, 64), wavChunk("data", float64Data)), []float32{0.25, -0.5}},
 		{"a recorder that stopped before it wrote the sizes", withSizes(0, 0), halfAndMinusOne},
 		{"a recorder that wrote only the size of the header", withSizes(36, 0), halfAndMinusOne},
+		{"an empty data chunk with one byte after it", withSizes(37, 0), []float32{}},
 		{"an empty data chunk before a LIST chunk", wavFile(mono16, slices.Concat(wavChunk("data", nil), wavChunk("LIST", make([]byte, 26)))), []float32{}},
 	} {
-		got, _, err := ReadWAV(bytes.NewReader(c.file))
-		if c.want == nil && err == nil || c.want != nil && (err != nil || !slices.Equal(got, c.want)) {
-			t.Errorf("%s: %v, %v; want %v (nil: an error)", c.name, got, err, c.want)
+		got, rate, err := ReadWAV(bytes.NewReader(c.file))
+		if c.want == nil && (err == nil || rate != 0) || c.want != nil && (err != nil || !slices.Equal(got, c.want)) {
+			t.Errorf("%s: %v at %d Hz, %v; want %v (nil: 0 Hz and an error)", c.name, got, rate, err, c.want)
 		}
 	}
 }

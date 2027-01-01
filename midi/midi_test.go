@@ -22,6 +22,7 @@ func TestWriteRefusesOnlyADeltaPastTheSMFLimit(t *testing.T) {
 		{"note past 2^32 ms", []piezotone.Note{{MIDI: 60, Duration: (1<<32 + 5) * ms}}, "midi: note 0:"},
 		{"rests that add up past the limit", []piezotone.Note{{MIDI: piezotone.Rest, Duration: maxDelta}, {MIDI: piezotone.Rest, Duration: ms}, {MIDI: 60, Duration: ms}}, "midi: note 1:"},
 		{"last rest past the limit", []piezotone.Note{{MIDI: 60, Duration: ms}, {MIDI: piezotone.Rest, Duration: maxDelta + ms}}, "midi: note 1:"},
+		{"MIDI 128 is a rest", []piezotone.Note{{MIDI: 128, Duration: maxDelta}, {MIDI: piezotone.Rest, Duration: ms}}, "midi: note 1:"},
 		{"negative duration", []piezotone.Note{{MIDI: 60, Duration: -ms}}, "midi: note 0:"},
 		{"a rest and a note of exactly the limit", []piezotone.Note{{MIDI: piezotone.Rest, Duration: maxDelta}, {MIDI: 60, Duration: maxDelta}}, "<nil>"},
 		{"a note shorter than the rest before it", []piezotone.Note{{MIDI: piezotone.Rest, Duration: 500 * ms}, {MIDI: 60, Start: 500 * ms, Duration: 10 * ms}}, "<nil>"},

@@ -36,6 +36,27 @@ func TestSpectrumBitsOfLog1pFloat32AreThoseOfMathLog1p(t *testing.T) {
 	}
 }
 
+func TestMagFFTCountsASampleOutsideTheAudioAsZero(t *testing.T) {
+	const n = 16
+	audio := []float32{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
+	padded := slices.Concat(make([]float32, n), audio, make([]float32, n))
+	for _, start := range []int{-5, 5} {
+		got, _ := newMagFFT(ones(n), ones(n/2)).run(audio, start)
+		want, _ := newMagFFT(ones(n), ones(n/2)).run(padded, n+start)
+		if !slices.Equal(got, want) {
+			t.Errorf("frame from sample %d: %v, want %v", start, got, want)
+		}
+	}
+}
+
+func TestLargestPow2UpTo(t *testing.T) {
+	for limit, want := range []int{1, 1, 2, 2, 4} {
+		if got := largestPow2UpTo(limit); got != want {
+			t.Errorf("largestPow2UpTo(%d) = %d, want %d", limit, got, want)
+		}
+	}
+}
+
 func TestSpectrumBitsAreTheSameWithoutTheFastInstructions(t *testing.T) {
 	if os.Getenv("SIMD_DISABLE") != "" {
 		t.Skip("this is the test process of one instruction set")

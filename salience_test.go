@@ -25,9 +25,16 @@ func TestHarmonicSalienceGivesNoNaNOnSpecialSpectra(t *testing.T) {
 		mag, top := newMagFFT(ones(n), ones(n/2)).run(c.frame[:], 0)
 		sal, odd := make([]float64, 128-lo), make([]float64, 128-lo)
 		best, contrast := harmonicSalience(mag, top, sal, odd, lo, rate)
-		if math.IsNaN(best) || math.IsNaN(contrast) || (best > 0) != c.wantPitch {
+		if math.IsNaN(best) || math.IsNaN(contrast) || (best > 0) != c.wantPitch || (contrast > 0) != c.wantPitch {
 			t.Errorf("%s: spectrum %v, best %g, contrast %g; want a pitch: %t, and no NaN", c.name, mag, best, contrast, c.wantPitch)
 		}
+	}
+}
+
+func TestLogSalienceOfNothingIsTheLogOfOneMillionth(t *testing.T) {
+	row := []float64{0, 2}
+	if logSalience(row, 2); row[0] != math.Log(1e-6) || row[1] != math.Log(1+1e-6) {
+		t.Errorf("log salience %v of 0 and the best value, want the logs of 1e-6 and 1+1e-6", row)
 	}
 }
 

@@ -7,6 +7,12 @@ import (
 	"time"
 )
 
+func TestMIDIHzIs440ForA4AndDoublesEachOctave(t *testing.T) {
+	if a4, a5 := MIDIHz(69), MIDIHz(81); a4 != 440 || a5 != 880 {
+		t.Errorf("A4 %g Hz and A5 %g Hz, want 440 and 880", a4, a5)
+	}
+}
+
 func TestCut(t *testing.T) {
 	h := time.Hour
 	tests := []struct {

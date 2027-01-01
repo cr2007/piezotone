@@ -48,7 +48,7 @@ func TestEncode(t *testing.T) {
 		{"one token beats two tokens that fit 0.2 ms better", []note{{69, 425}}, Options{}, "piezotone:d=1,o=4,b=565:a", nil},
 		{"a dotted whole note is one token", []note{{69, 3600}}, Options{BPM: 100}, "piezotone:d=1,o=4,b=100:a.", nil},
 		{"halfway between a whole and a dotted whole note, the token has no dot", []note{{69, 3000}}, Options{BPM: 100}, "piezotone:d=1,o=4,b=100:a", nil},
-		{"a tempo below the slowest tempo goes up to 25", []note{{69, 1000}}, Options{BPM: 24}, "piezotone:d=16,o=4,b=25:a.", []string{"set the tempo to 25 BPM: 24 is slower than the slowest tempo"}},
+		{"a tempo below the slowest tempo goes up to 25", []note{{69, 1000}}, Options{BPM: 1}, "piezotone:d=16,o=4,b=25:a.", []string{"set the tempo to 25 BPM: 1 is slower than the slowest tempo"}},
 		{"the slowest tempo stays", []note{{69, 1000}}, Options{BPM: 25}, "piezotone:d=16,o=4,b=25:a.", nil},
 		{"a tempo above the fastest tempo goes down to 900", []note{{69, 1000}}, Options{BPM: 10000}, "piezotone:d=1,o=4,b=900:a.,a.,2a.", []string{"set the tempo to 900 BPM: 10000 is faster than the fastest tempo"}},
 		{"the fastest tempo stays", []note{{69, 1000}}, Options{BPM: 900}, "piezotone:d=1,o=4,b=900:a.,a.,2a.", nil},

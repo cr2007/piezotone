@@ -298,7 +298,7 @@ func TestFromPCMNoiseGivesNoNotesError(t *testing.T) {
 	for _, drums := range []bool{false, true} {
 		_, err := FromPCM(noise(1, 2*44100, white), 44100, PCMOptions{Drums: drums})
 		var nn *NoNotesError
-		if !errors.As(err, &nn) || nn.Seconds != 2 || nn.Frames == 0 || nn.BestContrast >= nn.Voicing || nn.RMSDB > -10 || nn.RMSDB < -12 {
+		if !errors.As(err, &nn) || nn.Seconds != 2 || nn.Frames == 0 || nn.Voicing != 3 || nn.BestContrast >= 3 || nn.RMSDB > -10 || nn.RMSDB < -12 {
 			t.Errorf("noise, Drums %t: %v; want no notes: drum ticks are not pitched notes", drums, err)
 		}
 	}

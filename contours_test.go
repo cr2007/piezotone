@@ -6,16 +6,16 @@ import (
 	"testing"
 )
 
-func TestMaskSubharmonicsKeepsAnOddShareOfExactlyMaxSubOddShare(t *testing.T) {
-	const col, top = 3, 10
+func TestMaskSubharmonicsClearsOnlyTheColumnOfALineBelowMaxSubOddShare(t *testing.T) {
 	sal, odd := newGrid[float64](minContourFrames, 8), newGrid[float64](minContourFrames, 8)
 	for i := range sal.rows {
-		sal.row(i)[col], odd.row(i)[col] = top, top*maxSubOddShare
+		copy(sal.row(i), []float64{0, 0, 0, 10, 0, 1, 10, 1})
+		odd.row(i)[3] = 10 * maxSubOddShare
 	}
 	maskSubharmonics(sal, odd)
 	for i := range sal.rows {
-		if sal.row(i)[col] != top {
-			t.Fatalf("frame %d: salience %v, want %v: the contour is no subharmonic", i, sal.row(i)[col], top)
+		if want := []float64{0, 0, 0, 10, 0, 1, 0, 1}; !slices.Equal(sal.row(i), want) {
+			t.Fatalf("frame %d: salience %v, want %v", i, sal.row(i), want)
 		}
 	}
 }
@@ -48,21 +48,25 @@ func TestTrackContours(t *testing.T) {
 		{"a contour ends after more than contourGapFrames weak frames", 31, []salLine{{2, 0, 31, 5}, {2, 0, 10, 5}, {2, 11 + gap, 31, 5}, {6, 10, 11 + gap, 10}}, []string{"0:10@2.00", "10:11@6.00", "21:10@2.00"}},
 		{"the strongest contour comes first", 30, []salLine{{1, 0, 20, 7}, {5, 20, 30, 10}}, []string{"20:10@5.00", "0:20@1.00"}},
 		{"a contour that rises to its top starts at its lowest pitch", 16, []salLine{{1, 0, 12, 9}, {2, 6, 16, 9}, {2, 15, 16, 1}}, []string{"0:16@1.00"}},
+		{"the salience is 0 outside the grid", 12, []salLine{{0, 0, 12, 1}, {7, 0, 12, 1}}, []string{"0:12@0.00", "0:12@7.00"}},
+		{"the columns at both edges move the peaks beside them", 12, []salLine{{0, 0, 12, 1}, {1, 0, 12, 5}, {6, 0, 12, 5}, {7, 0, 12, 1}}, []string{"0:12@0.94", "0:12@6.06"}},
 		{"a contour shorter than minContourFrames is dropped", 20, []salLine{{1, 0, minContourFrames - 1, 5}}, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			sal := newGrid[float64](c.frames, 8)
-			for _, l := range c.lines {
-				for i := l.from; i < l.to; i++ {
-					sal.row(i)[l.col] += l.sal
+			for _, scale := range []float64{1, 0x1p-10} {
+				sal := newGrid[float64](c.frames, 8)
+				for _, l := range c.lines {
+					for i := l.from; i < l.to; i++ {
+						sal.row(i)[l.col] += l.sal * scale
+					}
 				}
-			}
-			var got []string
-			for _, ct := range trackContours(sal) {
-				got = append(got, fmt.Sprintf("%d:%d@%.2f", ct.start, len(ct.pitch), ct.pitch[0]))
-			}
-			if !slices.Equal(got, c.want) {
-				t.Errorf("contours (start:frames@pitch) %v, want %v", got, c.want)
+				var got []string
+				for _, ct := range trackContours(sal) {
+					got = append(got, fmt.Sprintf("%d:%d@%.2f", ct.start, len(ct.pitch), ct.pitch[0]))
+				}
+				if !slices.Equal(got, c.want) {
+					t.Errorf("salience times %g: contours (start:frames@pitch) %v, want %v", scale, got, c.want)
+				}
 			}
 		})
 	}

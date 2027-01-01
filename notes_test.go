@@ -196,6 +196,12 @@ func TestMedianOfTakesTheMeanOfTheMiddleTwo(t *testing.T) {
 	}
 }
 
+func TestFluxOfAPartialThatMovesByOneBinIsOnlyItsRise(t *testing.T) {
+	if got := flux([]float32{1, 4, 2}, []float32{1, 1, 3}); got != 1 {
+		t.Errorf("flux %g from 3 in bin 2 to 4 in bin 1, want 1", got)
+	}
+}
+
 func TestFlatnessDB(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -234,6 +240,7 @@ func TestHoldNotes(t *testing.T) {
 
 func TestDropNoiseNotes(t *testing.T) {
 	const framesPerNote, none = 10, -1
+	db := func(v float64) float64 { return math.Pow(10, v/20) }
 	for _, c := range []struct {
 		name   string
 		midis  []int
@@ -241,15 +248,18 @@ func TestDropNoiseNotes(t *testing.T) {
 		noisy  int
 		want   []int
 	}{
-		{"a far quiet note is a breath", []int{60, 62, 84, 64, 65}, map[int]float64{2: 0.5}, none, []int{60, 62, Rest, 64, 65}},
+		{"a far note 5.1 dB softer than the notes around it is a breath", []int{60, 62, 84, 64, 65}, map[int]float64{2: db(-5.1)}, none, []int{60, 62, Rest, 64, 65}},
 		{"a far noisy note is a consonant", []int{60, 62, 84, 64, 65}, nil, 2, []int{60, 62, Rest, 64, 65}},
 		{"a far tonal note at the same level stays", []int{60, 62, 84, 64, 65}, nil, none, []int{60, 62, 84, 64, 65}},
 		{"a near quiet noisy note stays", []int{60, 62, 63, 64, 65}, map[int]float64{2: 0.5}, 2, []int{60, 62, 63, 64, 65}},
 		{"a quiet note exactly farSemitones from the notes around it is far", []int{63, 63, 63 + farSemitones, 63, 63}, map[int]float64{2: 0.5}, none, []int{63, 63, Rest, 63, 63}},
 		{"a quiet note far from only one of the two notes around it stays", []int{50, 93, 52}, map[int]float64{2: 0.5}, none, []int{50, 93, 52}},
-		{"a far note 4 dB softer than the notes around it stays", []int{60, 57, 45, 57, 60}, map[int]float64{2: 0.63}, none, []int{60, 57, 45, 57, 60}},
+		{"a far note 4.9 dB softer than the notes around it stays", []int{60, 57, 45, 57, 60}, map[int]float64{2: db(-4.9)}, none, []int{60, 57, 45, 57, 60}},
 		{"a rest is not a note around a quiet note", []int{Rest, Rest, 62, 64, Rest}, map[int]float64{2: 0.5}, none, []int{Rest, Rest, 62, 64, Rest}},
 		{"the level of a note does not count as one around it", []int{60, 84, 62}, map[int]float64{1: 0.3, 2: 0.5}, none, []int{60, Rest, 62}},
+		{"a quiet note far from half of the 4 notes around it stays", []int{60, 60, 83, 84, 83, 60, 60}, map[int]float64{3: 0.5}, none, []int{60, 60, 83, 84, 83, 60, 60}},
+		{"6 dB below the median of the 4 notes around it is quiet", []int{60, 60, 62, 84, 62, 60, 60}, map[int]float64{0: 0.5, 1: 0.5, 3: db(-9), 5: 0.5, 6: 0.5}, none, []int{60, 60, 62, Rest, 62, 60, 60}},
+		{"3 dB below the median of the 4 notes around it is not quiet", []int{60, 60, 62, 84, 62, 60, 60}, map[int]float64{0: 0.5, 1: 0.5, 3: db(-6), 5: 0.5, 6: 0.5}, none, []int{60, 60, 62, 84, 62, 60, 60}},
 		{"a noisy note after a quiet one is a consonant too", []int{60, 84, 62, 84, 64, 60}, map[int]float64{1: 0.5}, 3, []int{60, Rest, 62, Rest, 64, 60}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
