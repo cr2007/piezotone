@@ -28,9 +28,9 @@ Past bugs were of these kinds: 20 fixes fall into 6 root-cause classes, and 5 of
 Run them after a change to a decoder loop, the CLI exit path, `Fit`, `Encode` or `viterbi`. `-fp 0` fixes the fingerprints, so that the dump is the same on each run:
 
 ```sh
-java -cp tla2tools.jar tlc2.TLC -noGenerateSpecTE -config docs/tla/DecodeOgg.cfg docs/tla/DecodeOgg.tla
+java -cp tla2tools.jar tlc2.TLC -config docs/tla/DecodeOgg.cfg docs/tla/DecodeOgg.tla
 docs/tla/mutants.sh tla2tools.jar "$(mktemp -d)"
-java -cp tla2tools.jar tlc2.TLC -noGenerateSpecTE -workers 1 -fp 0 -dump dot,actionlabels /tmp/CLI.dot -config docs/tla/CLI.cfg docs/tla/CLI.tla && cp /tmp/CLI.dot cmd/piezotone/testdata/
+java -cp tla2tools.jar tlc2.TLC -workers 1 -fp 0 -dump dot,actionlabels /tmp/CLI.dot -config docs/tla/CLI.cfg docs/tla/CLI.tla && cp /tmp/CLI.dot cmd/piezotone/testdata/
 lean docs/lean/Piezotone.lean
 lean --run docs/lean/Piezotone.lean
 ```
@@ -55,7 +55,7 @@ The ties to the code (2026-12-26) found no difference between the models and the
 - The Lean vectors (1,131 for `Fit`, 494 for `Encode`, 940 for `viterbi`) give the Go output, also on 386. 380 of the `viterbi` grids have more than one best path, and the float64 Go code breaks each tie as the integer model does. The 258 grids in units of the jump cost catch a change of the tie rule in the forward pass or in the last compare, which no other test catches.
 - The CLI graph has 124 states and 53 paths. The Go test runs 46 of them. The others need one of 3 steps that the test cannot take, and the test names them: no step and no warning from `Fit` (`Fit` drops a pitched note only with a warning), an error from `midi.Write` (it fails only past 74.5 h), and a write that fails after some bytes (a full disk).
 - TLC rejects each of the 9 past bugs put back. The bug of the 30 min limit needed a new invariant, `SamplesBounded`: the old invariants compare with `Cap(rate)`, so they also hold for the old `Cap`.
-- States that TLC finds: CLI 124, DecodeFLAC 1,608, DecodeMP3 5,254, DecodeOgg 98, Stream 64,042, Workers 4,908 (2026-12-31, without the shared counts).
+- States that TLC finds: CLI 124, DecodeFLAC 1,608, DecodeMP3 5,254, DecodeOgg 98, Stream 64,042, Workers 4,908 (the same with v1.8.0 of 2026-12-31 and v1.7.4).
 
 ## Consequences
 
@@ -64,6 +64,6 @@ The ties to the code (2026-12-26) found no difference between the models and the
 - The vectors and `CLI.dot` are generated files. Change the model, write them again with the commands above, then review the diff. Never edit them by hand, and never edit a replay test to hide a difference.
 - A seam in `decode.go` (an interface for each decoder library, about 30 lines, plus a fake library and a replay test for each spec) would let a Go test replay the decoder graphs. It would find a difference between a spec and its loop, such as the order of the checks. It would not find a broken library promise, the cause of the past decoder bugs, because the fake keeps the promises of the spec. The DecodeMP3 graph would need a smaller config. We do not add the seam now.
 - When a decoder loop or the CLI exit path changes, change its spec in the same commit. When `Fit`, `Encode` or `viterbi` changes, change the model or say in the commit why the proofs still hold.
-- CI runs TLC (tla2tools 1.8.0, build 7695719 of 2026-12-31) on every spec in `docs/tla` and Lean on `Piezotone.lean` (the version in `docs/lean/lean-toolchain`), in the job `formal` on Linux. The check of `CLI.dot` compares bytes, so the file must come from the TLC build that CI runs. The job checks the SHA-256 of tla2tools and of the elan v4.5.0 release archive. Upstream replaces the v1.8.0 jar after each push to its master branch, so a failed TLC checksum means a new build: run the specs on it, then update the hash. The Lean toolchain archive that elan downloads has no published checksum, so the job cannot check it. Before 2026-12-23, CI did not run them.
+- CI runs TLC (tla2tools 1.7.4) on every spec in `docs/tla` and Lean on `Piezotone.lean` (the version in `docs/lean/lean-toolchain`), in the job `formal` on Linux. The check of `CLI.dot` compares bytes, so the file must come from the TLC build that CI runs. The job checks the SHA-256 of tla2tools and of the Lean archive. We do not use TLC v1.8.0: upstream replaces its jar after each push to the master branch, so the checksum in CI was wrong three times in nine days. v1.7.4 is the last release whose jar stays the same. It finds the same states and rejects the same past bugs. Its `CLI.dot` has no tooltips and has an extra edge from each state to itself. Before 2026-12-23, CI did not run them.
 - The job `formal` also runs `TestExpm1IsMonotoneOnEveryShortLogValue`, because `go test ./...` skips it without `SLOW_TESTS=1` (13.9 of 21.9 s). It checks a promise of the Go standard library: `math.Expm1` never falls on the 1.1e9 float32 values that `percussiveFlux` can give it. The arm64 job also runs it: the Go compiler fuses multiply and add there, so the bits differ from amd64. A 386 build gives the bits of amd64.
 - Found and left open: a closed stdout pipe ends the CLI with SIGPIPE, exit 141 and no message; the CLI model does not include it.

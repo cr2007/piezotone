@@ -11,7 +11,7 @@ failed=0
 
 # tlc SPEC CFG WANT: runs TLC and fails unless its output contains WANT.
 tlc() {
-  out=$(java -Xmx1g -XX:+UseParallelGC -cp "$jar" tlc2.TLC -noGenerateSpecTE -workers 1 \
+  out=$(java -Xmx1g -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers 1 \
     -metadir "$dir/states" -config "$2" "$1" 2>&1) || true
   rm -rf "$dir/states"
   case $out in
