@@ -31,14 +31,14 @@ Rules for coding agents and people who change this repository.
 - Keep the module cgo-free: `CGO_ENABLED=0 go build ./...` must pass.
 - Keep `_test.go` files next to their code (Go convention). Shared inputs go in `testdata/`.
 - Name a test file after the code it tests (`pitch_test.go` for `pitch.go`), not after how the tests came about.
-- Do not add caches. Make the slow part faster.
+- Do not add caches to the program. Make the slow part faster.
 - Output semitones only. Quarter tones lower the error in cents but sound wrong.
 - Never commit audio files from users (ringtones, songs, recordings). Tests use synthetic signals only.
 
 ## Checks
 
-- `gofmt -l .`, `go vet ./...` and `go test ./...` must pass. CI runs them on Linux, macOS and Windows.
-- `TestExpm1IsMonotoneOnEveryShortLogValue` checks the Go standard library on 1.1e9 values, so it runs only with `SLOW_TESTS=1`. CI runs it on amd64 (job `formal`) and on arm64. After a change of the Go version, run `SLOW_TESTS=1 go test -run Expm1IsMonotone .`.
+- `gofmt -l .` and `go test ./...` must pass. `go test` runs the main checks of `go vet`.
+- `TestExpm1IsMonotoneOnEveryShortLogValue` checks the Go standard library on 1.1e9 values, so it runs only with `SLOW_TESTS=1`. CI runs it in the job `formal`, and each night on arm64, Windows and macOS. After a change of the Go version, run `SLOW_TESTS=1 go test -run Expm1IsMonotone .`.
 - `TestGolden` compares the CLI output byte for byte. When a change should change the output, check the change, run
   `go test ./cmd/piezotone -run Golden -update` and review the diff. Never update the files to hide a failure.
 - After a change to a parser, run its fuzz test for 60 s with a memory limit and `-fuzzminimizetime 5s`: `capped -m 4G go test -run '^$' -fuzz <Name> -fuzztime 60s -fuzzminimizetime 5s .`. A fuzz input can make a parser allocate gigabytes. With the default minimize time, one worker can spend the whole 60 s on one input, and the run passes after a few hundred inputs. A fuzz target maps its inputs only into the range where its checks hold.
@@ -47,6 +47,15 @@ Rules for coding agents and people who change this repository.
 - After a change to a decoder loop or the CLI exit path, run its TLA+ spec in `docs/tla`. After a change to `Fit`, `Encode` or `viterbi`, run `lean docs/lean/Piezotone.lean`. ADR 0007 gives the commands. CI runs every spec and the Lean file on Linux (job `formal`).
 - The Lean vectors (`lean-*.jsonl` in `testdata`, `opendisplay/testdata` and `rtttl/testdata`) and `cmd/piezotone/testdata/CLI.dot` are generated: after a change to the model, write them again with the commands in ADR 0007 and review the diff. Never edit them, or a replay test, to hide a difference. When a fix closes a bug that a spec covers, add its mutant to `docs/tla/mutants.sh`.
 - Remove a test only when it kills no mutant that no other test kills, and no spec or past bug needs it. Keep error-path tests: gremlins has no mutant that deletes a statement, so they kill no mutant. An error-path test can go only when a kept test reaches the same error return. A merge into a table test that keeps every input and every check of the old tests needs no mutation run.
+
+## CI
+
+- docs/adr/0008 gives the reason for each check. `test.yml` runs on each push what the change can break. `night.yml` runs the slow checks and the other systems when `main` changed.
+- A new test must fail on the old code. If it passes there, plant a fault that no other test catches, and name it in the commit: `Test-Proof: TEST FILE SED_SCRIPT`. A removed test or test input needs `Test-Removed: NAME: reason`. An old test that fails on the new code needs `Test-Changed: TEST: reason`. The job `new-tests` checks all three. Before you write a test, look for an old test that can take the new case.
+- Do not check a time in a test: on a fast computer the fault passes. Make the extra work fail, as `TestHeldKeysTopReadsNoNoteUnderTheTop` does, or make the slow loop endless, so that the time limit of `go test` ends it.
+- No test skips in CI. A test that needs a tool or a file makes it itself.
+- Never repeat a failed test to make it pass. Find the cause.
+- For an issue of the night run: open a pull request with a test that fails, and then the fix. Do not merge it. Do not skip or delete a test, and do not change `.github`. After 2 tries that fail, stop and write in the issue what you know.
 
 ## MIDI
 
