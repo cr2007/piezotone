@@ -62,10 +62,13 @@ func TestSpectrumBitsAreTheSameWithoutTheFastInstructions(t *testing.T) {
 		t.Skip("this is the test process of one instruction set")
 	}
 	for _, off := range []string{"avx512", "avx", "all"} {
-		cmd := exec.Command(os.Args[0], "-test.run", "^(TestSpectrumBitsOf|TestFromPCMFinds)")
-		cmd.Env = append(os.Environ(), "SIMD_DISABLE="+off)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Errorf("SIMD_DISABLE=%s: %v\n%s", off, err, out)
-		}
+		t.Run(off, func(t *testing.T) {
+			t.Parallel()
+			cmd := exec.Command(os.Args[0], "-test.run", "^(TestSpectrumBitsOf|TestFromPCMFinds)")
+			cmd.Env = append(os.Environ(), "SIMD_DISABLE="+off)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Errorf("SIMD_DISABLE=%s: %v\n%s", off, err, out)
+			}
+		})
 	}
 }
