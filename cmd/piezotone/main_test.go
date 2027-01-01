@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -213,7 +214,7 @@ type cliCall struct {
 	flags, files     []string
 	out, unreachable string
 	input            []byte
-	limit            int64
+	limit            int64 // of the input size; 0 means the size of the input
 }
 
 // pcm16WAV returns a mono 16-bit PCM WAV file of n silent samples at rate.
@@ -286,7 +287,7 @@ func TestCLIFollowsEveryPathOfTheModel(t *testing.T) {
 	used := map[string]bool{}
 	init.eachPath(nil, func(keys []string, end *cliState) {
 		// Step 1: Map each step of the path to a part of the call.
-		c := cliCall{files: []string{"song.mid"}, out: "out.txt", input: a4, limit: defaultLimit}
+		c := cliCall{files: []string{"song.mid"}, out: "out.txt", input: a4}
 		for _, key := range keys {
 			drive := drivers[key]
 			if drive == nil {
@@ -302,7 +303,7 @@ func TestCLIFollowsEveryPathOfTheModel(t *testing.T) {
 		if err := errors.Join(os.WriteFile("song.mid", c.input, 0o600), os.WriteFile("out.txt", []byte("old\n"), 0o600)); err != nil {
 			t.Fatal(err)
 		}
-		maxInputBytes = c.limit
+		maxInputBytes = cmp.Or(c.limit, int64(len(c.input)))
 		args := slices.Concat([]string{"-o", c.out}, c.flags, c.files)
 		var stdout, stderr bytes.Buffer
 		code := cli(args, &stdout, &stderr)

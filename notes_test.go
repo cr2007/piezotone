@@ -221,6 +221,7 @@ func TestFlatnessDB(t *testing.T) {
 func TestJoinABA(t *testing.T) {
 	checkSteps(t, joinABA, []stepCase{
 		{"a step of exactly vibratoMS joins", []step{{60, 200}, {61, vibratoMS}, {60, 200}}, trueOnlyAt(100), []step{{60, 400 + vibratoMS}}},
+		{"a step between two different notes stays", []step{{60, 200}, {61, vibratoMS}, {62, 200}}, trueOnlyAt(100), unchanged},
 		{"a step that ends at an onset stays", []step{{60, 200}, {61, 80}, {60, 200}}, trueOnlyAt(100, 28), unchanged},
 		{"the onset check counts the frames of the steps before", []step{{62, 200}, {60, 200}, {61, 80}, {60, 200}}, trueOnlyAt(100, 40), unchanged},
 		{"the onset check counts the frames of a join", []step{{60, 200}, {61, 80}, {60, 200}, {61, 80}, {60, 200}}, trueOnlyAt(100, 48), []step{{60, 480}, {61, 80}, {60, 200}}},

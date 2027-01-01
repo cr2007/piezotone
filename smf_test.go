@@ -275,6 +275,7 @@ func TestFromMIDIReaderEdgeCases(t *testing.T) {
 		{"track chunk 65537 is an error, not chunk 1 after a wrap at 65536", c4AfterEmptyTracks(65537), anyPart, "error: more than 32767 track chunks"},
 		{"a 0x80 byte inside a delta time continues it", smfFile(96, noteOn(0, 0, 60)+"\x81\x80\x00\x80\x3c\x00"+endOfTrack), anyPart, "60:85333"},
 		{"status byte 0xEF is a pitch bend on channel 16, not a data byte", smfFile(96, noteOn(0, 0, 60)+"\x00\xef\x00\x40"+noteOff(96, 0, 60)+endOfTrack), anyPart, "60:500"},
+		{"a program change has one data byte", smfFile(96, "\x00\xc0\x05"+c4), anyPart, "60:500"},
 		{"a file that ends after a delta time keeps the notes before it", smfFile(96, c4+"\x00"), anyPart, "60:500"},
 		{"a track that fills the file and ends inside a delta time keeps the notes before it", smfFile(96, c4+"\x81"), anyPart, "60:500"},
 		{"a file that ends after the length of a track chunk keeps the notes before it", append(bytes.Clone(full), "MTrk\x00\x00\x00\x04"...), anyPart, fullNotes},
