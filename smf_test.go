@@ -86,8 +86,8 @@ func FuzzReadSMF(f *testing.F) {
 
 // compareReaders fails t when readSMF and gomidi on checkTracks(b) give a
 // different error, different notes, track names or note times. On a
-// platform other than amd64, it skips a time after a tempo so slow that
-// a segment can reach 2^63 ns: there gomidi gives the platform result.
+// platform other than amd64, it accepts another time after a tempo so slow
+// that a segment can reach 2^63 ns: there gomidi gives the platform result.
 func compareReaders(t *testing.T, b []byte) {
 	spans, names, old, oldErr := readWithGomidi(b)
 	s, err := readSMF(b)
@@ -107,10 +107,7 @@ func compareReaders(t *testing.T, b []byte) {
 	for _, sp := range spans {
 		for _, tick := range []int64{sp.onTick, sp.offTick} {
 			got, want := s.timeAt(tick), old.TimeAt(tick)
-			if gomidiGivesThePlatformResult := slowTempo && runtime.GOARCH != "amd64"; got != want && gomidiGivesThePlatformResult {
-				t.Skipf("time at tick %d: %d us, gomidi %d us; for a tempo segment of 2^63 ns or more, readSMF gives the amd64 result and gomidi the %s result", tick, got, want, runtime.GOARCH)
-			}
-			if got != want {
+			if gomidiGivesThePlatformResult := slowTempo && runtime.GOARCH != "amd64"; got != want && !gomidiGivesThePlatformResult {
 				t.Fatalf("time at tick %d: %d us, gomidi %d us", tick, got, want)
 			}
 		}
